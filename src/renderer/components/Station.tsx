@@ -82,6 +82,14 @@ export function LiveStation({
         callLabel={desk.callLabel}
         hint={desk.hint}
         hangupIn={desk.hangupIn}
+        showComposer={false}
+        onHalf={() => {
+          const side: "left" | "right" = settings.halfSide === "right" ? "right" : "left";
+          const next = { ...settings, halfSide: side, compactMode: false };
+          onSettings(next);
+          void getBridge().saveSettings(next);
+          if (settings.halfSide === side) void getBridge().snapHalf(side, desk.activeBot.name);
+        }}
         onToggleMute={desk.toggleMute}
         onSubmit={desk.submit}
         onStop={desk.stop}
@@ -176,6 +184,8 @@ function DeskView({
   callLabel = "Idle — say a name",
   hint = null,
   hangupIn = null,
+  showComposer = true,
+  onHalf,
   onToggleMute,
   onSubmit,
   onStop,
@@ -202,6 +212,8 @@ function DeskView({
   callLabel?: string;
   hint?: string | null;
   hangupIn?: number | null;
+  showComposer?: boolean;
+  onHalf?: () => void;
   onToggleMute: () => void;
   onSubmit: (text: string) => void;
   onStop: () => void;
@@ -244,6 +256,14 @@ function DeskView({
             {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
             {muted ? "Room muted" : "Mute room"}
           </Button>
+          <Button variant="ghost" data-testid="minimize" onClick={() => onWindow("minimize")}>
+            Minimize
+          </Button>
+          {onHalf ? (
+            <Button variant="ghost" data-testid="half-screen" onClick={onHalf}>
+              Half screen
+            </Button>
+          ) : null}
           <Button variant="ghost" size="icon" onClick={onOpenSettings} aria-label="Settings">
             <SettingsIcon className="h-5 w-5" />
           </Button>
@@ -312,6 +332,7 @@ function DeskView({
           </div>
         ) : null}
 
+        {showComposer ? (
         <form
             className="glass mt-4 flex w-full items-end gap-2 rounded-3xl p-3"
             onSubmit={(event) => {
@@ -344,6 +365,7 @@ function DeskView({
               </Button>
             )}
           </form>
+        ) : null}
         <p className="mt-4 text-center text-[11px] tracking-wide text-white/35">
           {voiceNote} · {sttNote}
         </p>
@@ -660,6 +682,20 @@ function SettingsDialog({
           </SettingsPanel>
 
           <SettingsPanel eyebrow="This PC" title="Startup">
+            <div className="space-y-2">
+              <Label htmlFor="half-side">Half screen</Label>
+              <select
+                id="half-side"
+                className="field"
+                value={draft.halfSide}
+                onChange={(event) => save({ ...draft, halfSide: event.target.value as Settings["halfSide"], compactMode: false })}
+              >
+                <option value="off">Full screen</option>
+                <option value="left">This window on the left</option>
+                <option value="right">This window on the right</option>
+              </select>
+              <p className="text-sm text-white/60">Save puts this window on that half and tries to move the Grok Bot window to the other half.</p>
+            </div>
             <div className="flex items-center justify-between gap-4">
               <Label htmlFor="startup">Launch when Windows starts</Label>
               <Switch id="startup" checked={draft.launchAtStartup} onCheckedChange={(checked) => void save({ ...draft, launchAtStartup: checked })} />
@@ -667,7 +703,7 @@ function SettingsDialog({
             <div className="flex items-center justify-between gap-4">
               <div>
                 <p className="text-[10px] tracking-[0.22em] text-white/45 uppercase">Installed</p>
-                <p className="font-display text-2xl leading-none">{appVersion || "1.0.2"}</p>
+                <p className="font-display text-2xl leading-none">{appVersion || "1.0.3"}</p>
               </div>
               <Button
                 type="button"

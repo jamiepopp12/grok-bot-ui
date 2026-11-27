@@ -298,6 +298,7 @@ export function useDesk(character: Character, settings: Settings) {
         setOnCall(false);
         setHangupIn(null);
         void playHangupChime();
+        void bridge.restoreWindow();
         void bridge.hangupCall().then((ended) => {
           setHint(ended.ok ? "Call ended." : "Tap Hang up in Grok Bot.");
         });

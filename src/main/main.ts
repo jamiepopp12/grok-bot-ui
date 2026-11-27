@@ -169,6 +169,35 @@ function applyHalf(side: "left" | "right") {
   return layout;
 }
 
+async function placeGrokBeside(side: "left" | "right", hint = ""): Promise<boolean> {
+  const layout = applyHalf(side);
+  if (!layout || process.platform !== "win32") return false;
+  const result = await runCapture(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      resource("windows", "place-grok.ps1"),
+      "-X",
+      String(layout.other.x),
+      "-Y",
+      String(layout.other.y),
+      "-Width",
+      String(layout.other.width),
+      "-Height",
+      String(layout.other.height),
+      "-Hint",
+      hint,
+    ],
+    8000,
+  );
+  const parsed = lastJson(result.out);
+  log(`half ${side} grok moved=${parsed?.moved === true}`);
+  return parsed?.moved === true;
+}
+
 function applyCompact(on: boolean): void {
   if (!win) return;
   if (on) {
@@ -407,7 +436,7 @@ function registerIpc(): void {
     const settings = writeSettings(value);
     if (previous.botDeskEnabled && !settings.botDeskEnabled) await wipeBotDesk(appDeskPaths());
     if (settings.halfSide !== previous.halfSide) {
-      if (settings.halfSide === "left" || settings.halfSide === "right") applyHalf(settings.halfSide);
+      if (settings.halfSide === "left" || settings.halfSide === "right") await placeGrokBeside(settings.halfSide);
     } else if (settings.compactMode !== previous.compactMode) {
       applyCompact(settings.compactMode);
     }
@@ -527,31 +556,8 @@ function registerIpc(): void {
   });
   ipcMain.handle("layout:half", async (_event, payload: { side?: string; hint?: string }) => {
     const side = payload?.side === "right" ? "right" : "left";
-    const layout = applyHalf(side);
-    if (!layout || process.platform !== "win32") return { ok: true, moved: false };
-    const result = await runCapture(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        resource("windows", "place-grok.ps1"),
-        "-X",
-        String(layout.other.x),
-        "-Y",
-        String(layout.other.y),
-        "-Width",
-        String(layout.other.width),
-        "-Height",
-        String(layout.other.height),
-        "-Hint",
-        String(payload?.hint ?? ""),
-      ],
-      8000,
-    );
-    const parsed = lastJson(result.out);
-    return { ok: true, moved: parsed?.moved === true };
+    const moved = await placeGrokBeside(side, String(payload?.hint ?? ""));
+    return { ok: true, moved };
   });
   ipcMain.handle("grok:mirror", async () => {
     if (process.platform !== "win32") {
