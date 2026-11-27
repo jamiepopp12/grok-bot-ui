@@ -8,7 +8,7 @@ SetCompressorDictSize 32
 
 !define APPNAME "Grok Bot UI"
 !define EXE "GrokBotUI.exe"
-!define VERSION "1.0.0"
+!define VERSION "1.0.1"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\GrokUI"
 
 Name "${APPNAME}"

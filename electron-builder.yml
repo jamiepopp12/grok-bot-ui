@@ -24,6 +24,10 @@ npmRebuild: false
 electronLanguages:
   - en-US
 forceCodeSigning: false
+publish:
+  provider: github
+  owner: jamiepopp12
+  repo: grok-bot-ui
 win:
   target:
     - target: dir

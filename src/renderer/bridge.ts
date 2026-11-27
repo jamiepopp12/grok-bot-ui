@@ -1,3 +1,4 @@
+import packageJson from "../../package.json";
 import { parseCharacter } from "../core/characters";
 import { testElevenKey } from "../core/elevenlabs";
 import { offlineDeskReply } from "../core/preview";
@@ -44,6 +45,18 @@ export interface DeskBridge {
   windowControl(action: "minimize" | "close" | "fullscreen"): Promise<boolean>;
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
   sendGrokPrompt(text: string): Promise<{ ok: boolean; message: string }>;
+  appVersion(): Promise<string>;
+  updateStatus(): Promise<UpdateStatus>;
+  checkForUpdates(): Promise<UpdateStatus>;
+  installUpdate(): Promise<void>;
+  onUpdateStatus(onStatus: (status: UpdateStatus) => void): () => void;
+}
+
+export interface UpdateStatus {
+  phase: "idle" | "checking" | "downloading" | "ready" | "none" | "error";
+  currentVersion: string;
+  version: string;
+  message: string;
 }
 
 interface DesktopApi extends DeskBridge {
@@ -142,6 +155,26 @@ const previewBridge: DeskBridge = {
   },
   async sendGrokPrompt() {
     return { ok: false, message: "Couldn't reach the chat. This preview cannot open Grok Bot." };
+  },
+  async appVersion() {
+    return packageJson.version;
+  },
+  async updateStatus() {
+    return {
+      phase: "none" as const,
+      currentVersion: packageJson.version,
+      version: "",
+      message: "Updates run in the installed app.",
+    };
+  },
+  async checkForUpdates() {
+    return this.updateStatus();
+  },
+  async installUpdate() {
+    return;
+  },
+  onUpdateStatus() {
+    return () => undefined;
   },
 };
 

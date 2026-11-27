@@ -12,6 +12,7 @@ import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 import { listAudioDevices } from "../audio/mic";
+import type { UpdateStatus } from "../bridge";
 import type { DeskBot } from "../../bots/map";
 import { SUPREME_APP_LINK } from "../../bots/supreme";
 import { AvatarStage } from "./AvatarStage";
@@ -43,8 +44,25 @@ export function LiveStation({
   const face = AVATARS[desk.activeBot.id] ?? leaderAvatar;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  useEffect(() => {
+    const bridge = getBridge();
+    void bridge.updateStatus().then(setUpdate);
+    return bridge.onUpdateStatus(setUpdate);
+  }, []);
   return (
     <>
+      {update?.phase === "ready" ? (
+        <div className="update-banner" role="status">
+          <div>
+            <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Grok Bot UI {update.version}</p>
+            <p className="font-display text-xl leading-none">Update ready</p>
+          </div>
+          <Button type="button" onClick={() => void getBridge().installUpdate()}>
+            Restart
+          </Button>
+        </div>
+      ) : null}
       <DeskView
         character={character}
         phase={desk.phase}
@@ -350,6 +368,9 @@ function SettingsDialog({
   const [eleven, setEleven] = useState("");
   const [note, setNote] = useState("");
   const [toast, setToast] = useState("");
+  const [appVersion, setAppVersion] = useState("");
+  const [updateNote, setUpdateNote] = useState("");
+  const [checking, setChecking] = useState(false);
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
   const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
   const [draft, setDraft] = useState(settings);
@@ -358,6 +379,7 @@ function SettingsDialog({
     if (!open) return;
     setDraft(settings);
     setToast("");
+    void bridge.appVersion().then(setAppVersion);
     // Reset the draft only when the dialog opens. Saving updates settings and must not clear the toast.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -544,15 +566,27 @@ function SettingsDialog({
               <Label htmlFor="startup">Launch when Windows starts</Label>
               <Switch id="startup" checked={draft.launchAtStartup} onCheckedChange={(checked) => void save({ ...draft, launchAtStartup: checked })} />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="update-feed">Update feed</Label>
-              <Input
-                id="update-feed"
-                value={draft.updateFeedUrl}
-                placeholder="Leave blank. Updates stay off."
-                onChange={(event) => void save({ ...draft, updateFeedUrl: event.target.value.trim() })}
-              />
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-[10px] tracking-[0.22em] text-white/45 uppercase">Installed</p>
+                <p className="font-display text-2xl leading-none">{appVersion || "1.0.1"}</p>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={checking}
+                onClick={() => {
+                  setChecking(true);
+                  void bridge.checkForUpdates().then((status) => {
+                    setUpdateNote(status.phase === "ready" ? "Update ready. Restart to install." : status.message);
+                    setChecking(false);
+                  });
+                }}
+              >
+                {checking ? "Checking…" : "Check for updates"}
+              </Button>
             </div>
+            {updateNote ? <p className="text-sm text-white/75">{updateNote}</p> : null}
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="ghost" onClick={onClear}>
                 Clear conversation

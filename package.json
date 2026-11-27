@@ -1,6 +1,6 @@
 {
   "name": "grok-ui",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Personal desk voice station for Jamie Popp. Not for redistribution.",
   "author": "Jamie Popp",
@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
     "desktop": "electron .",
-    "pack:win": "npm run build && electron-builder --win dir --x64",
+    "pack:win": "npm run build && electron-builder --win dir --x64 --publish never",
     "installer:win": "npm run pack:win && node scripts/slim-windows.mjs && makensis installer/grok-ui.nsi",
     "preview": "vite preview --host 127.0.0.1 --port 47331 --strictPort"
   },

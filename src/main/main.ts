@@ -15,7 +15,7 @@ import type { ApiMessage, ReasoningEffort, SecretName, Settings, TtsPreference, 
 import { streamXaiChat, synthesizeXaiSpeech, testXaiKey } from "../core/xai";
 import { SecretVault } from "./secrets";
 import { SUPREME_APP_LINK, supremePromptLink } from "../bots/supreme";
-import { checkForAppUpdates } from "./updates";
+import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, setupUpdates } from "./updates";
 
 const vault = new SecretVault();
 const chatJobs = new Map<string, AbortController>();
@@ -273,15 +273,10 @@ async function speakSapi(ssml: string, hints: string[]): Promise<Buffer> {
 
 function registerIpc(): void {
   ipcMain.handle("settings:get", () => readSettings());
-  ipcMain.handle("settings:set", (_event, value: unknown) => {
-    const settings = writeSettings(value);
-    void checkForAppUpdates({
-      feedUrl: settings.updateFeedUrl,
-      packaged: app.isPackaged,
-      log,
-    });
-    return settings;
-  });
+  ipcMain.handle("settings:set", (_event, value: unknown) => writeSettings(value));
+  ipcMain.handle("updates:status", () => currentUpdateStatus());
+  ipcMain.handle("updates:check", () => checkForUpdatesNow(log));
+  ipcMain.handle("updates:install", () => installDownloadedUpdate());
   ipcMain.handle("secrets:status", () => vault.status());
   ipcMain.handle("secrets:set", async (_event, payload: { name?: SecretName; value?: string }) => {
     if (payload.name !== "xai" && payload.name !== "elevenlabs") throw new Error("Unknown secret.");
@@ -471,11 +466,7 @@ if (gotLock) {
     void probeSidecar();
     const settings = readSettings();
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.launchAtStartup });
-    void checkForAppUpdates({
-      feedUrl: settings.updateFeedUrl,
-      packaged: app.isPackaged,
-      log,
-    });
+    void setupUpdates({ packaged: app.isPackaged, log });
   });
 }
 

@@ -69,4 +69,13 @@ contextBridge.exposeInMainWorld("desk", {
   windowControl: (action: "minimize" | "close" | "fullscreen") => ipcRenderer.invoke("window:control", action),
   openGrokBot: () => ipcRenderer.invoke("grok:open"),
   sendGrokPrompt: (text: string) => ipcRenderer.invoke("grok:send", text),
+  appVersion: () => ipcRenderer.invoke("updates:status").then((status: { currentVersion: string }) => status.currentVersion),
+  updateStatus: () => ipcRenderer.invoke("updates:status"),
+  checkForUpdates: () => ipcRenderer.invoke("updates:check"),
+  installUpdate: () => ipcRenderer.invoke("updates:install"),
+  onUpdateStatus: (onStatus: (status: unknown) => void) => {
+    const listener = (_event: IpcRendererEvent, status: unknown) => onStatus(status);
+    ipcRenderer.on("update-status", listener);
+    return () => ipcRenderer.removeListener("update-status", listener);
+  },
 });

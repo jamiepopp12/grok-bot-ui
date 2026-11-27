@@ -191,6 +191,27 @@ select {
     0 10px 36px color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
+.update-banner {
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  transform: translateX(-50%);
+  border-radius: 1.4rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background:
+    radial-gradient(120px 80px at 0% 0%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 70%),
+    linear-gradient(180deg, rgba(12, 36, 52, 0.94), rgba(6, 12, 20, 0.94));
+  padding: 0.85rem 0.9rem 0.85rem 1.15rem;
+  box-shadow:
+    0 18px 50px rgba(0, 0, 0, 0.4),
+    0 0 32px color-mix(in srgb, var(--accent) 30%, transparent);
+  animation: rise 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .save-toast-inline {
   display: flex;
   align-items: center;
