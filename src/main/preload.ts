@@ -1,0 +1,70 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type { ApiMessage, ReasoningEffort, Settings, TtsPreference, VoiceSettings } from "../core/types";
+
+interface ChatRequest {
+  messages: ApiMessage[];
+  model: string;
+  reasoningEffort: ReasoningEffort;
+}
+
+interface SpeakRequest {
+  text: string;
+  voice: VoiceSettings;
+  preference: TtsPreference;
+}
+
+let chatId: string | null = null;
+let speakId: string | null = null;
+
+contextBridge.exposeInMainWorld("jarvis", {
+  isDesktop: true,
+  getSettings: () => ipcRenderer.invoke("settings:get"),
+  saveSettings: (settings: Settings) => ipcRenderer.invoke("settings:set", settings),
+  secretStatus: () => ipcRenderer.invoke("secrets:status"),
+  saveSecret: (name: "xai" | "elevenlabs", value: string) => ipcRenderer.invoke("secrets:set", { name, value }),
+  forgetSecrets: () => ipcRenderer.invoke("secrets:forget"),
+  testXai: (key: string) => ipcRenderer.invoke("xai:test", key),
+  testEleven: (key: string) => ipcRenderer.invoke("eleven:test", key),
+  listCharacters: () => ipcRenderer.invoke("characters:list"),
+  streamChat: (request: ChatRequest, onToken: (token: string) => void) =>
+    new Promise<void>((resolve, reject) => {
+      const id = crypto.randomUUID();
+      chatId = id;
+      const onEvent = (_event: IpcRendererEvent, message: { id: string; type: string; text?: string; message?: string }) => {
+        if (message.id !== id) return;
+        if (message.type === "token" && message.text) onToken(message.text);
+        if (message.type === "done") {
+          cleanup();
+          resolve();
+        }
+        if (message.type === "error") {
+          cleanup();
+          reject(new Error(message.message || "Grok failed."));
+        }
+      };
+      const cleanup = () => {
+        ipcRenderer.removeListener("chat-event", onEvent);
+        if (chatId === id) chatId = null;
+      };
+      ipcRenderer.on("chat-event", onEvent);
+      ipcRenderer.send("chat-start", { id, ...request });
+    }),
+  cancelChat: () => {
+    if (chatId) ipcRenderer.send("chat-cancel", chatId);
+  },
+  speak: (request: SpeakRequest) => {
+    const id = crypto.randomUUID();
+    speakId = id;
+    return ipcRenderer.invoke("speak", { id, ...request }).finally(() => {
+      if (speakId === id) speakId = null;
+    });
+  },
+  cancelSpeak: () => {
+    if (speakId) ipcRenderer.send("speak-cancel", speakId);
+  },
+  sttStatus: () => ipcRenderer.invoke("stt:status"),
+  transcribeSidecar: (pcmB64: string) => ipcRenderer.invoke("stt:transcribe", pcmB64),
+  openCharactersFolder: () => ipcRenderer.invoke("characters:open"),
+  setLaunchAtStartup: (on: boolean) => ipcRenderer.invoke("startup:set", on),
+  windowControl: (action: "minimize" | "close" | "fullscreen") => ipcRenderer.invoke("window:control", action),
+});

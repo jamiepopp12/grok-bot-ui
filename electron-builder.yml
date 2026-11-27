@@ -1,0 +1,38 @@
+appId: com.jamiepopp.jarvisdesk
+productName: Jarvis Desk
+executableName: JarvisDesk
+copyright: Personal use only. Not for redistribution.
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - "!node_modules/**"
+extraResources:
+  - from: public/characters
+    to: characters
+  - from: windows
+    to: windows
+  - from: sidecar
+    to: sidecar
+asar: true
+npmRebuild: false
+electronLanguages:
+  - en-US
+forceCodeSigning: false
+win:
+  target:
+    - target: dir
+      arch:
+        - x64
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Jarvis Desk
+  uninstallDisplayName: Jarvis Desk

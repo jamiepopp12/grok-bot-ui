@@ -1,0 +1,262 @@
+import { CancelledError, isAbortError, messageOf } from "./errors";
+import { scoreWakePhrase } from "./fuzzy";
+import { Session } from "./session";
+import { prepareSpokenText, userWantsLongForm } from "./speech";
+import type { Character, LlmClient, Phase, SpeechToText, TextToSpeech } from "./types";
+
+export type OrchestratorEvent =
+  | { type: "phase"; phase: Phase }
+  | { type: "session"; messages: { role: "user" | "assistant"; content: string }[] }
+  | { type: "draft"; text: string }
+  | { type: "wake"; score: number; transcript: string }
+  | { type: "error"; message: string }
+  | { type: "amplitude"; level: number };
+
+export interface TurnResult {
+  ok: boolean;
+  userText: string;
+  assistantText: string;
+  spokenText: string;
+  error?: string;
+}
+
+export interface SegmentResult {
+  kind: "ignored" | "nomatch" | "awake" | "empty" | "command";
+  transcript: string;
+  score: number;
+  reason?: string;
+  turn?: TurnResult;
+}
+
+const BUSY: Phase[] = ["thinking", "speaking", "transcribing"];
+
+export class Orchestrator {
+  phase: Phase = "idle";
+  muted = false;
+  private lastWakeAt = -Infinity;
+  private abort = new AbortController();
+  /** Bumped by cancel() so a stale turn cannot overwrite a newer phase. */
+  private token = 0;
+  private readonly listeners = new Set<(event: OrchestratorEvent) => void>();
+
+  constructor(
+    private character: Character,
+    readonly session: Session,
+    private readonly stt: SpeechToText,
+    private llm: LlmClient,
+    private tts: TextToSpeech,
+    private threshold = character.wakeThreshold,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  setCharacter(character: Character, threshold?: number): void {
+    this.character = character;
+    this.threshold = threshold ?? character.wakeThreshold;
+  }
+
+  setEngines(llm: LlmClient, tts: TextToSpeech): void {
+    this.llm = llm;
+    this.tts = tts;
+  }
+
+  setThreshold(threshold: number): void {
+    this.threshold = threshold;
+  }
+
+  on(listener: (event: OrchestratorEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (muted) this.cancel();
+    this.setPhase(muted ? "muted" : "idle");
+  }
+
+  cancel(): void {
+    this.token += 1;
+    this.abort.abort();
+    this.abort = new AbortController();
+  }
+
+  async onWakeSegment(pcm: Float32Array, sampleRate: number): Promise<SegmentResult> {
+    if (this.muted) return { kind: "ignored", transcript: "", score: 0, reason: "muted" };
+    if (BUSY.includes(this.phase)) {
+      return { kind: "ignored", transcript: "", score: 0, reason: "busy" };
+    }
+    if (this.now() - this.lastWakeAt < this.character.cooldownMs) {
+      return { kind: "ignored", transcript: "", score: 0, reason: "cooldown" };
+    }
+    const token = this.token;
+    this.setPhase("transcribing");
+    let transcript = "";
+    try {
+      transcript = (await this.stt.transcribe(pcm, sampleRate)).trim();
+    } catch (error) {
+      if (token === this.token && !isAbortError(error)) {
+        this.emit({ type: "error", message: messageOf(error) });
+      }
+      this.restore(token, "idle");
+      return { kind: "ignored", transcript: "", score: 0, reason: "stt" };
+    }
+    if (token !== this.token || this.muted) {
+      return { kind: "ignored", transcript, score: 0, reason: "muted" };
+    }
+    const scored = scoreWakePhrase(transcript, this.character.wakePhrase, this.threshold);
+    if (!scored.matched) {
+      this.restore(token, "idle");
+      return { kind: "nomatch", transcript, score: scored.score };
+    }
+    this.lastWakeAt = this.now();
+    this.emit({ type: "wake", score: scored.score, transcript });
+    const remainder = scored.remainder.trim();
+    if (remainder.length >= 2) {
+      const turn = await this.runTurn(remainder);
+      return { kind: "command", transcript, score: scored.score, turn };
+    }
+    this.restore(token, "listening");
+    return { kind: "awake", transcript, score: scored.score };
+  }
+
+  async onCommandSegment(pcm: Float32Array, sampleRate: number): Promise<SegmentResult> {
+    if (this.muted) return { kind: "ignored", transcript: "", score: 0, reason: "muted" };
+    if (this.phase === "thinking" || this.phase === "speaking") {
+      return { kind: "ignored", transcript: "", score: 0, reason: "busy" };
+    }
+    const token = this.token;
+    this.setPhase("transcribing");
+    let transcript = "";
+    try {
+      transcript = (await this.stt.transcribe(pcm, sampleRate)).trim();
+    } catch (error) {
+      if (token === this.token && !isAbortError(error)) {
+        this.emit({ type: "error", message: messageOf(error) });
+      }
+      this.restore(token, "listening");
+      return { kind: "ignored", transcript: "", score: 0, reason: "stt" };
+    }
+    if (token !== this.token || this.muted) {
+      return { kind: "ignored", transcript, score: 0, reason: "muted" };
+    }
+    if (!transcript) {
+      this.restore(token, "listening");
+      return { kind: "empty", transcript: "", score: 0 };
+    }
+    const scored = scoreWakePhrase(transcript, this.character.wakePhrase, this.threshold);
+    if (scored.matched && !scored.remainder.trim()) {
+      this.restore(token, "listening");
+      return { kind: "awake", transcript, score: scored.score };
+    }
+    const command = scored.matched && scored.remainder.trim() ? scored.remainder.trim() : transcript;
+    const turn = await this.runTurn(command);
+    return { kind: "command", transcript, score: scored.score, turn };
+  }
+
+  async submitText(text: string): Promise<TurnResult> {
+    return this.runTurn(text.trim());
+  }
+
+  returnToIdle(): void {
+    if (this.phase === "listening") this.setPhase(this.muted ? "muted" : "idle");
+  }
+
+  private async runTurn(text: string): Promise<TurnResult> {
+    if (!text) {
+      return { ok: false, userText: "", assistantText: "", spokenText: "", error: "empty" };
+    }
+    this.cancel();
+    const token = this.token;
+    const signal = this.abort.signal;
+    this.session.add("user", text);
+    this.emitSession();
+    this.emit({ type: "draft", text: "" });
+    this.setPhase("thinking");
+    let assistant = "";
+    try {
+      const messages = this.session.toApiMessages(this.character.personaPrompt);
+      for await (const chunk of this.llm.streamReply(messages, signal)) {
+        if (signal.aborted || token !== this.token) throw new CancelledError();
+        assistant += chunk;
+        this.emit({ type: "draft", text: assistant });
+      }
+      if (signal.aborted || token !== this.token) throw new CancelledError();
+    } catch (error) {
+      if (token === this.token) this.emit({ type: "draft", text: "" });
+      if (isAbortError(error) || token !== this.token) {
+        if (token === this.token) {
+          this.session.popLastUser(text);
+          this.emitSession();
+          this.restore(token, "idle");
+        }
+        return { ok: false, userText: text, assistantText: "", spokenText: "", error: "cancelled" };
+      }
+      const message = messageOf(error);
+      this.emit({ type: "error", message });
+      this.restore(token, "idle");
+      return { ok: false, userText: text, assistantText: "", spokenText: "", error: message };
+    }
+    assistant = assistant.trim();
+    if (!assistant) {
+      if (token === this.token) this.emit({ type: "draft", text: "" });
+      const message = "Grok returned an empty reply.";
+      if (token === this.token) this.emit({ type: "error", message });
+      this.restore(token, "idle");
+      return { ok: false, userText: text, assistantText: "", spokenText: "", error: message };
+    }
+    if (token !== this.token) {
+      return { ok: false, userText: text, assistantText: assistant, spokenText: "", error: "cancelled" };
+    }
+    this.session.add("assistant", assistant);
+    this.emit({ type: "draft", text: "" });
+    this.emitSession();
+    const spoken = prepareSpokenText(assistant, {
+      maxSentences: this.character.maxSpokenSentences,
+      userAskedForMore: userWantsLongForm(text),
+    });
+    this.setPhase("speaking");
+    try {
+      await this.tts.speak(spoken, {
+        signal,
+        onAmplitude: (level) => {
+          if (token === this.token) this.emit({ type: "amplitude", level });
+        },
+      });
+    } catch (error) {
+      if (isAbortError(error) || token !== this.token) {
+        this.restore(token, "idle");
+        return {
+          ok: false,
+          userText: text,
+          assistantText: assistant,
+          spokenText: spoken,
+          error: "cancelled",
+        };
+      }
+      const message = messageOf(error);
+      if (token === this.token) this.emit({ type: "error", message });
+      this.restore(token, "idle");
+      return { ok: false, userText: text, assistantText: assistant, spokenText: spoken, error: message };
+    }
+    this.restore(token, "idle");
+    return { ok: true, userText: text, assistantText: assistant, spokenText: spoken };
+  }
+
+  private restore(token: number, phase: "idle" | "listening"): void {
+    if (token !== this.token) return;
+    this.setPhase(this.muted ? "muted" : phase);
+  }
+
+  private setPhase(phase: Phase): void {
+    this.phase = phase;
+    this.emit({ type: "phase", phase });
+  }
+
+  private emitSession(): void {
+    this.emit({ type: "session", messages: this.session.messages.map((line) => ({ ...line })) });
+  }
+
+  private emit(event: OrchestratorEvent): void {
+    for (const listener of this.listeners) listener(event);
+  }
+}
