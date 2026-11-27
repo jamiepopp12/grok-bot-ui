@@ -88,8 +88,26 @@ export interface Settings {
   updateFeedUrl: string;
   /** Optional per-bot chat addresses. Empty until Jamie saves one. */
   botChatUrls: Record<string, string>;
-  /** When on, a short xAI pass cleans dictation before it is sent. On by default. */
+  /** Optional xAI cleanup of a heard line. Off by default. The desk does not type into Grok Bot. */
   polishTranscripts: boolean;
+  /** Shell-controlled browser on this PC. On by default. */
+  botDeskEnabled: boolean;
+  /** Read the visible Grok Bot window with UI Automation. Off by default. */
+  mirrorChat: boolean;
+  /** Small always-on-top window so the Grok Bot chat can sit beside the overlay. */
+  compactMode: boolean;
+  /** Which half of the work area the overlay keeps. Off leaves the full-screen desk. */
+  halfSide: "left" | "right" | "off";
+  /** Hang up the overlay call after this many quiet seconds. 10 to 120. */
+  silenceSeconds: number;
+  /** Comma-separated accessible names for the voice-call button. */
+  callButtonNames: string;
+  /** Comma-separated accessible names for Hang up. */
+  hangupButtonNames: string;
+  /** Recorded when Jamie clicks the Call button once. */
+  learnedCall: { name: string; automationId: string; controlType: string; path: string[] } | null;
+  /** Recorded when Jamie clicks Hang up once. */
+  learnedHangup: { name: string; automationId: string; controlType: string; path: string[] } | null;
 }
 
 export const DEFAULT_MODEL = "grok-4.7";

@@ -185,10 +185,41 @@ select {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+.call-state {
+  display: inline-flex;
+  margin-top: 0.35rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: #f4fdff;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  padding: 0.2rem 0.7rem;
+}
+
+.hangup-ring {
+  position: absolute;
+  inset: 8%;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 3px solid #ffc14d;
+  box-shadow: 0 0 24px rgba(255, 193, 77, 0.45);
+  color: #fff6df;
+  font-size: 1.4rem;
+  pointer-events: none;
+}
+
 .save-glow {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--accent) 70%, white),
-    0 10px 36px color-mix(in srgb, var(--accent) 42%, transparent);
+  background: #f7feff !important;
+  color: #042833 !important;
+  border: 2px solid #3ddcff !important;
+  box-shadow: 0 0 0 1px #ffffff, 0 10px 28px rgba(61, 220, 255, 0.45);
+}
+
+.save-glow:hover {
+  background: #3ddcff !important;
+  color: #ffffff !important;
 }
 
 .update-banner {

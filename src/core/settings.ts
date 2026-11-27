@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { stripSecretFields } from "./errors";
+import { DEFAULT_CALL_NAMES, DEFAULT_HANGUP_NAMES } from "./uia";
 import { DEFAULT_MODEL, type Settings, type WakeSensitivity } from "./types";
 
 const settingsSchema = z.object({
@@ -15,7 +16,32 @@ const settingsSchema = z.object({
   launchAtStartup: z.boolean().default(false),
   updateFeedUrl: z.string().default(""),
   botChatUrls: z.record(z.string(), z.string()).default({}),
-  polishTranscripts: z.boolean().default(true),
+  polishTranscripts: z.boolean().default(false),
+  botDeskEnabled: z.boolean().default(true),
+  mirrorChat: z.boolean().default(false),
+  compactMode: z.boolean().default(false),
+  halfSide: z.enum(["left", "right", "off"]).default("off"),
+  silenceSeconds: z.number().int().min(10).max(120).default(30),
+  callButtonNames: z.string().default(DEFAULT_CALL_NAMES),
+  hangupButtonNames: z.string().default(DEFAULT_HANGUP_NAMES),
+  learnedCall: z
+    .object({
+      name: z.string().default(""),
+      automationId: z.string().default(""),
+      controlType: z.string().default(""),
+      path: z.array(z.string()).default([]),
+    })
+    .nullable()
+    .default(null),
+  learnedHangup: z
+    .object({
+      name: z.string().default(""),
+      automationId: z.string().default(""),
+      controlType: z.string().default(""),
+      path: z.array(z.string()).default([]),
+    })
+    .nullable()
+    .default(null),
 });
 
 export function defaultSettings(): Settings {

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell, Tray } from "electron";
 import { collectJsonEntries, loadRegistry } from "../core/characters";
 import { testElevenKey } from "../core/elevenlabs";
 import { synthesizeEleven } from "../core/elevenlabs";
@@ -14,13 +14,20 @@ import { NEW_BOT_TEMPLATE } from "../core/template";
 import type { ApiMessage, ReasoningEffort, SecretName, Settings, TtsPreference, VoiceSettings } from "../core/types";
 import { streamXaiChat, synthesizeXaiSpeech, testXaiKey } from "../core/xai";
 import { SecretVault } from "./secrets";
-import { SUPREME_APP_LINK, supremePromptLink } from "../bots/supreme";
+import { summonTarget } from "../bots/switcher";
+import { SUPREME_APP_LINK } from "../bots/supreme";
+import { halfLayout } from "../core/layout";
+import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
+import { wipeBotDesk } from "../botdesk/dispatch";
+import { viewStatus } from "../botdesk/lock";
+import { deskPaths } from "../botdesk/paths";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, setupUpdates } from "./updates";
 
 const vault = new SecretVault();
 const chatJobs = new Map<string, AbortController>();
 const speakJobs = new Map<string, AbortController>();
 let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
 let sidecar: ChildProcessWithoutNullStreams | null = null;
 let sidecarReady = false;
 let sidecarDevice = "none";
@@ -124,11 +131,18 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       webviewTag: false,
+      backgroundThrottling: false,
     },
   });
   win.once("ready-to-show", () => {
-    win?.show();
-    win?.setFullScreen(true);
+    const settings = readSettings();
+    if (settings.halfSide === "left" || settings.halfSide === "right") applyHalf(settings.halfSide);
+    else if (settings.compactMode) applyCompact(true);
+    else {
+      win?.show();
+      win?.setFullScreen(true);
+    }
+    ensureTray();
   });
   const dev = process.env.GROK_UI_DEV_SERVER;
   if (dev) void win.loadURL(dev);
@@ -136,6 +150,121 @@ function createWindow(): void {
   win.on("closed", () => {
     win = null;
   });
+}
+
+function restoreOverlay(): void {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.show();
+}
+
+function applyHalf(side: "left" | "right") {
+  if (!win) return null;
+  if (win.isFullScreen()) win.setFullScreen(false);
+  win.setAlwaysOnTop(false);
+  const layout = halfLayout(screen.getDisplayMatching(win.getBounds()).workArea, side);
+  win.setBounds(layout.ours);
+  win.show();
+  return layout;
+}
+
+function applyCompact(on: boolean): void {
+  if (!win) return;
+  if (on) {
+    if (win.isFullScreen()) win.setFullScreen(false);
+    win.setAlwaysOnTop(true, "floating");
+    win.setMinimumSize(360, 520);
+    win.setSize(420, 720);
+  } else {
+    win.setAlwaysOnTop(false);
+    win.setMinimumSize(880, 640);
+  }
+  win.show();
+}
+
+function ensureTray(): void {
+  if (tray) return;
+  const iconPath = path.join(app.getAppPath(), "build", "icon.png");
+  if (!fs.existsSync(iconPath)) return;
+  const image = nativeImage.createFromPath(iconPath);
+  if (image.isEmpty()) return;
+  tray = new Tray(image.resize({ width: 16, height: 16 }));
+  tray.setToolTip("Grok Bot UI");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Show", click: () => restoreOverlay() },
+      { label: "Quit", click: () => app.quit() },
+    ]),
+  );
+  tray.on("click", () => restoreOverlay());
+}
+
+function appDeskPaths() {
+  return { ...deskPaths(process.env), settingsFile: settingsPath() };
+}
+
+function uiaLogPath(): string {
+  const dir = path.join(app.getPath("userData"), "logs");
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, "uia.log");
+}
+
+async function runUia(action: "discover" | "learn" | "invoke", which: "call" | "hangup"): Promise<{ code: number; out: string }> {
+  if (process.platform !== "win32") return { code: 1, out: '{"ok":false,"method":"fallback","error":"not_windows"}' };
+  const settings = readSettings();
+  const learned = which === "call" ? settings.learnedCall : settings.learnedHangup;
+  const names = which === "call" ? settings.callButtonNames : settings.hangupButtonNames;
+  const learnedArg = Buffer.from(JSON.stringify(learned ?? {}), "utf8").toString("base64");
+  const hide = action === "invoke" && Boolean(win && !win.isMinimized());
+  if (hide && win) {
+    if (win.isFullScreen()) win.setFullScreen(false);
+    win.setAlwaysOnTop(false);
+    win.minimize();
+  }
+  const result = await runCapture(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      resource("windows", "uia-call.ps1"),
+      "-Action",
+      action,
+      "-Which",
+      which,
+      "-Names",
+      names,
+      "-Learned",
+      learnedArg,
+      "-LogFile",
+      uiaLogPath(),
+    ],
+    action === "learn" ? 25000 : 15000,
+  );
+  if (hide) restoreOverlay();
+  const summary = result.out
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("{"))
+    .at(-1);
+  log(`uia ${action} ${which} ${summary ?? "no-json"}`);
+  return result;
+}
+
+function lastJson(raw: string): Record<string, unknown> | null {
+  const line = raw
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter((item) => item.startsWith("{"))
+    .at(-1);
+  if (!line) return null;
+  try {
+    return JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 function runCapture(bin: string, args: string[], timeoutMs: number): Promise<{ code: number; out: string }> {
@@ -273,7 +402,17 @@ async function speakSapi(ssml: string, hints: string[]): Promise<Buffer> {
 
 function registerIpc(): void {
   ipcMain.handle("settings:get", () => readSettings());
-  ipcMain.handle("settings:set", (_event, value: unknown) => writeSettings(value));
+  ipcMain.handle("settings:set", async (_event, value: unknown) => {
+    const previous = readSettings();
+    const settings = writeSettings(value);
+    if (previous.botDeskEnabled && !settings.botDeskEnabled) await wipeBotDesk(appDeskPaths());
+    if (settings.halfSide !== previous.halfSide) {
+      if (settings.halfSide === "left" || settings.halfSide === "right") applyHalf(settings.halfSide);
+    } else if (settings.compactMode !== previous.compactMode) {
+      applyCompact(settings.compactMode);
+    }
+    return settings;
+  });
   ipcMain.handle("updates:status", () => currentUpdateStatus());
   ipcMain.handle("updates:check", () => checkForUpdatesNow(log));
   ipcMain.handle("updates:install", () => installDownloadedUpdate());
@@ -318,7 +457,10 @@ function registerIpc(): void {
   ipcMain.handle("window:control", (event, action: string) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) return false;
-    if (action === "minimize") window.minimize();
+    if (action === "minimize") {
+      if (window.isFullScreen()) window.setFullScreen(false);
+      window.minimize();
+    }
     if (action === "close") window.close();
     if (action === "fullscreen") window.setFullScreen(!window.isFullScreen());
     return window.isFullScreen();
@@ -326,23 +468,110 @@ function registerIpc(): void {
   ipcMain.handle("grok:open", async () => {
     try {
       await shell.openExternal(SUPREME_APP_LINK);
+      restoreOverlay();
       return { ok: true, message: "Opened Grok Bot." };
     } catch (error) {
       return { ok: false, message: messageOf(error) };
     }
   });
-  ipcMain.handle("grok:send", async (_event, text: string) => {
+  ipcMain.handle("grok:summon", async (_event, url: string) => {
+    const target = summonTarget(String(url ?? ""));
+    if (!target.ok) return { ok: false, started: false, message: "That is not a Grok Bot chat link." };
     try {
-      await shell.openExternal(supremePromptLink(String(text ?? "")));
+      await shell.openExternal(target.url);
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      const ran = await runUia("invoke", "call");
+      const invoked = invokeResult(ran.out);
+      restoreOverlay();
+      if (invoked.ok) return { ok: true, started: true, message: "" };
+      return { ok: true, started: false, message: "Tap Call in Grok Bot." };
     } catch (error) {
-      return { ok: false, message: messageOf(error) };
+      return { ok: false, started: false, message: messageOf(error) };
     }
-    if (process.platform === "win32") {
-      const script = resource("windows", "send-enter.ps1");
-      await runCapture("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], 8000);
-    }
-    return { ok: true, message: "Placed in Supreme Leader's composer." };
   });
+  ipcMain.handle("grok:hangup", async () => {
+    const ran = await runUia("invoke", "hangup");
+    const invoked = invokeResult(ran.out);
+    return { ok: invoked.ok, method: invoked.method };
+  });
+  ipcMain.handle("uia:learn", async (_event, which: string) => {
+    const kind = which === "hangup" ? "hangup" : "call";
+    const ran = await runUia("learn", kind);
+    const parsed = parseUiaPayload(ran.out);
+    const button = parseLearnedButton(parsed?.button);
+    if (parsed?.ok === true && button && (button.name || button.automationId)) {
+      const settings = readSettings();
+      writeSettings({ ...settings, ...(kind === "call" ? { learnedCall: button } : { learnedHangup: button }) });
+      return { ok: true, button, message: `Saved ${button.name || button.automationId}.` };
+    }
+    return {
+      ok: false,
+      button: null,
+      message: parsed?.error === "timeout" ? "No click within 20 seconds." : "Could not read that control.",
+    };
+  });
+  ipcMain.handle("uia:discover", async () => {
+    const ran = await runUia("discover", "call");
+    const parsed = parseUiaPayload(ran.out);
+    const count = typeof parsed?.count === "number" ? parsed.count : 0;
+    return {
+      ok: parsed?.ok === true,
+      message: parsed?.ok === true ? `Logged ${count} buttons. See uia.log on this PC.` : "Grok Bot was not in a visible window.",
+    };
+  });
+  ipcMain.handle("window:restore", () => {
+    restoreOverlay();
+  });
+  ipcMain.handle("layout:compact", (_event, on: boolean) => {
+    applyCompact(Boolean(on));
+  });
+  ipcMain.handle("layout:half", async (_event, payload: { side?: string; hint?: string }) => {
+    const side = payload?.side === "right" ? "right" : "left";
+    const layout = applyHalf(side);
+    if (!layout || process.platform !== "win32") return { ok: true, moved: false };
+    const result = await runCapture(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        resource("windows", "place-grok.ps1"),
+        "-X",
+        String(layout.other.x),
+        "-Y",
+        String(layout.other.y),
+        "-Width",
+        String(layout.other.width),
+        "-Height",
+        String(layout.other.height),
+        "-Hint",
+        String(payload?.hint ?? ""),
+      ],
+      8000,
+    );
+    const parsed = lastJson(result.out);
+    return { ok: true, moved: parsed?.moved === true };
+  });
+  ipcMain.handle("grok:mirror", async () => {
+    if (process.platform !== "win32") {
+      return { ok: false, lines: [], note: "The chat mirror only runs on Windows." };
+    }
+    const result = await runCapture(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "mirror-grok.ps1")],
+      8000,
+    );
+    const parsed = lastJson(result.out);
+    const lines = Array.isArray(parsed?.lines) ? parsed.lines.filter((line): line is string => typeof line === "string") : [];
+    return {
+      ok: parsed?.ok === true,
+      lines: lines.map((line) => line.replace(/\bxai-[A-Za-z0-9_-]{6,}\b/g, "xai-…").slice(0, 400)),
+      note: typeof parsed?.note === "string" ? parsed.note : "Could not read the Grok Bot window.",
+    };
+  });
+  ipcMain.handle("botdesk:status", () => viewStatus(appDeskPaths(), Date.now()));
+  ipcMain.handle("botdesk:wipe", () => wipeBotDesk(appDeskPaths()));
 
   ipcMain.on("chat-start", (event, payload: { id: string; messages: ApiMessage[]; model: string; reasoningEffort: ReasoningEffort }) => {
     const controller = new AbortController();

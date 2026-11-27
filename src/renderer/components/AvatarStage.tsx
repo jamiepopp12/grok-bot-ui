@@ -7,12 +7,14 @@ export function AvatarStage({
   phase,
   levelRef,
   accent,
+  hangupIn = null,
 }: {
   name: string;
   src: string;
   phase: Phase;
   levelRef: { current: number };
   accent: string;
+  hangupIn?: number | null;
 }) {
   const frame = useRef<HTMLDivElement>(null);
 
@@ -34,6 +36,11 @@ export function AvatarStage({
     <div className="flex flex-col items-center" data-testid="avatar-stage">
       <div ref={frame} className={`avatar-frame avatar-${phase}`} style={{ ["--accent" as string]: accent }}>
         <img src={src} alt="" className="avatar-face" />
+        {hangupIn ? (
+          <div className="hangup-ring" data-testid="hangup-ring" aria-hidden>
+            <span>{hangupIn}</span>
+          </div>
+        ) : null}
       </div>
       <p className="mt-4 text-center text-sm tracking-[0.28em] text-white/70 uppercase">{name}</p>
     </div>

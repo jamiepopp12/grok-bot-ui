@@ -10,3 +10,6 @@ release/
 playwright-report/
 test-results/
 .vite/
+resources/botdesk/botdesk.cjs
+resources/botdesk/botdesk.cjs.map
+resources/botdesk/node_modules/

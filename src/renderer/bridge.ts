@@ -44,7 +44,16 @@ export interface DeskBridge {
   setLaunchAtStartup(on: boolean): Promise<void>;
   windowControl(action: "minimize" | "close" | "fullscreen"): Promise<boolean>;
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
-  sendGrokPrompt(text: string): Promise<{ ok: boolean; message: string }>;
+  summonBot(url: string): Promise<{ ok: boolean; started: boolean; message: string }>;
+  hangupCall(): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
+  learnUia(which: "call" | "hangup"): Promise<{ ok: boolean; button: { name: string; automationId: string; controlType: string; path: string[] } | null; message: string }>;
+  discoverUia(): Promise<{ ok: boolean; message: string }>;
+  restoreWindow(): Promise<void>;
+  snapHalf(side: "left" | "right", hint?: string): Promise<{ ok: boolean; moved: boolean }>;
+  setCompact(on: boolean): Promise<void>;
+  mirrorChat(): Promise<{ ok: boolean; lines: string[]; note: string }>;
+  botDeskStatus(): Promise<{ enabled: boolean; held: boolean; bot: string; expiresAt: string }>;
+  wipeBotDesk(): Promise<{ ok: boolean }>;
   appVersion(): Promise<string>;
   updateStatus(): Promise<UpdateStatus>;
   checkForUpdates(): Promise<UpdateStatus>;
@@ -153,8 +162,35 @@ const previewBridge: DeskBridge = {
   async openGrokBot() {
     return { ok: false, message: "Grok Bot opens from the installed app." };
   },
-  async sendGrokPrompt() {
-    return { ok: false, message: "Couldn't reach the chat. This preview cannot open Grok Bot." };
+  async summonBot() {
+    return { ok: false, started: false, message: "Tap Call in Grok Bot. This preview cannot open the desktop app." };
+  },
+  async hangupCall() {
+    return { ok: false, method: "fallback" as const };
+  },
+  async learnUia() {
+    return { ok: false, button: null, message: "Button learning runs in the installed app on Windows." };
+  },
+  async discoverUia() {
+    return { ok: false, message: "Button discovery runs in the installed app on Windows." };
+  },
+  async restoreWindow() {
+    return;
+  },
+  async snapHalf() {
+    return { ok: false, moved: false };
+  },
+  async setCompact() {
+    return;
+  },
+  async mirrorChat() {
+    return { ok: false, lines: [], note: "The chat mirror runs in the installed app." };
+  },
+  async botDeskStatus() {
+    return { enabled: true, held: false, bot: "", expiresAt: "" };
+  },
+  async wipeBotDesk() {
+    return { ok: true };
   },
   async appVersion() {
     return packageJson.version;

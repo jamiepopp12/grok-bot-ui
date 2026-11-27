@@ -173,6 +173,35 @@ function secondPart(word: string, sensitivity: WakeSensitivity): number {
  * and in the last three words. Loose (the default) accepts the Whisper
  * mishears Jamie actually gets. Strict stays with a close spelling.
  */
+/** First-name wake. "Supreme" stays fuzzy, and "supreme court" does not count. Other names must sit at the start, not mid-sentence. */
+export function matchLooseName(
+  transcript: string,
+  name: string,
+  sensitivity: WakeSensitivity = "loose",
+): { matched: boolean; score: number } {
+  const target = normalizeSpeech(name);
+  if (!target) return { matched: false, score: 0 };
+  if (target === "supreme") {
+    const words = collapseSplits(normalizeSpeech(transcript).split(" ").filter(Boolean));
+    for (let i = 0; i < words.length && i < 3; i++) {
+      let idx = i;
+      if (FILLERS.has(words[idx]!) && idx + 1 < words.length) idx += 1;
+      if (idx > 1) continue;
+      const token = words[idx];
+      if (!token) continue;
+      const next = words[idx + 1];
+      if (next === "court" || next === "reader") continue;
+      const score = firstPart(token, sensitivity);
+      if (score > 0) return { matched: true, score };
+    }
+    return { matched: false, score: 0 };
+  }
+  const threshold = sensitivity === "strict" ? 0.9 : sensitivity === "normal" ? 0.8 : 0.7;
+  const scored = scoreWakePhrase(transcript, name, threshold);
+  if (!scored.matched || scored.startWord > 1) return { matched: false, score: scored.score };
+  return { matched: true, score: scored.score };
+}
+
 export function matchWake(
   transcript: string,
   phrase: string,

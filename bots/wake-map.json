@@ -3,7 +3,8 @@
     {
       "id": "supreme-leader",
       "name": "Supreme Leader",
-      "wakePhrase": "Supreme Leader",
+      "wakePhrase": "Supreme",
+      "aliases": [],
       "wakeThreshold": 0.7,
       "chatUrl": "grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8",
       "accent": "#3ddcff",

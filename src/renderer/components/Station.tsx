@@ -79,6 +79,9 @@ export function LiveStation({
         avatarSrc={face}
         exchange={desk.exchange}
         fullscreen={fullscreen}
+        callLabel={desk.callLabel}
+        hint={desk.hint}
+        hangupIn={desk.hangupIn}
         onToggleMute={desk.toggleMute}
         onSubmit={desk.submit}
         onStop={desk.stop}
@@ -133,7 +136,7 @@ export function ShotStation({ character, shot }: { character: Character; shot: "
       caption={shot === "listening" ? "what's still open today" : undefined}
       sttNote="Local wake spotter"
       voiceNote="xAI speech · sirius"
-      bot={{ id: "supreme-leader", name: "Supreme Leader", wakePhrase: "Supreme Leader", wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "sirius", xaiSpeed: 1.18, useSpeechTags: true, offlinePitch: 1.48, offlineRate: 1.12, offlineVoiceHints: [] } }}
+      bot={{ id: "supreme-leader", name: "Supreme Leader", wakePhrase: "Supreme", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "sirius", xaiSpeed: 1.18, useSpeechTags: true, offlinePitch: 1.48, offlineRate: 1.12, offlineVoiceHints: [] } }}
       avatarSrc={leaderAvatar}
       exchange={
         shot === "talking"
@@ -170,6 +173,9 @@ function DeskView({
   avatarSrc,
   exchange,
   fullscreen,
+  callLabel = "Idle — say a name",
+  hint = null,
+  hangupIn = null,
   onToggleMute,
   onSubmit,
   onStop,
@@ -193,6 +199,9 @@ function DeskView({
   avatarSrc: string;
   exchange: { raw: string; cleaned: string } | null;
   fullscreen: boolean;
+  callLabel?: string;
+  hint?: string | null;
+  hangupIn?: number | null;
   onToggleMute: () => void;
   onSubmit: (text: string) => void;
   onStop: () => void;
@@ -219,6 +228,9 @@ function DeskView({
         <div>
           <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Grok Bot UI</p>
           <p className="text-xs text-white/45">Personal station</p>
+          <p className="call-state" data-testid="call-state">
+            {callLabel}
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button
@@ -261,7 +273,7 @@ function DeskView({
         <p className="text-[11px] tracking-[0.38em] text-white/45 uppercase">{character.tagline}</p>
         <h1 className="font-display mt-2 text-center text-4xl leading-none text-[#f4f7fb] sm:text-6xl">{character.name}</h1>
         <div className="mt-2 grid w-full flex-1 grid-cols-1 items-center gap-6 lg:grid-cols-[minmax(260px,440px)_minmax(0,1fr)]">
-          <AvatarStage name={bot.name} src={avatarSrc} phase={phase} levelRef={levelRef} accent={bot.accent || character.accent} />
+          <AvatarStage name={bot.name} src={avatarSrc} phase={phase} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} />
           <div className="glass flex h-[min(52dvh,560px)] min-h-[240px] min-w-0 flex-col overflow-hidden rounded-3xl">
             <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
               <p className="text-xs tracking-[0.22em] text-white/50 uppercase">{bot.name}</p>
@@ -269,6 +281,11 @@ function DeskView({
                 Open Grok Bot
               </Button>
             </div>
+            {hint ? (
+              <p className="border-b border-white/10 px-4 py-3 text-sm text-white/80" data-testid="call-hint">
+                {hint}
+              </p>
+            ) : null}
             {exchange ? (
               <div data-testid="exchange" className="space-y-1 border-b border-white/10 px-4 py-3 text-sm">
                 <p className="text-white/50">
@@ -402,6 +419,7 @@ function SettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="settings-sheet"
+        style={{ ["--accent" as string]: "#3ddcff", ["--accent-2" as string]: "#2f6bff" }}
         onSave={() => void persist()}
         footer={
           <div className="space-y-3">
@@ -561,6 +579,86 @@ function SettingsDialog({
             </div>
           </SettingsPanel>
 
+          <SettingsPanel eyebrow="Voice call" title="Call buttons">
+            <p className="text-sm text-white/70">
+              Saying a bot's first name hangs up, opens that chat, and presses Call. End, stop, or {draft.silenceSeconds}s of silence hangs up. If a button cannot be pressed, the desk says Tap Call or Tap Hang up.
+            </p>
+            <div className="space-y-3">
+              <Label htmlFor="silence">Silence hang-up · {draft.silenceSeconds}s</Label>
+              <Slider
+                id="silence"
+                min={10}
+                max={120}
+                step={5}
+                value={[draft.silenceSeconds]}
+                onValueChange={(value) => save({ ...draft, silenceSeconds: value[0] ?? 30 })}
+              />
+            </div>
+            <p className="text-sm text-white/70">
+              The desk presses Call and Hang up in Grok Bot. If a button has a different name, type it here, or click Learn and then click that button once.
+            </p>
+            <div className="space-y-2">
+              <Label htmlFor="call-names">Call button names</Label>
+              <Input
+                id="call-names"
+                value={draft.callButtonNames}
+                onChange={(event) => save({ ...draft, callButtonNames: event.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="hangup-names">Hang up button names</Label>
+              <Input
+                id="hangup-names"
+                value={draft.hangupButtonNames}
+                onChange={(event) => save({ ...draft, hangupButtonNames: event.target.value })}
+              />
+            </div>
+            <p className="text-sm text-white/75">
+              Call: {draft.learnedCall ? draft.learnedCall.name || draft.learnedCall.automationId || "saved" : "not learned"}
+              {" · "}
+              Hang up: {draft.learnedHangup ? draft.learnedHangup.name || draft.learnedHangup.automationId || "saved" : "not learned"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setNote("Click the Call button in Grok Bot.");
+                  void bridge.learnUia("call").then(async (result) => {
+                    setNote(result.message);
+                    if (!result.ok || !result.button) return;
+                    const next = { ...draft, learnedCall: result.button };
+                    setDraft(next);
+                    await bridge.saveSettings(next);
+                    onSettings(next);
+                  });
+                }}
+              >
+                Learn Call
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setNote("Click Hang up in Grok Bot.");
+                  void bridge.learnUia("hangup").then(async (result) => {
+                    setNote(result.message);
+                    if (!result.ok || !result.button) return;
+                    const next = { ...draft, learnedHangup: result.button };
+                    setDraft(next);
+                    await bridge.saveSettings(next);
+                    onSettings(next);
+                  });
+                }}
+              >
+                Learn Hang up
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => void bridge.discoverUia().then((result) => setNote(result.message))}>
+                Log buttons
+              </Button>
+            </div>
+          </SettingsPanel>
+
           <SettingsPanel eyebrow="This PC" title="Startup">
             <div className="flex items-center justify-between gap-4">
               <Label htmlFor="startup">Launch when Windows starts</Label>
@@ -569,7 +667,7 @@ function SettingsDialog({
             <div className="flex items-center justify-between gap-4">
               <div>
                 <p className="text-[10px] tracking-[0.22em] text-white/45 uppercase">Installed</p>
-                <p className="font-display text-2xl leading-none">{appVersion || "1.0.1"}</p>
+                <p className="font-display text-2xl leading-none">{appVersion || "1.0.2"}</p>
               </div>
               <Button
                 type="button"

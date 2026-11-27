@@ -8,8 +8,10 @@ import { encodeInt16 } from "../core/pcm";
 import { chooseSttBackend, chooseTtsProvider } from "../core/providers";
 import { Session } from "../core/session";
 import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } from "../core/types";
-import { CLEANUP_SYSTEM, SENT_TO_BOT } from "../bots/supreme";
-import { BOTS, botForTranscript, type DeskBot } from "../bots/map";
+import { hangupCountdown, hearDesk, shouldHangUp, botSpeechDetectable } from "../bots/calls";
+import { cleanupRequest } from "../bots/supreme";
+import { BOTS, type DeskBot } from "../bots/map";
+import { playHangupChime } from "./audio/chime";
 import { WhisperClient } from "./stt/whisperClient";
 
 function bytesToBase64(pcm: Float32Array): string {
@@ -54,6 +56,11 @@ export function useDesk(character: Character, settings: Settings) {
   const hasKeyRef = useRef(false);
   const activeBotRef = useRef<DeskBot>(BOTS[0]!);
   const [activeBot, setActiveBot] = useState<DeskBot>(BOTS[0]!);
+  const [onCall, setOnCall] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
+  const [hangupIn, setHangupIn] = useState<number | null>(null);
+  const onCallRef = useRef(false);
+  const lastVoiceRef = useRef(0);
   const [exchange, setExchange] = useState<{ raw: string; cleaned: string } | null>(null);
 
   useEffect(() => {
@@ -76,36 +83,9 @@ export function useDesk(character: Character, settings: Settings) {
       },
     };
     const llm = {
-      streamReply(apiMessages: ApiMessage[], signal?: AbortSignal) {
-        const lastUser = [...apiMessages].reverse().find((message) => message.role === "user")?.content ?? "";
+      streamReply(_apiMessages: ApiMessage[], _signal?: AbortSignal) {
         return (async function* botReply() {
-          let outgoing = lastUser;
-          if (settingsRef.current.polishTranscripts && hasKeyRef.current && bridge.isDesktop) {
-            let cleaned = "";
-            try {
-              await bridge.streamChat(
-                {
-                  messages: [
-                    { role: "system", content: CLEANUP_SYSTEM },
-                    { role: "user", content: lastUser },
-                  ],
-                  model: settingsRef.current.model,
-                  reasoningEffort: "low",
-                },
-                (token) => {
-                  cleaned += token;
-                },
-              );
-              if (cleaned.trim()) outgoing = cleaned.trim();
-            } catch {
-              outgoing = lastUser;
-            }
-          }
-          setExchange({ raw: lastUser, cleaned: outgoing });
-          const sent = await bridge.sendGrokPrompt(outgoing);
-          if (signal?.aborted) return;
-          if (!sent.ok) throw new Error(sent.message);
-          yield SENT_TO_BOT;
+          throw new Error("This desk switches live calls. It does not type into Grok Bot.");
         })();
       },
     };
@@ -145,6 +125,39 @@ export function useDesk(character: Character, settings: Settings) {
         await speakBrowser(text, botVoice.offlinePitch, botVoice.offlineRate, level, opts?.signal);
       },
     };
+    const switchTo = async (bot: DeskBot, transcript: string) => {
+      let missed = "";
+      if (onCallRef.current) {
+        const ended = await bridge.hangupCall();
+        if (!ended.ok) missed = "Tap Hang up in Grok Bot. ";
+      }
+      activeBotRef.current = bot;
+      setActiveBot(bot);
+      onCallRef.current = true;
+      setOnCall(true);
+      lastVoiceRef.current = Date.now();
+      setHangupIn(null);
+      const opened = await bridge.summonBot(bot.chatUrl);
+      setHint(opened.started ? `On call with ${bot.name}.` : `${missed}${opened.message || "Tap Call in Grok Bot."}`);
+      if (settingsRef.current.polishTranscripts && hasKeyRef.current && bridge.isDesktop) {
+        void bridge
+          .streamChat(
+            { messages: cleanupRequest(transcript), model: settingsRef.current.model, reasoningEffort: "low" },
+            () => undefined,
+          )
+          .catch(() => undefined);
+      }
+    };
+    const finishCall = async (reason: "command" | "silence") => {
+      if (!onCallRef.current && reason === "command") return;
+      onCallRef.current = false;
+      setOnCall(false);
+      setHangupIn(null);
+      void playHangupChime();
+      const ended = await bridge.hangupCall();
+      setHint(ended.ok ? "Call ended." : "Tap Hang up in Grok Bot.");
+      void bridge.restoreWindow();
+    };
     const orch = new Orchestrator(
       character,
       session,
@@ -153,13 +166,20 @@ export function useDesk(character: Character, settings: Settings) {
       tts,
       settings.wakeThreshold ?? character.wakeThreshold,
     );
+    orch.setSpotter((transcript) => {
+      const heard = hearDesk(transcript, settingsRef.current.wakeSensitivity);
+      if (heard.type === "end") return onCallRef.current ? "end" : "nomatch";
+      if (heard.type === "wake") return "wake";
+      return onCallRef.current ? "speech" : "nomatch";
+    });
     const stop = orch.on((event) => {
       if (event.type === "wake") {
-        const match = botForTranscript(event.transcript, settingsRef.current);
-        if (match) {
-          activeBotRef.current = match;
-          setActiveBot(match);
-        }
+        const heard = hearDesk(event.transcript, settingsRef.current.wakeSensitivity);
+        if (heard.type === "wake") void switchTo(heard.bot, event.transcript);
+      } else if (event.type === "end") {
+        if (onCallRef.current) void finishCall("command");
+      } else if (event.type === "speech") {
+        lastVoiceRef.current = Date.now();
       } else if (event.type === "phase") {
         acceptRef.current =
           !mutedRef.current && (event.phase === "idle" || event.phase === "listening");
@@ -236,6 +256,7 @@ export function useDesk(character: Character, settings: Settings) {
         onLevel: (level) => {
           if (orchRef.current?.phase === "speaking") return;
           levelRef.current = level;
+          if (onCallRef.current && level > 0.12) lastVoiceRef.current = Date.now();
         },
         onStart: () => {
           if (orchRef.current?.phase === "listening") window.clearTimeout(listenTimerRef.current);
@@ -265,6 +286,29 @@ export function useDesk(character: Character, settings: Settings) {
   }, [muted, settings.micDeviceId]);
 
   useEffect(() => {
+    if (!onCall) {
+      setHangupIn(null);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const timeout = settingsRef.current.silenceSeconds;
+      const speaking = botSpeechDetectable();
+      if (shouldHangUp(lastVoiceRef.current, Date.now(), timeout, speaking)) {
+        onCallRef.current = false;
+        setOnCall(false);
+        setHangupIn(null);
+        void playHangupChime();
+        void bridge.hangupCall().then((ended) => {
+          setHint(ended.ok ? "Call ended." : "Tap Hang up in Grok Bot.");
+        });
+        return;
+      }
+      setHangupIn(hangupCountdown(lastVoiceRef.current, Date.now(), timeout, speaking));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [onCall, bridge]);
+
+  useEffect(() => {
     if (phase !== "listening") return;
     listenTimerRef.current = window.setTimeout(() => orchRef.current?.returnToIdle(), 8000);
     return () => window.clearTimeout(listenTimerRef.current);
@@ -282,6 +326,10 @@ export function useDesk(character: Character, settings: Settings) {
     voiceNote,
     levelRef,
     activeBot,
+    onCall,
+    hint,
+    hangupIn,
+    callLabel: onCall ? `On call with ${activeBot.name}` : "Idle — say a name",
     exchange,
     preview: !bridge.isDesktop,
     dismissError: () => setError(null),

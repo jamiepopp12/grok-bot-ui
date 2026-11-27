@@ -10,7 +10,8 @@
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
+    "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["src/main", "src/core", "src/audio"]
+  "include": ["src/main", "src/core", "src/audio", "src/botdesk", "src/bots"]
 }

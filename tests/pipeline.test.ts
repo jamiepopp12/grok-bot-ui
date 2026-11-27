@@ -59,12 +59,13 @@ describe("character registry", () => {
       bots: { name: string; wakePhrase: string; chatUrl: string }[];
     };
     expect(wakeMap.bots.map((bot) => bot.name)).toEqual(["Supreme Leader"]);
-    expect(wakeMap.bots[0]?.wakePhrase).toBe("Supreme Leader");
+    expect(wakeMap.bots[0]?.wakePhrase).toBe("Supreme");
     expect(wakeMap.bots[0]?.chatUrl).toBe(SUPREME_APP_LINK);
     expect(existsSync(new URL("../assets/characters/supreme-leader/avatar.png", import.meta.url))).toBe(true);
     const desk = defaultSettings();
     expect(desk.wakeSensitivity).toBe("loose");
-    expect(desk.polishTranscripts).toBe(true);
+    expect(desk.polishTranscripts).toBe(false);
+    expect(desk.silenceSeconds).toBe(30);
     expect(desk.micDeviceId).toBe("");
     expect(desk.speakerDeviceId).toBe("");
     expect(desk.sttBackend).toBe("auto");
@@ -370,15 +371,11 @@ describe("orchestrator", () => {
       transcripts: ["supreme leader what time is it"],
     });
     const result = await orch.onWakeSegment(new Float32Array(1600), 16000);
-    expect(result.kind).toBe("command");
-    expect(result.turn?.ok).toBe(true);
-    expect(session.messages.map((line) => line.content)).toEqual([
-      "what time is it",
-      "Ugh. It is done, Jamie.",
-    ]);
-    expect(spoken).toEqual(["Ugh. It is done, Jamie."]);
-    expect(seen[0]?.[0]?.role).toBe("system");
-    expect(seen[0]?.[0]?.content).toContain("Supreme Leader");
+    expect(result.kind).toBe("awake");
+    expect(result.turn).toBeUndefined();
+    expect(session.messages).toEqual([]);
+    expect(spoken).toEqual([]);
+    expect(seen).toHaveLength(0);
     expect(orch.phase).toBe("idle");
   });
 
@@ -388,7 +385,7 @@ describe("orchestrator", () => {
     });
     const awake = await orch.onWakeSegment(new Float32Array(8), 16000);
     expect(awake.kind).toBe("awake");
-    expect(orch.phase).toBe("listening");
+    expect(orch.phase).toBe("idle");
     const empty = await orch.onCommandSegment(new Float32Array(8), 16000);
     expect(empty.kind).toBe("empty");
     expect(orch.phase).toBe("listening");

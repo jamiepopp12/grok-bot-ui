@@ -5,11 +5,15 @@ import { Session } from "./session";
 import { prepareSpokenText, userWantsLongForm } from "./speech";
 import type { Character, LlmClient, Phase, SpeechToText, TextToSpeech } from "./types";
 
+export type SpotKind = "wake" | "end" | "speech" | "nomatch";
+
 export type OrchestratorEvent =
   | { type: "phase"; phase: Phase }
   | { type: "session"; messages: { role: "user" | "assistant"; content: string }[] }
   | { type: "draft"; text: string }
   | { type: "wake"; score: number; transcript: string }
+  | { type: "end"; transcript: string }
+  | { type: "speech"; transcript: string }
   | { type: "error"; message: string }
   | { type: "amplitude"; level: number };
 
@@ -22,7 +26,7 @@ export interface TurnResult {
 }
 
 export interface SegmentResult {
-  kind: "ignored" | "nomatch" | "awake" | "empty" | "command";
+  kind: "ignored" | "nomatch" | "awake" | "empty" | "command" | "end" | "speech";
   transcript: string;
   score: number;
   reason?: string;
@@ -39,6 +43,7 @@ export class Orchestrator {
   /** Bumped by cancel() so a stale turn cannot overwrite a newer phase. */
   private token = 0;
   private sensitivity: WakeSensitivity = "loose";
+  private spotter: ((transcript: string) => SpotKind) | null = null;
   private readonly listeners = new Set<(event: OrchestratorEvent) => void>();
 
   constructor(
@@ -69,6 +74,11 @@ export class Orchestrator {
 
   setSensitivity(sensitivity: WakeSensitivity): void {
     this.sensitivity = sensitivity;
+  }
+
+  /** When set, a wake segment only spots a name, end, or other speech. It does not start a typed reply. */
+  setSpotter(spotter: (transcript: string) => SpotKind): void {
+    this.spotter = spotter;
   }
 
   on(listener: (event: OrchestratorEvent) => void): () => void {
@@ -111,20 +121,32 @@ export class Orchestrator {
     if (token !== this.token || this.muted) {
       return { kind: "ignored", transcript, score: 0, reason: "muted" };
     }
-    const scored = matchWake(transcript, this.character.wakePhrase, this.sensitivity);
-    if (!scored.matched) {
+    const spot = this.classify(transcript);
+    if (spot === "nomatch") {
       this.restore(token, "idle");
-      return { kind: "nomatch", transcript, score: scored.score };
+      return { kind: "nomatch", transcript, score: 0 };
+    }
+    if (spot === "speech") {
+      this.emit({ type: "speech", transcript });
+      this.restore(token, "idle");
+      return { kind: "speech", transcript, score: 0 };
+    }
+    if (spot === "end") {
+      this.lastWakeAt = this.now();
+      this.emit({ type: "end", transcript });
+      this.restore(token, "idle");
+      return { kind: "end", transcript, score: 1 };
     }
     this.lastWakeAt = this.now();
-    this.emit({ type: "wake", score: scored.score, transcript });
-    const remainder = scored.remainder.trim();
-    if (remainder.length >= 2) {
-      const turn = await this.runTurn(remainder);
-      return { kind: "command", transcript, score: scored.score, turn };
-    }
-    this.restore(token, "listening");
-    return { kind: "awake", transcript, score: scored.score };
+    this.emit({ type: "wake", score: 1, transcript });
+    this.restore(token, "idle");
+    return { kind: "awake", transcript, score: 1 };
+  }
+
+  private classify(transcript: string): SpotKind {
+    if (this.spotter) return this.spotter(transcript);
+    const scored = matchWake(transcript, this.character.wakePhrase, this.sensitivity);
+    return scored.matched ? "wake" : "nomatch";
   }
 
   async onCommandSegment(pcm: Float32Array, sampleRate: number): Promise<SegmentResult> {

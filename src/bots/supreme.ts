@@ -21,3 +21,11 @@ export const SENT_TO_BOT = "\u2060";
 
 export const CLEANUP_SYSTEM =
   "Rewrite the spoken words into one clear, concise request. Fix mishearings. Drop filler. Keep the intent and every specific name, number, and detail. Do not add anything the speaker did not say. Do not answer. Output only the rewritten request.";
+
+/** Kept for the optional cleanup setting. The desk does not type this into Grok Bot. */
+export function cleanupRequest(heard: string): { role: "system" | "user"; content: string }[] {
+  return [
+    { role: "system", content: CLEANUP_SYSTEM },
+    { role: "user", content: heard },
+  ];
+}
