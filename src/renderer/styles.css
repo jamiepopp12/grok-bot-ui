@@ -30,8 +30,8 @@ select {
 }
 
 .desk {
-  --accent: #e7b547;
-  --accent-2: #8d7cff;
+  --accent: #3ddcff;
+  --accent-2: #2f6bff;
   position: relative;
   min-height: 100dvh;
   overflow: hidden;
@@ -85,6 +85,71 @@ select {
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+.avatar-frame {
+  position: relative;
+  width: min(42vw, 420px);
+  height: min(42vw, 420px);
+  display: grid;
+  place-items: center;
+}
+
+.avatar-face {
+  width: 78%;
+  height: 78%;
+  border-radius: 999px;
+  object-fit: cover;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 80%, transparent), 0 30px 80px rgba(0, 0, 0, 0.45);
+}
+
+.avatar-frame::before,
+.avatar-frame::after {
+  content: "";
+  position: absolute;
+  inset: 6%;
+  border-radius: 999px;
+  border: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  pointer-events: none;
+}
+
+.avatar-listening::before {
+  animation: avatar-ring 1.6s ease-out infinite;
+}
+
+.avatar-thinking::after {
+  inset: 2%;
+  border-top-color: transparent;
+  animation: avatar-spin 2.4s linear infinite;
+}
+
+.avatar-speaking::before {
+  animation: avatar-ring 0.7s ease-out infinite;
+}
+
+@keyframes avatar-ring {
+  from { transform: scale(0.86); opacity: 0.8; }
+  to { transform: scale(1.12); opacity: 0; }
+}
+
+@keyframes avatar-spin {
+  to { transform: rotate(360deg); }
+}
+
+.stream-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  animation: caret 1s steps(1) infinite;
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
   }
 }
 

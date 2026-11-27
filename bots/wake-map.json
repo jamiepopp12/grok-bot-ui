@@ -1,0 +1,38 @@
+{
+  "bots": [
+    {
+      "id": "supreme-leader",
+      "name": "Supreme Leader",
+      "wakePhrase": "Supreme Leader",
+      "wakeThreshold": 0.84,
+      "chatUrl": "",
+      "accent": "#3ddcff",
+      "accentSecondary": "#2f6bff",
+      "voice": {
+        "xaiVoiceId": "sirius",
+        "xaiSpeed": 1.18,
+        "useSpeechTags": true,
+        "offlinePitch": 1.48,
+        "offlineRate": 1.12,
+        "offlineVoiceHints": ["Microsoft Aria", "Microsoft Zira", "Microsoft David"]
+      }
+    },
+    {
+      "id": "homer",
+      "name": "Homer - Designer's",
+      "wakePhrase": "Homer",
+      "wakeThreshold": 0.88,
+      "chatUrl": "",
+      "accent": "#69b7ff",
+      "accentSecondary": "#1d4ed8",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.02,
+        "useSpeechTags": false,
+        "offlinePitch": 0.92,
+        "offlineRate": 0.96,
+        "offlineVoiceHints": ["Microsoft David", "Microsoft Guy"]
+      }
+    }
+  ]
+}

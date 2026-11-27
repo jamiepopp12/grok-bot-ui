@@ -1,11 +1,10 @@
 import { Mic, MicOff, Send, Settings as SettingsIcon, Square, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState, createElement } from "react";
 import type { MutableRefObject } from "react";
 import type { Character, ChatLine, Phase, Settings } from "../../core/types";
+import { defaultSettings } from "../../core/settings";
 import { getBridge } from "../bridge";
 import { useDesk } from "../useDesk";
-import { Emblem } from "./Emblem";
-import { Orb } from "./Orb";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -14,6 +13,16 @@ import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 import { listAudioDevices } from "../audio/mic";
+import { chatUrlFor, withSavedUrls, type DeskBot } from "../../bots/map";
+import { checkComposer, pullAvatar, registerGrokView } from "../grok/session";
+import { AvatarStage } from "./AvatarStage";
+import leaderAvatar from "../../../assets/characters/supreme-leader/avatar.png";
+import homerAvatar from "../../../assets/characters/homer/avatar.png";
+
+const AVATARS: Record<string, string> = {
+  "supreme-leader": leaderAvatar,
+  homer: homerAvatar,
+};
 
 const STATUS: Record<Phase, string> = {
   idle: "Listening for “Supreme Leader”",
@@ -34,6 +43,14 @@ export function LiveStation({
   onSettings: (settings: Settings) => void;
 }) {
   const desk = useDesk(character, settings);
+  const [face, setFace] = useState(AVATARS[desk.activeBot.id] ?? leaderAvatar);
+  useEffect(() => {
+    const file = AVATARS[desk.activeBot.id] ?? leaderAvatar;
+    setFace(file);
+    void pullAvatar({ ...desk.activeBot, chatUrl: chatUrlFor(desk.activeBot, settings) }).then((url) => {
+      if (url) setFace(url);
+    });
+  }, [desk.activeBot, settings]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   return (
@@ -49,7 +66,11 @@ export function LiveStation({
         modelLabel={desk.modelLabel}
         preview={desk.preview}
         sttNote={desk.sttNote}
-        voiceNote={desk.hasKey ? desk.voiceNote : "Preview voice until an xAI key is saved"}
+        voiceNote={desk.hasKey ? desk.voiceNote : "xAI speech uses the saved key"}
+        bot={desk.activeBot}
+        avatarSrc={face}
+        settings={settings}
+        embedChat
         fullscreen={fullscreen}
         onToggleMute={desk.toggleMute}
         onSubmit={desk.submit}
@@ -105,6 +126,10 @@ export function ShotStation({ character, shot }: { character: Character; shot: "
       caption={shot === "listening" ? "what's still open today" : undefined}
       sttNote="Local wake spotter"
       voiceNote="xAI speech · sirius"
+      bot={{ id: "supreme-leader", name: "Supreme Leader", wakePhrase: "Supreme Leader", wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "sirius", xaiSpeed: 1.18, useSpeechTags: true, offlinePitch: 1.48, offlineRate: 1.12, offlineVoiceHints: [] } }}
+      avatarSrc={leaderAvatar}
+      settings={defaultSettings()}
+      embedChat={false}
       fullscreen
       onToggleMute={() => undefined}
       onSubmit={() => undefined}
@@ -129,6 +154,10 @@ function DeskView({
   caption,
   sttNote,
   voiceNote,
+  bot,
+  avatarSrc,
+  settings,
+  embedChat = false,
   fullscreen,
   onToggleMute,
   onSubmit,
@@ -149,6 +178,10 @@ function DeskView({
   caption?: string;
   sttNote: string;
   voiceNote: string;
+  bot: DeskBot;
+  avatarSrc: string;
+  settings: Settings;
+  embedChat?: boolean;
   fullscreen: boolean;
   onToggleMute: () => void;
   onSubmit: (text: string) => void;
@@ -167,14 +200,14 @@ function DeskView({
   };
   return (
     <main
-      className="desk"
+      className="desk flex min-h-dvh flex-col"
       data-phase={phase}
       style={{ ["--accent" as string]: character.accent, ["--accent-2" as string]: character.accentSecondary }}
     >
       <div className="horizon" />
       <header className="relative z-10 flex items-center justify-between gap-3 px-4 py-4 sm:px-8">
         <div>
-          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Jarvis Desk</p>
+          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Grok UI</p>
           <p className="text-xs text-white/45">Personal station</p>
         </div>
         <div className="flex items-center gap-2">
@@ -197,7 +230,7 @@ function DeskView({
               Window
             </Button>
           ) : null}
-          <Button variant="quiet" size="icon" onClick={() => onWindow("close")} aria-label="Close Jarvis Desk">
+          <Button variant="quiet" size="icon" onClick={() => onWindow("close")} aria-label="Close Grok UI">
             <X className="h-4 w-4" />
           </Button>
         </div>
@@ -214,19 +247,24 @@ function DeskView({
         </div>
       ) : null}
 
-      <section className="relative z-10 mx-auto flex w-full max-w-3xl flex-col items-center px-4 pt-4 pb-8 sm:pt-8">
+      <section className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 pt-2 pb-6">
         <p className="text-[11px] tracking-[0.38em] text-white/45 uppercase">{character.tagline}</p>
-        <h1 className="font-display mt-3 text-center text-5xl leading-none text-[#f6f1e6] sm:text-7xl">{character.name}</h1>
-        <div className="relative mt-2 h-[min(46vw,320px)] w-[min(46vw,320px)]">
-          <Orb phase={phase} levelRef={levelRef} accent={character.accent} accent2={character.accentSecondary} />
-          <Emblem className="pointer-events-none absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 text-[var(--accent)]" />
+        <h1 className="font-display mt-2 text-center text-4xl leading-none text-[#f4f7fb] sm:text-6xl">{character.name}</h1>
+        <div className="mt-2 grid w-full flex-1 grid-cols-1 items-center gap-6 lg:grid-cols-[minmax(260px,440px)_minmax(0,1fr)]">
+          <AvatarStage name={bot.name} src={avatarSrc} phase={phase} levelRef={levelRef} accent={bot.accent || character.accent} />
+          <div className="glass flex h-[min(52dvh,560px)] min-h-[240px] min-w-0 flex-col overflow-hidden rounded-3xl">
+            <p className="border-b border-white/10 px-4 py-3 text-xs tracking-[0.22em] text-white/50 uppercase">
+              {bot.name} chat
+            </p>
+            {embedChat ? <GrokPane bot={bot} settings={settings} /> : <ShotChat messages={messages} draft={draft} phase={phase} name={bot.name} />}
+          </div>
         </div>
         <p className="min-h-7 text-lg text-white/80" aria-live="polite" data-testid="status">
           {STATUS[phase]}
         </p>
-        {caption ? <p className="mt-2 text-white/55 italic">“{caption}”</p> : null}
+        {caption ? <p className="mt-1 text-white/55 italic">“{caption}”</p> : null}
         {modelLabel ? (
-          <div className="mt-4 w-full max-w-md">
+          <div className="mt-3 w-full max-w-md">
             <div className="h-1 overflow-hidden rounded-full bg-white/10">
               <div className="h-full w-1/2 animate-pulse bg-[var(--accent)]" />
             </div>
@@ -234,37 +272,8 @@ function DeskView({
           </div>
         ) : null}
 
-        <div className="glass mt-6 w-full rounded-3xl p-4 sm:p-5">
-          <div className="max-h-[32dvh] space-y-3 overflow-y-auto pr-1" data-testid="transcript">
-            {messages.length === 0 && !draft ? (
-              <p className="px-1 py-6 text-center text-sm text-white/45">
-                The desk is quiet. Say “Supreme Leader”, then the request. Or type it.
-              </p>
-            ) : null}
-            {messages.map((message, index) => (
-              <article
-                key={`${message.role}-${index}`}
-                className={`bubble-in max-w-[90%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed ${
-                  message.role === "user"
-                    ? "ml-auto bg-white/8 text-[#f4f1ea]"
-                    : "border-l-2 border-[var(--accent)] bg-black/25"
-                }`}
-              >
-                <p className="mb-1 text-[10px] tracking-[0.22em] text-white/40 uppercase">
-                  {message.role === "user" ? "Jamie" : character.name}
-                </p>
-                {message.content}
-              </article>
-            ))}
-            {draft ? (
-              <article className="max-w-[90%] rounded-2xl border-l-2 border-[var(--accent)] bg-black/25 px-4 py-3 text-[15px]">
-                <p className="mb-1 text-[10px] tracking-[0.22em] text-white/40 uppercase">{character.name}</p>
-                {draft}
-              </article>
-            ) : null}
-          </div>
-          <form
-            className="mt-4 flex items-end gap-2"
+        <form
+            className="glass mt-4 flex w-full items-end gap-2 rounded-3xl p-3"
             onSubmit={(event) => {
               event.preventDefault();
               if (busy) onStop();
@@ -295,7 +304,6 @@ function DeskView({
               </Button>
             )}
           </form>
-        </div>
         <p className="mt-4 text-center text-[11px] tracking-wide text-white/35">
           {voiceNote} · {sttNote}
         </p>
@@ -336,13 +344,25 @@ function SettingsDialog({
   const [xai, setXai] = useState("");
   const [eleven, setEleven] = useState("");
   const [note, setNote] = useState("");
+  const [savedFlash, setSavedFlash] = useState("");
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
   const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [draft, setDraft] = useState(settings);
+  const [checkNote, setCheckNote] = useState("");
 
-  const save = async (next: Settings) => {
-    await bridge.saveSettings(next);
-    await bridge.setLaunchAtStartup(next.launchAtStartup);
-    onSettings(next);
+  useEffect(() => {
+    if (open) {
+      setDraft(settings);
+      setSavedFlash("");
+    }
+  }, [open, settings]);
+
+  const save = (next: Settings) => setDraft(next);
+  const persist = async () => {
+    await bridge.saveSettings(draft);
+    await bridge.setLaunchAtStartup(draft.launchAtStartup);
+    onSettings(draft);
+    setSavedFlash("Settings saved.");
   };
 
   return (
@@ -399,15 +419,15 @@ function SettingsDialog({
 
           <div className="space-y-2">
             <Label htmlFor="model">Grok model</Label>
-            <Input id="model" value={settings.model} onChange={(event) => void save({ ...settings, model: event.target.value })} />
+            <Input id="model" value={draft.model} onChange={(event) => void save({ ...draft, model: event.target.value })} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="voice-provider">Voice</Label>
             <select
               id="voice-provider"
               className="h-12 w-full rounded-2xl border border-white/10 bg-black/30 px-4"
-              value={settings.ttsProvider}
-              onChange={(event) => void save({ ...settings, ttsProvider: event.target.value as Settings["ttsProvider"] })}
+              value={draft.ttsProvider}
+              onChange={(event) => void save({ ...draft, ttsProvider: event.target.value as Settings["ttsProvider"] })}
             >
               <option value="auto">Automatic: xAI, then ElevenLabs, then offline</option>
               <option value="xai">xAI speech ({character.voice.xaiVoiceId})</option>
@@ -417,13 +437,13 @@ function SettingsDialog({
             <p className="text-xs leading-relaxed text-white/45">{character.voice.designNotes}</p>
           </div>
           <div className="space-y-3">
-            <Label>Wake strictness · {((settings.wakeThreshold ?? character.wakeThreshold) * 100).toFixed(0)}</Label>
+            <Label>Wake strictness · {((draft.wakeThreshold ?? character.wakeThreshold) * 100).toFixed(0)}</Label>
             <Slider
               min={80}
               max={96}
               step={1}
-              value={[Math.round((settings.wakeThreshold ?? character.wakeThreshold) * 100)]}
-              onValueChange={(value) => void save({ ...settings, wakeThreshold: (value[0] ?? 88) / 100 })}
+              value={[Math.round((draft.wakeThreshold ?? character.wakeThreshold) * 100)]}
+              onValueChange={(value) => void save({ ...draft, wakeThreshold: (value[0] ?? 88) / 100 })}
             />
           </div>
           <div className="space-y-2">
@@ -431,8 +451,8 @@ function SettingsDialog({
             <select
               id="mic"
               className="h-12 w-full rounded-2xl border border-white/10 bg-black/30 px-4"
-              value={settings.micDeviceId}
-              onChange={(event) => void save({ ...settings, micDeviceId: event.target.value })}
+              value={draft.micDeviceId}
+              onChange={(event) => void save({ ...draft, micDeviceId: event.target.value })}
             >
               <option value="">System default</option>
               {inputs.map((device) => (
@@ -447,8 +467,8 @@ function SettingsDialog({
             <select
               id="speaker"
               className="h-12 w-full rounded-2xl border border-white/10 bg-black/30 px-4"
-              value={settings.speakerDeviceId}
-              onChange={(event) => void save({ ...settings, speakerDeviceId: event.target.value })}
+              value={draft.speakerDeviceId}
+              onChange={(event) => void save({ ...draft, speakerDeviceId: event.target.value })}
             >
               <option value="">System default</option>
               {outputs.map((device) => (
@@ -458,18 +478,62 @@ function SettingsDialog({
               ))}
             </select>
           </div>
+          <div className="space-y-2">
+            <Label htmlFor="update-feed">Update feed</Label>
+            <Input
+              id="update-feed"
+              value={draft.updateFeedUrl}
+              placeholder="Leave blank. Updates stay off."
+              onChange={(event) => void save({ ...draft, updateFeedUrl: event.target.value.trim() })}
+            />
+            <p className="text-xs leading-relaxed text-white/45">
+              A web folder with latest.yml from electron-updater. Empty means this install never checks for updates.
+            </p>
+          </div>
           <div className="flex items-center justify-between gap-4">
             <Label htmlFor="startup">Launch when Windows starts</Label>
             <Switch
               id="startup"
-              checked={settings.launchAtStartup}
-              onCheckedChange={(checked) => void save({ ...settings, launchAtStartup: checked })}
+              checked={draft.launchAtStartup}
+              onCheckedChange={(checked) => void save({ ...draft, launchAtStartup: checked })}
             />
           </div>
           <div className="flex flex-wrap gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={() => void bridge.openCharactersFolder()}>
               Open characters folder
             </Button>
+            <div className="space-y-3 rounded-2xl border border-white/10 p-3">
+              <p className="text-xs tracking-[0.16em] text-white/50 uppercase">Bot chats</p>
+              {withSavedUrls(draft).map((bot) => (
+                <div key={bot.id} className="space-y-2">
+                  <Label htmlFor={`url-${bot.id}`}>{bot.name}</Label>
+                  <Input
+                    id={`url-${bot.id}`}
+                    value={draft.botChatUrls[bot.id] ?? ""}
+                    placeholder="Chat address. Leave blank until you have one."
+                    onChange={(event) =>
+                      save({ ...draft, botChatUrls: { ...draft.botChatUrls, [bot.id]: event.target.value } })
+                    }
+                  />
+                </div>
+              ))}
+              <Button type="button" variant="ghost" onClick={() => void checkComposer().then(setCheckNote)}>
+                Check the message box
+              </Button>
+              {checkNote ? <p className="text-sm text-white/70">{checkNote}</p> : null}
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="polish">Clean up dictation with Grok before sending</Label>
+              <Switch
+                id="polish"
+                checked={draft.polishTranscripts}
+                onCheckedChange={(checked) => save({ ...draft, polishTranscripts: checked })}
+              />
+            </div>
+            <Button type="button" data-testid="save-settings" onClick={() => void persist()}>
+              Save
+            </Button>
+            {savedFlash ? <p className="text-sm text-[var(--accent)]">{savedFlash}</p> : null}
             <Button type="button" variant="ghost" onClick={onClear}>
               Clear conversation
             </Button>
@@ -490,4 +554,70 @@ function SettingsDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+function ShotChat({
+  messages,
+  draft,
+  phase,
+  name,
+}: {
+  messages: ChatLine[];
+  draft: string;
+  phase: Phase;
+  name: string;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+  }, [messages, draft, phase]);
+  return (
+    <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4" data-testid="transcript">
+      {messages.length === 0 && !draft ? (
+        <p className="px-2 py-8 text-center text-sm leading-6 text-white/50">
+          The bot chat sits here after you save its address and sign in.
+        </p>
+      ) : null}
+      {messages.map((message, index) => (
+        <div key={`${message.role}-${index}`} className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}>
+          <article
+            className={`bubble-in max-w-[min(100%,34rem)] rounded-2xl px-4 py-3 text-[15px] leading-6 break-words whitespace-pre-wrap ${
+              message.role === "user" ? "bg-[var(--accent)]/15" : "border border-[var(--accent)]/40 bg-black/30"
+            }`}
+          >
+            <p className="mb-1 text-[10px] tracking-[0.22em] text-white/45 uppercase">{message.role === "user" ? "Jamie" : name}</p>
+            {message.content}
+          </article>
+        </div>
+      ))}
+      {draft || phase === "thinking" ? (
+        <article className="max-w-[min(100%,34rem)] rounded-2xl border border-[var(--accent)]/40 bg-black/30 px-4 py-3 text-[15px] leading-6 break-words whitespace-pre-wrap">
+          {draft}
+          <span className="stream-caret" />
+        </article>
+      ) : null}
+    </div>
+  );
+}
+
+function GrokPane({ bot, settings }: { bot: DeskBot; settings: Settings }) {
+  const url = chatUrlFor(bot, settings);
+  const ref = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    registerGrokView(ref.current as never);
+    return () => registerGrokView(null);
+  }, [url]);
+  if (!url) {
+    return (
+      <p className="p-6 text-sm leading-6 text-white/60">
+        Paste {bot.name}&apos;s chat address above and press Save. Sign in inside this pane. Grok UI never stores the password.
+      </p>
+    );
+  }
+  return createElement("webview", {
+    ref,
+    src: url,
+    partition: "persist:grokui",
+    className: "min-h-0 w-full flex-1 bg-transparent",
+  });
 }

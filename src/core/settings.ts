@@ -12,6 +12,9 @@ const settingsSchema = z.object({
   micDeviceId: z.string().default(""),
   speakerDeviceId: z.string().default(""),
   launchAtStartup: z.boolean().default(false),
+  updateFeedUrl: z.string().default(""),
+  botChatUrls: z.record(z.string(), z.string()).default({}),
+  polishTranscripts: z.boolean().default(false),
 });
 
 export function defaultSettings(): Settings {

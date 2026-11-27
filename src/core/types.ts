@@ -81,6 +81,12 @@ export interface Settings {
   micDeviceId: string;
   speakerDeviceId: string;
   launchAtStartup: boolean;
+  /** Generic electron-updater feed. Empty means updates stay off. */
+  updateFeedUrl: string;
+  /** Optional per-bot chat addresses. Empty until Jamie saves one. */
+  botChatUrls: Record<string, string>;
+  /** When on, a short xAI pass cleans dictation before it is sent. Default off. */
+  polishTranscripts: boolean;
 }
 
 export const DEFAULT_MODEL = "grok-4.7";

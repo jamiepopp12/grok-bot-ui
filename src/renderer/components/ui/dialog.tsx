@@ -17,12 +17,14 @@ export function DialogContent({
       <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" />
       <DialogPrimitive.Content
         className={cn(
-          "glass fixed top-1/2 left-1/2 z-50 max-h-[min(88dvh,820px)] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl p-6",
+          "glass fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-1.5rem)] w-[min(560px,calc(100vw-1.5rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl",
           className,
         )}
         {...props}
       >
-        {children}
+        <div data-testid="dialog-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 pr-12">
+          {children}
+        </div>
         <DialogPrimitive.Close className="absolute top-4 right-4 rounded-full p-2 text-white/60 hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none">
           <X className="h-4 w-4" />
           <span className="sr-only">Close</span>

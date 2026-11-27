@@ -1,6 +1,6 @@
-# Jarvis Desk
+# Grok UI
 
-A personal, always-on voice station for Jamie Popp's HP OMEN 16. One character is on duty in this version: **Supreme Leader**, a theatrical desk dictator who is bratty for a second and then actually helps.
+A personal voice overlay for Jamie Popp's HP OMEN 16. The microphone listens for a bot's wake phrase, types what he said into that bot's own chat, and speaks the reply. Supreme Leader and Homer are the two bots in this version.
 
 This copy is for Jamie's own machine. It is not for redistribution and not a store app.
 
@@ -12,9 +12,9 @@ This copy is for Jamie's own machine. It is not for redistribution and not a sto
 
 ## Install
 
-1. Double-click `JarvisDesk-Setup-1.0.0.exe`.
-2. Click through the installer. It puts a **Jarvis Desk** icon on the desktop and in the Start menu.
-3. Open Jarvis Desk. It fills the screen. Use **Window** to leave full screen, and **X** to quit.
+1. Double-click `GrokUI-Setup-1.2.0.exe`.
+2. Click through the installer. It puts a **Grok UI** icon on the desktop and in the Start menu.
+3. Open Grok UI. It fills the screen. Use **Window** to leave full screen, and **X** to quit.
 
 The installer does not need administrator rights. It installs under your user account.
 
@@ -22,18 +22,20 @@ The installer does not need administrator rights. It installs under your user ac
 
 The first screen asks for four things:
 
-1. **xAI API key.** This is how the desk talks to Grok. Create one at [console.x.ai](https://console.x.ai/team/default/api-keys) (API Keys → Create API key). Copy it immediately. The console shows it only once. You also need API credits on that account; a new account often starts with a small amount.
+1. **xAI API key.** This is only for the spoken voice, and for an optional cleanup of the dictation if you turn that on in Settings. The bot does the thinking. Create a key at [console.x.ai](https://console.x.ai/team/default/api-keys). Copy it immediately. Add API credits if the account asks.
 2. **ElevenLabs key (optional).** Leave it blank unless you designed your own voice there.
 3. **Microphone and speaker.** Pick the OMEN's mic and the speakers or headset you want. The bar should move when you talk.
 4. **Wake phrase test.** Say **Supreme Leader** once. You can skip this and try again later.
 
 On the last step you can turn on **Launch when Windows starts**. The desk then comes up with Windows.
 
-The key is stored in **Windows Credential Manager** (search the Start menu for "Credential Manager" and look for `JarvisDesk/xai`). If that is unavailable, the app falls back to Windows DPAPI encryption. The key is never written into a settings file or into this project folder.
+The key is stored in **Windows Credential Manager** under `GrokUI/xai`. This version is a new app, so paste the key again on first launch. If Credential Manager cannot be used, the app falls back to Windows DPAPI encryption. The key is never written into a settings file. Grok UI never asks for or stores a Grok Bot password. Sign in inside the chat pane. That browser session is what stays signed in.
+
+The microphone turns on when the desk opens. Say **Supreme Leader** and it listens, answers, then listens again. **Mute room** is the switch that closes it.
 
 ## Daily use
 
-- Say **Supreme Leader**. The orb brightens. Then say the request and stop talking. The desk transcribes it, asks Grok, shows the reply as a chat bubble, and speaks it.
+- Say **Supreme Leader** or **Homer**. That bot's picture comes forward. Then say the request and stop talking. The desk types it into that bot's chat, reads the reply from the page, and speaks it in that bot's voice.
 - You can also type and press Enter. Typing works even while the room is muted.
 - **Mute room** closes the microphone. Use it when a Teams call is happening in the room so the desk does not wake up. Click it again when the call is over.
 - The conversation is remembered until you clear it or quit the app. Settings → **Clear conversation** starts fresh.
@@ -71,17 +73,17 @@ To turn on the GPU path later, in a terminal:
 py -3 -m pip install faster-whisper torch
 ```
 
-Restart Jarvis Desk. Settings will mention faster-whisper when the sidecar is available. A new character does not need a new trained wake model. Change `wakePhrase` in its file.
+Restart Grok UI. Settings will mention faster-whisper when the sidecar is available. A new character does not need a new trained wake model. Change `wakePhrase` in its file.
 
 ## Add another bot
 
 You do not change the program. Each bot is one JSON file.
 
 1. Open Settings → **Open characters folder**.
-2. That folder is `%APPDATA%\Jarvis Desk\characters`.
+2. That folder is `%APPDATA%\Grok UI\characters`.
 3. The app drops `TEMPLATE.json` (left disabled) and a copy of `supreme-leader.json` you can edit.
 4. Copy the template, give it a new `id`, set `"enabled": true`, and fill in the name, wake phrase, colors, and persona.
-5. Restart Jarvis Desk. If more than one bot is enabled, the first one in the folder is on duty. Turn the others to `"enabled": false` until you want them.
+5. Restart Grok UI. If more than one bot is enabled, the first one in the folder is on duty. Turn the others to `"enabled": false` until you want them.
 
 A character file looks like this:
 
@@ -116,30 +118,47 @@ A character file looks like this:
 
 `personaPrompt` is the whole personality. Edit it in the file. Supreme Leader's prompt already tells him to stay comedic, loyal, and never hateful: no slurs, no Nazi or Hitler content, no real-world extremist references. Keep new bots on that side of the line.
 
-There is no public API for Grok Bot assistants. Jarvis Desk calls Grok through the normal xAI chat API with that persona. It does not log into grok.com.
+There is no public API that speaks to a Grok Bot assistant. Grok UI does not pretend there is one. Official docs describe Grok Bot as a desktop app, with sign-in finishing in the browser, and grok.com as a different product. This build embeds a browser pane with a persistent session. You paste each bot's chat address, sign in yourself, and the app types into the page.
+
+## First-run calibration
+
+The message-box selectors live in `src/grok/adapter.ts` and are marked untested. They were not checked against a signed-in Grok Bot page, because that session is yours.
+
+1. Open Settings. Paste a chat address for Supreme Leader and one for Homer if you have them. Press **Save**. The panel confirms "Settings saved."
+2. The pane on the right loads that address. Sign in there. The password stays in that session only.
+3. Press **Check the message box**. If it says the box was not found, the selectors in `src/grok/adapter.ts` need a new line that matches the page. That is the only file to edit for a Grok Bot UI change.
+4. Say the wake phrase, pause, then the request. If the page has no reply, the desk says it couldn't reach the chat and does not invent an answer.
+5. Each bot's picture is `assets/characters/supreme-leader/avatar.png` and `assets/characters/homer/avatar.png`. If the signed-in page exposes an avatar image, that picture is used instead. The files shipped here are labeled placeholders.
+
+## Updates
+
+Updates are off unless you set a feed. In Settings, **Update feed** is a web address of a folder that contains `latest.yml` and the setup program (the generic electron-updater layout). Leave it blank and the desk never checks. When a feed is set, a downloaded update installs the next time you quit.
+
+The face in the orb is `assets/characters/supreme-leader/avatar.png`. Version 1.1 ships a labeled placeholder. Replace that file and rebuild when you have the picture you want.
 
 ## Uninstall
 
-1. If you want the key gone too, open Jarvis Desk → Settings → **Forget keys** first.
-2. Windows Settings → Apps → Jarvis Desk → Uninstall.
+1. If you want the key gone too, open Grok UI → Settings → **Forget keys** first.
+2. Windows Settings → Apps → Grok UI → Uninstall.
 
-Or use Start menu → Jarvis Desk → Uninstall Jarvis Desk.
+Or use Start menu → Grok UI → Uninstall Grok UI.
 
-Uninstall removes the program and the desktop icon. It does not remove `%APPDATA%\Jarvis Desk` (your character edits and conversation settings) or the Credential Manager entry if you skipped Forget keys. Delete that folder yourself if you want every trace gone, and delete `JarvisDesk/xai` in Credential Manager.
+Uninstall removes the program and the desktop icon. It does not remove `%APPDATA%\Grok UI` (your character edits and conversation settings) or the Credential Manager entry if you skipped Forget keys. Delete that folder yourself if you want every trace gone, and delete `GrokUI/xai` in Credential Manager.
 
 ## If something is wrong
 
 | What you see | What to do |
 | --- | --- |
 | Key was rejected | Make a new key at console.x.ai. Confirm the account has credits. Paste the whole key. |
-| The orb never wakes | Mute might be on. Raise your voice, or lower Wake strictness in Settings. The phrase is **Supreme Leader**, near the start of the sentence. |
+| The orb never wakes | Mute might be on. The microphone is already listening when the desk opens. Say **Supreme Leader** or **Homer** near the start of the sentence. |
+| Couldn't reach the chat | Save that bot's chat address, sign in inside the pane, then press Check the message box. If the box is missing, update `src/grok/adapter.ts`. |
 | "Downloading the speech model" sits there | The PC needs the internet once. Leave it. After that, wake works offline of the model host. |
 | No speech, text is fine | Check the speaker in Settings. xAI speech uses the same key as chat. Offline voice needs the Windows speech engine, which is already on Windows 11. |
 | It wakes during a call | Hit **Mute room** before the call. |
 | Grok is slow to start the sentence | `grok-4.7` always thinks a little. The desk asks for the low effort setting so it stays short. The orb shows Considering while that happens. |
 | A character file is ignored | Settings will not hide a broken file forever: the message names the file. `id` is lowercase with hyphens. `enabled` must be `true`. Colors are `#rrggbb`. |
 
-Logs, without your key and without the words you said, are in `%APPDATA%\Jarvis Desk\logs\jarvis.log`.
+Logs, without your key and without the words you said, are in `%APPDATA%\Grok UI\logs\desk.log`.
 
 ## For someone who wants to run it from this folder
 
@@ -153,6 +172,6 @@ npm run dev
 
 The preview opens at http://127.0.0.1:47331 . In the browser, replies are in-character placeholders. Grok and Credential Manager run in the installed Windows app (`npm run desktop` on Windows, after `npm run build`).
 
-`npm run installer:win` on Windows builds `release/JarvisDesk-Setup-1.0.0.exe`. From Linux, `npm run pack:win` builds the Windows app folder and `makensis installer/jarvis.nsi` wraps it. GitHub Actions on `windows-latest` builds the installer as well (`.github/workflows/windows.yml`).
+`npm run installer:win` on Windows builds `release/GrokUI-Setup-1.2.0.exe`. From Linux, `npm run pack:win` builds the Windows app folder and `makensis installer/supreme-leader.nsi` wraps it. GitHub Actions on `windows-latest` builds the installer as well (`.github/workflows/windows.yml`).
 
 Tests cover character loading, the wake matcher, session memory, and the wake → speech-to-text → Grok → speech pipeline with stand-in services. They do not call xAI.

@@ -53,7 +53,7 @@ describe("character registry", () => {
     expect(character.enabled).toBe(true);
     expect(character.wakePhrase).toBe("Supreme Leader");
     expect(character.voice.xaiVoiceId).toBe("sirius");
-    expect(character.accent).toBe("#e7b547");
+    expect(character.accent).toBe("#3ddcff");
     expect(character.personaPrompt).toMatch(/Jamie Popp/);
     expect(character.personaPrompt).toMatch(/never hateful/i);
     expect(character.personaPrompt).toMatch(/Hitler/);
@@ -111,6 +111,7 @@ describe("wake phrase", () => {
 
     const mishear = scoreWakePhrase("supreme leeder", "Supreme Leader", threshold);
     expect(mishear.matched).toBe(true);
+    expect(scoreWakePhrase("supreem leader", "Supreme Leader", threshold).matched).toBe(true);
 
     const filler = scoreWakePhrase("supreme uh leader now", "Supreme Leader", threshold);
     expect(filler.matched).toBe(true);

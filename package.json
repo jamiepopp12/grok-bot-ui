@@ -1,6 +1,6 @@
 {
-  "name": "jarvis-desk",
-  "version": "1.0.0",
+  "name": "grok-ui",
+  "version": "1.2.0",
   "private": true,
   "description": "Personal desk voice station for Jamie Popp. Not for redistribution.",
   "author": "Jamie Popp",
@@ -13,7 +13,7 @@
     "test": "vitest run",
     "desktop": "electron .",
     "pack:win": "npm run build && electron-builder --win dir --x64",
-    "installer:win": "npm run pack:win && node scripts/slim-windows.mjs && makensis installer/jarvis.nsi",
+    "installer:win": "npm run pack:win && node scripts/slim-windows.mjs && makensis installer/grok-ui.nsi",
     "preview": "vite preview --host 127.0.0.1 --port 47331 --strictPort"
   },
   "dependencies": {
@@ -27,6 +27,7 @@
     "@radix-ui/react-switch": "^1.4.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^1.82.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

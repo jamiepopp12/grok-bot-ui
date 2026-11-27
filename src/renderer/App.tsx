@@ -41,7 +41,7 @@ function Boot() {
   if (!settings || (!character && !problem)) {
     return (
       <main className="desk grid min-h-dvh place-items-center">
-        <p className="text-xs tracking-[0.42em] text-[var(--accent)] uppercase">Jarvis Desk</p>
+        <p className="text-xs tracking-[0.42em] text-[var(--accent)] uppercase">Grok UI</p>
       </main>
     );
   }

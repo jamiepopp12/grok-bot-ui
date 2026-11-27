@@ -97,6 +97,10 @@ export function Onboarding({
     };
     await bridge.saveSettings(next);
     await bridge.setLaunchAtStartup(startup);
+    await navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then((stream) => stream.getTracks().forEach((track) => track.stop()))
+      .catch(() => undefined);
     onDone(next);
   };
 
@@ -107,7 +111,7 @@ export function Onboarding({
     >
       <div className="relative z-10 mx-auto grid min-h-dvh max-w-6xl items-center gap-10 px-5 py-10 lg:grid-cols-[1.1fr_0.9fr]">
         <div>
-          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Jarvis Desk</p>
+          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Grok UI</p>
           <h1 className="font-display mt-4 text-5xl leading-[0.95] text-[#f6f1e6] sm:text-7xl">
             {step === 0 ? "Your desk. One voice." : character.name}
           </h1>
@@ -124,7 +128,7 @@ export function Onboarding({
           </div>
         </div>
 
-        <section className="glass rounded-3xl p-6 sm:p-8">
+        <section className="glass max-h-[calc(100dvh-3rem)] overflow-y-auto overscroll-contain rounded-3xl p-6 sm:p-8">
           <ol className="mb-6 flex gap-2">
             {[0, 1, 2, 3, 4].map((index) => (
               <li key={index} className={`h-1 flex-1 rounded-full ${index <= step ? "bg-[var(--accent)]" : "bg-white/10"}`} />

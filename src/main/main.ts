@@ -14,6 +14,7 @@ import { NEW_BOT_TEMPLATE } from "../core/template";
 import type { ApiMessage, ReasoningEffort, SecretName, Settings, TtsPreference, VoiceSettings } from "../core/types";
 import { streamXaiChat, synthesizeXaiSpeech, testXaiKey } from "../core/xai";
 import { SecretVault } from "./secrets";
+import { checkForAppUpdates } from "./updates";
 
 const vault = new SecretVault();
 const chatJobs = new Map<string, AbortController>();
@@ -25,9 +26,9 @@ let sidecarDevice = "none";
 let sidecarQueue: Promise<unknown> = Promise.resolve();
 let pythonBin = "";
 
-app.setName("Jarvis Desk");
-app.setAppUserModelId("com.jamiepopp.jarvisdesk");
-app.setPath("userData", path.join(app.getPath("appData"), "Jarvis Desk"));
+app.setName("Grok UI");
+app.setAppUserModelId("com.jamiepopp.grokui");
+app.setPath("userData", path.join(app.getPath("appData"), "Grok UI"));
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -38,7 +39,7 @@ function log(line: string): void {
   try {
     const dir = path.join(app.getPath("userData"), "logs");
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, "jarvis.log"), `${new Date().toISOString()} ${redactSecrets(line)}\n`);
+    fs.appendFileSync(path.join(dir, "desk.log"), `${new Date().toISOString()} ${redactSecrets(line)}\n`);
   } catch {
     // Logging must never take the desk down.
   }
@@ -95,19 +96,21 @@ function createWindow(): void {
     show: false,
     backgroundColor: "#05060a",
     autoHideMenuBar: true,
-    title: "Jarvis Desk",
+    title: "Grok UI",
+    icon: path.join(app.getAppPath(), "build", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: true,
     },
   });
   win.once("ready-to-show", () => {
     win?.show();
     win?.setFullScreen(true);
   });
-  const dev = process.env.JARVIS_DEV_SERVER;
+  const dev = process.env.GROK_UI_DEV_SERVER;
   if (dev) void win.loadURL(dev);
   else void win.loadFile(path.join(__dirname, "../dist/index.html"));
   win.on("closed", () => {
@@ -227,7 +230,7 @@ async function transcribeSidecar(pcmB64: string): Promise<string> {
 }
 
 async function speakSapi(ssml: string, hints: string[]): Promise<Buffer> {
-  const wav = path.join(app.getPath("temp"), `jarvis-${Date.now()}.wav`);
+  const wav = path.join(app.getPath("temp"), `desk-${Date.now()}.wav`);
   const script = resource("windows", "sapi-speak.ps1");
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
@@ -250,7 +253,15 @@ async function speakSapi(ssml: string, hints: string[]): Promise<Buffer> {
 
 function registerIpc(): void {
   ipcMain.handle("settings:get", () => readSettings());
-  ipcMain.handle("settings:set", (_event, value: unknown) => writeSettings(value));
+  ipcMain.handle("settings:set", (_event, value: unknown) => {
+    const settings = writeSettings(value);
+    void checkForAppUpdates({
+      feedUrl: settings.updateFeedUrl,
+      packaged: app.isPackaged,
+      log,
+    });
+    return settings;
+  });
   ipcMain.handle("secrets:status", () => vault.status());
   ipcMain.handle("secrets:set", async (_event, payload: { name?: SecretName; value?: string }) => {
     if (payload.name !== "xai" && payload.name !== "elevenlabs") throw new Error("Unknown secret.");
@@ -418,6 +429,11 @@ if (gotLock) {
     void probeSidecar();
     const settings = readSettings();
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.launchAtStartup });
+    void checkForAppUpdates({
+      feedUrl: settings.updateFeedUrl,
+      packaged: app.isPackaged,
+      log,
+    });
   });
 }
 

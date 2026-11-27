@@ -19,8 +19,8 @@
     "offlineVoiceHints": ["Microsoft Aria", "Microsoft Zira", "Microsoft David"],
     "designNotes": "Original desk voice. The built-in xAI voice sirius (playful, quick, a character voice rather than a narrator) is played a little fast. Some lines pick up a single documented speech tag, [tsk] or [sigh], so the attack is bratty and the words themselves land the order. This is not a clone and not an impression of any actor or existing character. To replace it, design an original voice in the xAI console and put that voice id in xaiVoiceId. You can set provider to elevenlabs and paste a voice you designed there, or set provider to offline for the pitched Windows voice."
   },
-  "accent": "#e7b547",
-  "accentSecondary": "#8d7cff",
+  "accent": "#3ddcff",
+  "accentSecondary": "#2f6bff",
   "emblem": "crown-seal",
   "maxSpokenSentences": 3
 }

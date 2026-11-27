@@ -1,4 +1,9 @@
 import type { ProgressInfo } from "@huggingface/transformers";
+import {
+  PACKAGED_WHISPER_MODEL,
+  recognizeWithTranscriber,
+  type WhisperTranscriber,
+} from "../../stt/whisper";
 
 self.onmessage = (event: MessageEvent<{ type: string; id?: number; pcm?: Float32Array }>) => {
   const message = event.data;
@@ -8,15 +13,14 @@ self.onmessage = (event: MessageEvent<{ type: string; id?: number; pcm?: Float32
   });
 };
 
-let transcriber: ((audio: Float32Array, options: Record<string, unknown>) => Promise<{ text?: string } | { text?: string }[]>) | null =
-  null;
+let transcriber: WhisperTranscriber | null = null;
 
 async function handle(message: { type: string; id?: number; pcm?: Float32Array }): Promise<void> {
   if (message.type === "load") {
     const { pipeline, env } = await import("@huggingface/transformers");
     env.allowLocalModels = false;
     env.useBrowserCache = true;
-    const model = await pipeline("automatic-speech-recognition", "Xenova/whisper-tiny.en", {
+    const model = await pipeline("automatic-speech-recognition", PACKAGED_WHISPER_MODEL, {
       dtype: "q8",
       device: "wasm",
       progress_callback: (update: ProgressInfo) => {
@@ -29,7 +33,7 @@ async function handle(message: { type: string; id?: number; pcm?: Float32Array }
         });
       },
     });
-    transcriber = model as typeof transcriber;
+    transcriber = model as unknown as WhisperTranscriber;
     self.postMessage({ type: "ready" });
     return;
   }
@@ -37,8 +41,7 @@ async function handle(message: { type: string; id?: number; pcm?: Float32Array }
     if (!transcriber || !message.pcm || message.id === undefined) {
       throw new Error("Speech model is not ready yet.");
     }
-    const result = await transcriber(message.pcm, { language: "english", task: "transcribe" });
-    const text = Array.isArray(result) ? result.map((part) => part.text ?? "").join(" ") : (result.text ?? "");
-    self.postMessage({ type: "result", id: message.id, text: text.trim() });
+    const text = await recognizeWithTranscriber(transcriber, message.pcm, PACKAGED_WHISPER_MODEL);
+    self.postMessage({ type: "result", id: message.id, text });
   }
 }

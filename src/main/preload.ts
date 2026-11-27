@@ -16,7 +16,7 @@ interface SpeakRequest {
 let chatId: string | null = null;
 let speakId: string | null = null;
 
-contextBridge.exposeInMainWorld("jarvis", {
+contextBridge.exposeInMainWorld("desk", {
   isDesktop: true,
   getSettings: () => ipcRenderer.invoke("settings:get"),
   saveSettings: (settings: Settings) => ipcRenderer.invoke("settings:set", settings),

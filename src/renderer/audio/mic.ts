@@ -32,6 +32,7 @@ export class MicLoop {
       video: false,
     });
     const context = new AudioContext();
+    if (context.state === "suspended") await context.resume();
     const source = context.createMediaStreamSource(stream);
     const analyser = context.createAnalyser();
     analyser.fftSize = 512;

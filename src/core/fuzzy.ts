@@ -41,9 +41,17 @@ export function similarity(a: string, b: string): number {
   return 1 - levenshtein(a, b) / max;
 }
 
+function skeleton(word: string): string {
+  return word.replace(/[aeiou]/g, "").replace(/(.)\1+/g, "$1");
+}
+
 function wordScore(heard: string, target: string): number | null {
-  const score = similarity(heard, target);
-  if (score < 0.66) return null;
+  const raw = similarity(heard, target);
+  const heardBones = skeleton(heard);
+  const targetBones = skeleton(target);
+  const sameBones = heardBones.length >= 2 && heardBones === targetBones;
+  const score = sameBones ? Math.max(raw, 0.9) : raw;
+  if (score < 0.62) return null;
   const sameInitial = heard[0] === target[0];
   if (!sameInitial && score < 0.92) return null;
   return score;

@@ -1,4 +1,4 @@
-"""Optional faster-whisper sidecar for Jarvis Desk.
+"""Optional faster-whisper sidecar for Grok UI.
 
 Newline-delimited JSON on stdin/stdout. CUDA when PyTorch can see a GPU,
 otherwise CPU int8. The app works without this process.

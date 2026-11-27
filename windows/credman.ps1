@@ -10,7 +10,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-public static class JarvisCred {
+public static class DeskCred {
   public const int CRED_TYPE_GENERIC = 1;
   public const int CRED_PERSIST_LOCAL_MACHINE = 2;
 
@@ -53,8 +53,8 @@ public static class JarvisCred {
       cred.CredentialBlobSize = (uint)bytes.Length;
       cred.CredentialBlob = blob;
       cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
-      cred.UserName = "JarvisDesk";
-      cred.Comment = "Jarvis Desk";
+      cred.UserName = "GrokUI";
+      cred.Comment = "Grok UI";
       if (!CredWrite(ref cred, 0)) {
         throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
       }
@@ -94,16 +94,16 @@ public static class JarvisCred {
 switch ($Action) {
   "set" {
     $secret = [Console]::In.ReadToEnd()
-    [JarvisCred]::Set($Target, $secret)
+    [DeskCred]::Set($Target, $secret)
     Write-Output "OK"
   }
   "get" {
-    $value = [JarvisCred]::Get($Target)
+    $value = [DeskCred]::Get($Target)
     if ($null -eq $value) { exit 2 }
     [Console]::Out.Write($value)
   }
   "delete" {
-    [JarvisCred]::Delete($Target)
+    [DeskCred]::Delete($Target)
     Write-Output "OK"
   }
 }

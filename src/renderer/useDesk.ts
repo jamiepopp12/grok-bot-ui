@@ -5,10 +5,11 @@ import { resampleLinear } from "../audio/resample";
 import { CancelledError } from "../core/errors";
 import { Orchestrator } from "../core/orchestrator";
 import { encodeInt16 } from "../core/pcm";
-import { offlineDeskReply } from "../core/preview";
 import { chooseSttBackend, chooseTtsProvider } from "../core/providers";
 import { Session } from "../core/session";
 import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } from "../core/types";
+import { BOTS, botForTranscript, type DeskBot } from "../bots/map";
+import { sendToBot } from "./grok/session";
 import { WhisperClient } from "./stt/whisperClient";
 
 function bytesToBase64(pcm: Float32Array): string {
@@ -26,41 +27,6 @@ function base64ToBytes(value: string): Uint8Array {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
-}
-
-async function* queueTokens(
-  start: (push: (token: string) => void, end: () => void, fail: (error: Error) => void) => void,
-): AsyncGenerator<string> {
-  const queue: string[] = [];
-  let ended = false;
-  let failure: Error | null = null;
-  let wake: (() => void) | null = null;
-  const poke = () => {
-    wake?.();
-    wake = null;
-  };
-  start(
-    (token) => {
-      queue.push(token);
-      poke();
-    },
-    () => {
-      ended = true;
-      poke();
-    },
-    (error) => {
-      failure = error;
-      ended = true;
-      poke();
-    },
-  );
-  while (!ended || queue.length) {
-    if (!queue.length) await new Promise<void>((resolve) => {
-      wake = resolve;
-    });
-    while (queue.length) yield queue.shift() ?? "";
-  }
-  if (failure) throw failure;
 }
 
 export function useDesk(character: Character, settings: Settings) {
@@ -86,6 +52,8 @@ export function useDesk(character: Character, settings: Settings) {
   const orchRef = useRef<Orchestrator | null>(null);
   const listenTimerRef = useRef(0);
   const hasKeyRef = useRef(false);
+  const activeBotRef = useRef<DeskBot>(BOTS[0]!);
+  const [activeBot, setActiveBot] = useState<DeskBot>(BOTS[0]!);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -109,48 +77,52 @@ export function useDesk(character: Character, settings: Settings) {
     const llm = {
       streamReply(apiMessages: ApiMessage[], signal?: AbortSignal) {
         const lastUser = [...apiMessages].reverse().find((message) => message.role === "user")?.content ?? "";
-        if (!bridge.isDesktop || !hasKeyRef.current) {
-          const text = offlineDeskReply(lastUser);
-          return (async function* localReply() {
-            yield text;
-          })();
-        }
-        return queueTokens((push, end, fail) => {
-          const abort = () => {
-            bridge.cancelChat();
-            fail(new CancelledError());
-          };
-          signal?.addEventListener("abort", abort);
-          void bridge
-            .streamChat(
+        const bot = activeBotRef.current;
+        return (async function* botReply() {
+          let outgoing = lastUser;
+          if (settingsRef.current.polishTranscripts && hasKeyRef.current && bridge.isDesktop) {
+            let cleaned = "";
+            await bridge.streamChat(
               {
-                messages: apiMessages,
+                messages: [
+                  { role: "system", content: "Rewrite this dictation as one clear sentence. Do not answer it." },
+                  { role: "user", content: lastUser },
+                ],
                 model: settingsRef.current.model,
-                reasoningEffort: settingsRef.current.reasoningEffort,
+                reasoningEffort: "low",
               },
-              push,
-            )
-            .then(() => {
-              signal?.removeEventListener("abort", abort);
-              if (signal?.aborted) fail(new CancelledError());
-              else end();
-            })
-            .catch((error: unknown) => {
-              signal?.removeEventListener("abort", abort);
-              const message = error instanceof Error ? error.message : String(error);
-              fail(message === "cancelled" ? new CancelledError() : error instanceof Error ? error : new Error(message));
-            });
-        });
+              (token) => {
+                cleaned += token;
+              },
+            );
+            if (cleaned.trim()) outgoing = cleaned.trim();
+          }
+          yield await sendToBot(bot, outgoing, signal);
+        })();
       },
     };
     const tts: TextToSpeech = {
       provider: "offline",
       async speak(text, opts) {
         const current = characterRef.current;
+        const botVoice = activeBotRef.current.voice;
         const preference = settingsRef.current.ttsProvider === "auto" ? current.voice.provider : settingsRef.current.ttsProvider;
         const abort = () => bridge.cancelSpeak();
         opts?.signal?.addEventListener("abort", abort);
-        const result = await bridge.speak({ text, voice: { ...current.voice, provider: preference }, preference });
+        const result = await bridge.speak({
+          text,
+          voice: {
+            ...current.voice,
+            provider: preference,
+            xaiVoiceId: botVoice.xaiVoiceId,
+            xaiSpeed: botVoice.xaiSpeed,
+            useSpeechTags: botVoice.useSpeechTags,
+            offlinePitch: botVoice.offlinePitch,
+            offlineRate: botVoice.offlineRate,
+            offlineVoiceHints: botVoice.offlineVoiceHints,
+          },
+          preference,
+        });
         opts?.signal?.removeEventListener("abort", abort);
         if (opts?.signal?.aborted) throw new CancelledError();
         if (result.error) throw new Error(result.error);
@@ -162,7 +134,7 @@ export function useDesk(character: Character, settings: Settings) {
           await playPcmBytes(base64ToBytes(result.audioBase64), level, opts?.signal, settingsRef.current.speakerDeviceId);
           return;
         }
-        await speakBrowser(text, current.voice.offlinePitch, current.voice.offlineRate, level, opts?.signal);
+        await speakBrowser(text, botVoice.offlinePitch, botVoice.offlineRate, level, opts?.signal);
       },
     };
     const orch = new Orchestrator(
@@ -174,7 +146,13 @@ export function useDesk(character: Character, settings: Settings) {
       settings.wakeThreshold ?? character.wakeThreshold,
     );
     const stop = orch.on((event) => {
-      if (event.type === "phase") {
+      if (event.type === "wake") {
+        const match = botForTranscript(event.transcript, settingsRef.current);
+        if (match) {
+          activeBotRef.current = match;
+          setActiveBot(match);
+        }
+      } else if (event.type === "phase") {
         acceptRef.current =
           !mutedRef.current && (event.phase === "idle" || event.phase === "listening");
         setPhase(event.phase);
@@ -294,6 +272,7 @@ export function useDesk(character: Character, settings: Settings) {
     sttNote,
     voiceNote,
     levelRef,
+    activeBot,
     preview: !bridge.isDesktop,
     dismissError: () => setError(null),
     toggleMute: () => setMuted((value) => !value),

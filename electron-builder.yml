@@ -1,6 +1,6 @@
-appId: com.jamiepopp.jarvisdesk
-productName: Jarvis Desk
-executableName: JarvisDesk
+appId: com.jamiepopp.grokui
+productName: Grok UI
+executableName: GrokUI
 copyright: Personal use only. Not for redistribution.
 directories:
   output: release
@@ -34,5 +34,5 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Jarvis Desk
-  uninstallDisplayName: Jarvis Desk
+  shortcutName: Grok UI
+  uninstallDisplayName: Grok UI

@@ -5,8 +5,8 @@ import { app, safeStorage } from "electron";
 import type { SecretName } from "../core/types";
 
 const TARGETS: Record<SecretName, string> = {
-  xai: "JarvisDesk/xai",
-  elevenlabs: "JarvisDesk/elevenlabs",
+  xai: "GrokUI/xai",
+  elevenlabs: "GrokUI/elevenlabs",
 };
 
 function scriptPath(): string {

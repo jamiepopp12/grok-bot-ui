@@ -50,11 +50,11 @@ interface DesktopApi extends DeskBridge {
 
 declare global {
   interface Window {
-    jarvis?: DesktopApi;
+    desk?: DesktopApi;
   }
 }
 
-const SETTINGS_KEY = "jarvis-desk-settings";
+const SETTINGS_KEY = "supreme-leader-desk-settings";
 const previewSecrets = new Map<string, string>();
 
 function bundledCharacters(): CharacterPayload {
@@ -138,5 +138,5 @@ const previewBridge: DeskBridge = {
 };
 
 export function getBridge(): DeskBridge {
-  return window.jarvis ?? previewBridge;
+  return window.desk ?? previewBridge;
 }
