@@ -8,8 +8,8 @@ import { encodeInt16 } from "../core/pcm";
 import { chooseSttBackend, chooseTtsProvider } from "../core/providers";
 import { Session } from "../core/session";
 import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } from "../core/types";
+import { CLEANUP_SYSTEM, SENT_TO_BOT } from "../bots/supreme";
 import { BOTS, botForTranscript, type DeskBot } from "../bots/map";
-import { sendToBot } from "./grok/session";
 import { WhisperClient } from "./stt/whisperClient";
 
 function bytesToBase64(pcm: Float32Array): string {
@@ -54,6 +54,7 @@ export function useDesk(character: Character, settings: Settings) {
   const hasKeyRef = useRef(false);
   const activeBotRef = useRef<DeskBot>(BOTS[0]!);
   const [activeBot, setActiveBot] = useState<DeskBot>(BOTS[0]!);
+  const [exchange, setExchange] = useState<{ raw: string; cleaned: string } | null>(null);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -77,27 +78,34 @@ export function useDesk(character: Character, settings: Settings) {
     const llm = {
       streamReply(apiMessages: ApiMessage[], signal?: AbortSignal) {
         const lastUser = [...apiMessages].reverse().find((message) => message.role === "user")?.content ?? "";
-        const bot = activeBotRef.current;
         return (async function* botReply() {
           let outgoing = lastUser;
           if (settingsRef.current.polishTranscripts && hasKeyRef.current && bridge.isDesktop) {
             let cleaned = "";
-            await bridge.streamChat(
-              {
-                messages: [
-                  { role: "system", content: "Rewrite this dictation as one clear sentence. Do not answer it." },
-                  { role: "user", content: lastUser },
-                ],
-                model: settingsRef.current.model,
-                reasoningEffort: "low",
-              },
-              (token) => {
-                cleaned += token;
-              },
-            );
-            if (cleaned.trim()) outgoing = cleaned.trim();
+            try {
+              await bridge.streamChat(
+                {
+                  messages: [
+                    { role: "system", content: CLEANUP_SYSTEM },
+                    { role: "user", content: lastUser },
+                  ],
+                  model: settingsRef.current.model,
+                  reasoningEffort: "low",
+                },
+                (token) => {
+                  cleaned += token;
+                },
+              );
+              if (cleaned.trim()) outgoing = cleaned.trim();
+            } catch {
+              outgoing = lastUser;
+            }
           }
-          yield await sendToBot(bot, outgoing, signal);
+          setExchange({ raw: lastUser, cleaned: outgoing });
+          const sent = await bridge.sendGrokPrompt(outgoing);
+          if (signal?.aborted) return;
+          if (!sent.ok) throw new Error(sent.message);
+          yield SENT_TO_BOT;
         })();
       },
     };
@@ -202,7 +210,8 @@ export function useDesk(character: Character, settings: Settings) {
   useEffect(() => {
     orchRef.current?.setCharacter(character, settings.wakeThreshold ?? character.wakeThreshold);
     orchRef.current?.setThreshold(settings.wakeThreshold ?? character.wakeThreshold);
-  }, [character, settings.wakeThreshold]);
+    orchRef.current?.setSensitivity(settings.wakeSensitivity);
+  }, [character, settings.wakeThreshold, settings.wakeSensitivity]);
 
   useEffect(() => {
     if (muted) {
@@ -273,6 +282,7 @@ export function useDesk(character: Character, settings: Settings) {
     voiceNote,
     levelRef,
     activeBot,
+    exchange,
     preview: !bridge.isDesktop,
     dismissError: () => setError(null),
     toggleMute: () => setMuted((value) => !value),
@@ -281,6 +291,7 @@ export function useDesk(character: Character, settings: Settings) {
       orchRef.current?.session.clear();
       setMessages([]);
       setDraft("");
+      setExchange(null);
     },
     submit: (text: string) => {
       setError(null);

@@ -14,6 +14,7 @@ import { NEW_BOT_TEMPLATE } from "../core/template";
 import type { ApiMessage, ReasoningEffort, SecretName, Settings, TtsPreference, VoiceSettings } from "../core/types";
 import { streamXaiChat, synthesizeXaiSpeech, testXaiKey } from "../core/xai";
 import { SecretVault } from "./secrets";
+import { SUPREME_APP_LINK, supremePromptLink } from "../bots/supreme";
 import { checkForAppUpdates } from "./updates";
 
 const vault = new SecretVault();
@@ -26,8 +27,9 @@ let sidecarDevice = "none";
 let sidecarQueue: Promise<unknown> = Promise.resolve();
 let pythonBin = "";
 
-app.setName("Grok UI");
+app.setName("Grok Bot UI");
 app.setAppUserModelId("com.jamiepopp.grokui");
+// Folder name stays so an in-place upgrade keeps the saved key and settings.
 app.setPath("userData", path.join(app.getPath("appData"), "Grok UI"));
 
 const gotLock = app.requestSingleInstanceLock();
@@ -75,6 +77,24 @@ function characterDirs(): string[] {
   return [bundled, path.join(app.getPath("userData"), "characters")];
 }
 
+function seedSupremeLeader(): void {
+  const dir = path.join(app.getPath("userData"), "characters");
+  fs.mkdirSync(dir, { recursive: true });
+  const bundledJson = path.join(
+    app.isPackaged ? resource("characters") : path.join(app.getAppPath(), "public", "characters"),
+    "supreme-leader.json",
+  );
+  const editable = path.join(dir, "supreme-leader.json");
+  if (!fs.existsSync(editable) && fs.existsSync(bundledJson)) fs.copyFileSync(bundledJson, editable);
+  const avatarDir = path.join(dir, "supreme-leader");
+  fs.mkdirSync(avatarDir, { recursive: true });
+  const avatarDest = path.join(avatarDir, "avatar.png");
+  const avatarSrc = app.isPackaged
+    ? resource("characters", "supreme-leader", "avatar.png")
+    : path.join(app.getAppPath(), "assets", "characters", "supreme-leader", "avatar.png");
+  if (!fs.existsSync(avatarDest) && fs.existsSync(avatarSrc)) fs.copyFileSync(avatarSrc, avatarDest);
+}
+
 function listCharacters() {
   const files = characterDirs().flatMap((dir) => {
     if (!fs.existsSync(dir)) return [];
@@ -96,7 +116,7 @@ function createWindow(): void {
     show: false,
     backgroundColor: "#05060a",
     autoHideMenuBar: true,
-    title: "Grok UI",
+    title: "Grok Bot UI",
     icon: path.join(app.getAppPath(), "build", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -276,6 +296,7 @@ function registerIpc(): void {
   ipcMain.handle("eleven:test", (_event, key: string) => testElevenKey(String(key ?? "")));
   ipcMain.handle("characters:list", () => listCharacters());
   ipcMain.handle("characters:open", async () => {
+    seedSupremeLeader();
     const dir = path.join(app.getPath("userData"), "characters");
     fs.mkdirSync(dir, { recursive: true });
     const template = path.join(dir, "TEMPLATE.json");
@@ -306,6 +327,26 @@ function registerIpc(): void {
     if (action === "close") window.close();
     if (action === "fullscreen") window.setFullScreen(!window.isFullScreen());
     return window.isFullScreen();
+  });
+  ipcMain.handle("grok:open", async () => {
+    try {
+      await shell.openExternal(SUPREME_APP_LINK);
+      return { ok: true, message: "Opened Grok Bot." };
+    } catch (error) {
+      return { ok: false, message: messageOf(error) };
+    }
+  });
+  ipcMain.handle("grok:send", async (_event, text: string) => {
+    try {
+      await shell.openExternal(supremePromptLink(String(text ?? "")));
+    } catch (error) {
+      return { ok: false, message: messageOf(error) };
+    }
+    if (process.platform === "win32") {
+      const script = resource("windows", "send-enter.ps1");
+      await runCapture("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], 8000);
+    }
+    return { ok: true, message: "Placed in Supreme Leader's composer." };
   });
 
   ipcMain.on("chat-start", (event, payload: { id: string; messages: ApiMessage[]; model: string; reasoningEffort: ReasoningEffort }) => {
@@ -424,6 +465,7 @@ app.on("second-instance", () => {
 
 if (gotLock) {
   app.whenReady().then(() => {
+    seedSupremeLeader();
     registerIpc();
     createWindow();
     void probeSidecar();

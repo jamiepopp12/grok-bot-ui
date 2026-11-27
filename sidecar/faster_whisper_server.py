@@ -1,4 +1,4 @@
-"""Optional faster-whisper sidecar for Grok UI.
+"""Optional faster-whisper sidecar for Grok Bot UI.
 
 Newline-delimited JSON on stdin/stdout. CUDA when PyTorch can see a GPU,
 otherwise CPU int8. The app works without this process.
@@ -49,7 +49,13 @@ def main() -> None:
         try:
             raw = base64.b64decode(req["pcm_b64"])
             audio = np.frombuffer(raw, dtype="<i2").astype("float32") / 32768.0
-            segments, _info = model.transcribe(audio, language="en", vad_filter=True, beam_size=1)
+            segments, _info = model.transcribe(
+                audio,
+                language="en",
+                vad_filter=True,
+                beam_size=1,
+                initial_prompt="Supreme Leader",
+            )
             text = " ".join(segment.text.strip() for segment in segments).strip()
             emit({"id": req.get("id"), "ok": True, "text": text})
         except Exception as exc:  # noqa: BLE001

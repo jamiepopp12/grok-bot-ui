@@ -42,6 +42,8 @@ export interface DeskBridge {
   openCharactersFolder(): Promise<void>;
   setLaunchAtStartup(on: boolean): Promise<void>;
   windowControl(action: "minimize" | "close" | "fullscreen"): Promise<boolean>;
+  openGrokBot(): Promise<{ ok: boolean; message: string }>;
+  sendGrokPrompt(text: string): Promise<{ ok: boolean; message: string }>;
 }
 
 interface DesktopApi extends DeskBridge {
@@ -134,6 +136,12 @@ const previewBridge: DeskBridge = {
   },
   async windowControl() {
     return false;
+  },
+  async openGrokBot() {
+    return { ok: false, message: "Grok Bot opens from the installed app." };
+  },
+  async sendGrokPrompt() {
+    return { ok: false, message: "Couldn't reach the chat. This preview cannot open Grok Bot." };
   },
 };
 

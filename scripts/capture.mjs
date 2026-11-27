@@ -28,16 +28,13 @@ for (const [name, query] of [
   await shot(name);
 }
 
-async function clickText(label) {
-  await page.waitForFunction(
-    (text) => [...document.querySelectorAll("button")].some((button) => (button.textContent || "").includes(text)),
-    { timeout: 15000 },
-    label,
+await page.goto("http://127.0.0.1:47331/", { waitUntil: "domcontentloaded" });
+await page.evaluate(() => {
+  localStorage.setItem(
+    "supreme-leader-desk-settings",
+    JSON.stringify({ onboardingComplete: true, wakeSensitivity: "loose", polishTranscripts: true }),
   );
-  await page.evaluate((text) => {
-    [...document.querySelectorAll("button")].find((item) => (item.textContent || "").includes(text))?.click();
-  }, label);
-}
+});
 
 const viewports = [
   ["1920x1080", 1920, 1080],
@@ -47,24 +44,17 @@ const viewports = [
 const layout = [];
 for (const [name, width, height] of viewports) {
   await page.setViewport({ width, height, deviceScaleFactor: 1 });
-  await page.goto("http://127.0.0.1:47331/", { waitUntil: "domcontentloaded" });
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  const onboard = await page.evaluate(() =>
-    [...document.querySelectorAll("button")].some((button) => (button.textContent || "").includes("Begin")),
-  );
-  if (onboard) {
-    await clickText("Begin");
-    await clickText("Set the key up later");
-    await clickText("Continue");
-    await clickText("Skip for now");
-    await clickText("Enter the desk");
-  }
+  await page.goto("http://127.0.0.1:47331/", { waitUntil: "networkidle0" });
   await page.waitForSelector("[aria-label=Settings]");
   await page.click("[aria-label=Settings]");
-  await page.waitForSelector("[data-testid=dialog-scroll]");
+  await page.waitForSelector("[data-testid=save-settings]");
   const box = await page.evaluate(() => {
     const dialog = document.querySelector("[role=dialog]");
+    const save = document.querySelector("[data-testid=save-settings]");
+    const footer = document.querySelector("[data-testid=dialog-footer]");
+    const scroll = document.querySelector("[data-testid=dialog-scroll]");
     const rect = dialog.getBoundingClientRect();
+    const saveRect = save.getBoundingClientRect();
     return {
       top: rect.top,
       left: rect.left,
@@ -72,15 +62,27 @@ for (const [name, width, height] of viewports) {
       bottom: rect.bottom,
       innerWidth: window.innerWidth,
       innerHeight: window.innerHeight,
-      scrollable: dialog.scrollHeight > dialog.clientHeight || !!dialog.querySelector("[data-testid=dialog-scroll]"),
+      scrollable: scroll.scrollHeight > scroll.clientHeight,
+      saveInFooter: footer.contains(save),
+      saveTop: saveRect.top,
+      saveBottom: saveRect.bottom,
+      saveVisible:
+        saveRect.top >= 0 &&
+        saveRect.left >= 0 &&
+        saveRect.bottom <= window.innerHeight &&
+        saveRect.right <= window.innerWidth &&
+        saveRect.height > 20,
     };
   });
   const inside =
     box.top >= -1 && box.left >= -1 && box.right <= box.innerWidth + 1 && box.bottom <= box.innerHeight + 1;
   await page.click("[data-testid=save-settings]");
   await page.waitForFunction(() => document.body.innerText.includes("Settings saved."));
-  layout.push({ name, inside, box });
-  await shot(`grok-ui-settings-${name}`);
+  layout.push({ name, inside, saveVisible: box.saveVisible, saveInFooter: box.saveInFooter, box });
+  await shot(`grok-bot-ui-settings-${name}`);
+  if (!box.saveVisible || !box.saveInFooter || !inside) {
+    throw new Error(`Save is not fixed in view at ${name}`);
+  }
 }
 
 console.log(JSON.stringify({ errors, layout }, null, 2));

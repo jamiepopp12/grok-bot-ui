@@ -1,14 +1,13 @@
-import { useEffect, useState } from "react";
-import { listAudioDevices, MicLoop } from "../audio/mic";
+import { useState } from "react";
+import { MicLoop } from "../audio/mic";
 import { getBridge } from "../bridge";
-import { scoreWakePhrase } from "../../core/fuzzy";
-import type { Character, Settings } from "../../core/types";
+import { matchWake } from "../../core/fuzzy";
+import type { Character, Settings, WakeSensitivity } from "../../core/types";
 import { WhisperClient } from "../stt/whisperClient";
 import { Emblem } from "./Emblem";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
-import { Switch } from "./ui/switch";
 
 export function Onboarding({
   character,
@@ -22,81 +21,29 @@ export function Onboarding({
   const bridge = getBridge();
   const [step, setStep] = useState(0);
   const [xai, setXai] = useState("");
-  const [eleven, setEleven] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
-  const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
-  const [micId, setMicId] = useState(settings.micDeviceId);
-  const [speakerId, setSpeakerId] = useState(settings.speakerDeviceId);
-  const [startup, setStartup] = useState(settings.launchAtStartup);
-  const [level, setLevel] = useState(0);
-  const [wakeNote, setWakeNote] = useState("The speech model loads the first time you test.");
-  const [modelRatio, setModelRatio] = useState<number | null>(null);
 
-  useEffect(() => {
-    if (step !== 2) return;
-    const mic = new MicLoop();
-    let stopped = false;
-    void listAudioDevices()
-      .then((devices) => {
-        setInputs(devices.inputs);
-        setOutputs(devices.outputs);
-      })
-      .catch(() => undefined);
-    void mic
-      .start(micId, {
-        onLevel: setLevel,
-        onStart: () => undefined,
-        onSegment: () => undefined,
-      })
-      .catch((error: unknown) => {
-        if (!stopped) setNote(error instanceof Error ? error.message : "Allow the microphone to continue.");
-      });
-    return () => {
-      stopped = true;
-      void mic.stop();
-    };
-  }, [step, micId]);
-
-  const saveKeys = async () => {
-    if (!xai.trim() && !eleven.trim()) {
-      setStep(2);
+  const saveKey = async () => {
+    if (!xai.trim()) {
+      setNote("Paste the xAI key.");
       return;
     }
     setBusy(true);
-    if (xai.trim()) {
-      const checked = await bridge.testXai(xai.trim());
-      setNote(checked.message);
-      if (!checked.ok) {
-        setBusy(false);
-        return;
-      }
-      await bridge.saveSecret("xai", xai.trim());
+    const checked = await bridge.testXai(xai.trim());
+    setNote(checked.message);
+    if (!checked.ok) {
+      setBusy(false);
+      return;
     }
-    if (eleven.trim()) {
-      const checked = await bridge.testEleven(eleven.trim());
-      setNote(checked.message);
-      if (!checked.ok) {
-        setBusy(false);
-        return;
-      }
-      await bridge.saveSecret("elevenlabs", eleven.trim());
-    }
+    await bridge.saveSecret("xai", xai.trim());
     setBusy(false);
-    setStep(2);
+    setStep(1);
   };
 
   const finish = async () => {
-    const next: Settings = {
-      ...settings,
-      onboardingComplete: true,
-      micDeviceId: micId,
-      speakerDeviceId: speakerId,
-      launchAtStartup: startup,
-    };
+    const next: Settings = { ...settings, onboardingComplete: true };
     await bridge.saveSettings(next);
-    await bridge.setLaunchAtStartup(startup);
     await navigator.mediaDevices
       .getUserMedia({ audio: true })
       .then((stream) => stream.getTracks().forEach((track) => track.stop()))
@@ -111,14 +58,10 @@ export function Onboarding({
     >
       <div className="relative z-10 mx-auto grid min-h-dvh max-w-6xl items-center gap-10 px-5 py-10 lg:grid-cols-[1.1fr_0.9fr]">
         <div>
-          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Grok UI</p>
-          <h1 className="font-display mt-4 text-5xl leading-[0.95] text-[#f6f1e6] sm:text-7xl">
-            {step === 0 ? "Your desk. One voice." : character.name}
-          </h1>
+          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Grok Bot UI</p>
+          <h1 className="font-display mt-4 text-5xl leading-[0.95] text-[#f6f1e6] sm:text-7xl">{character.name}</h1>
           <p className="mt-5 max-w-xl text-lg leading-relaxed text-white/70">
-            {step === 0
-              ? "A private station for Jamie Popp. The microphone stays on this machine and listens for Supreme Leader. Nothing is sent until you ask Grok a question."
-              : character.tagline}
+            Paste the xAI key, sign in to Grok Bot once, and the desk is ready. The microphone and speakers stay on the Windows defaults.
           </p>
           <div className="mt-10 hidden h-64 w-64 lg:block">
             <div className="relative h-full w-full">
@@ -130,179 +73,109 @@ export function Onboarding({
 
         <section className="glass max-h-[calc(100dvh-3rem)] overflow-y-auto overscroll-contain rounded-3xl p-6 sm:p-8">
           <ol className="mb-6 flex gap-2">
-            {[0, 1, 2, 3, 4].map((index) => (
+            {[0, 1].map((index) => (
               <li key={index} className={`h-1 flex-1 rounded-full ${index <= step ? "bg-[var(--accent)]" : "bg-white/10"}`} />
             ))}
           </ol>
 
           {step === 0 ? (
             <div className="space-y-4">
-              <h2 className="font-display text-3xl">Supreme Leader is on duty.</h2>
-              <p className="text-white/65">
-                One character in this version. More can be added later by dropping a character file in, without changing the app.
-              </p>
-              <Button className="mt-4" size="lg" onClick={() => setStep(1)}>
-                Begin
-              </Button>
-            </div>
-          ) : null}
-
-          {step === 1 ? (
-            <div className="space-y-4">
-              <h2 className="font-display text-3xl">Connect Grok</h2>
+              <h2 className="font-display text-3xl">xAI key</h2>
               <p className="text-sm leading-relaxed text-white/60">
-                Create a key at{" "}
+                Used for speech cleanup and the spoken voice. Supreme Leader does the thinking inside Grok Bot. Create a key at{" "}
                 <a className="text-[var(--accent)] underline" href="https://console.x.ai/team/default/api-keys" target="_blank" rel="noreferrer">
                   console.x.ai
                 </a>
-                . It is shown once. The installed app stores it in Windows Credential Manager, not in a text file.
+                .
               </p>
               <div className="space-y-2">
                 <Label htmlFor="onboard-xai">xAI API key</Label>
-                <Input id="onboard-xai" type="password" autoComplete="off" value={xai} onChange={(event) => setXai(event.target.value)} placeholder="xai-…" />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="onboard-eleven">ElevenLabs key, optional</Label>
-                <Input id="onboard-eleven" type="password" autoComplete="off" value={eleven} onChange={(event) => setEleven(event.target.value)} placeholder="Only for a voice you designed" />
+                <Input
+                  id="onboard-xai"
+                  type="password"
+                  autoComplete="off"
+                  value={xai}
+                  onChange={(event) => setXai(event.target.value)}
+                  placeholder="xai-…"
+                />
               </div>
               {note ? <p className="text-sm text-white/75">{note}</p> : null}
-              <div className="flex flex-wrap gap-2 pt-2">
-                <Button disabled={busy} onClick={() => void saveKeys()}>
-                  {busy ? "Checking…" : "Save and continue"}
-                </Button>
-                <Button variant="ghost" onClick={() => setStep(2)}>
-                  Set the key up later
-                </Button>
-              </div>
+              <Button disabled={busy} onClick={() => void saveKey()}>
+                {busy ? "Checking…" : "Save key"}
+              </Button>
             </div>
-          ) : null}
-
-          {step === 2 ? (
-            <div className="space-y-4">
-              <h2 className="font-display text-3xl">Microphone and speaker</h2>
-              <div className="h-2 overflow-hidden rounded-full bg-white/10">
-                <div className="h-full bg-[var(--accent)] transition-[width]" style={{ width: `${Math.min(100, level * 140)}%` }} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="onboard-mic">Microphone</Label>
-                <select id="onboard-mic" className="h-12 w-full rounded-2xl border border-white/10 bg-black/30 px-4" value={micId} onChange={(event) => setMicId(event.target.value)}>
-                  <option value="">System default</option>
-                  {inputs.map((device) => (
-                    <option key={device.deviceId} value={device.deviceId}>
-                      {device.label || "Microphone"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="onboard-speaker">Speaker</Label>
-                <select id="onboard-speaker" className="h-12 w-full rounded-2xl border border-white/10 bg-black/30 px-4" value={speakerId} onChange={(event) => setSpeakerId(event.target.value)}>
-                  <option value="">System default</option>
-                  {outputs.map((device) => (
-                    <option key={device.deviceId} value={device.deviceId}>
-                      {device.label || "Speaker"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {note ? <p className="text-sm text-amber-100">{note}</p> : null}
-              <Button onClick={() => setStep(3)}>Continue</Button>
-            </div>
-          ) : null}
-
-          {step === 3 ? (
-            <WakeStep
-              phrase={character.wakePhrase}
-              threshold={character.wakeThreshold}
-              micId={micId}
-              note={wakeNote}
-              ratio={modelRatio}
-              onNote={setWakeNote}
-              onRatio={setModelRatio}
-              onSkip={() => setStep(4)}
-              onPass={() => setStep(4)}
-            />
-          ) : null}
-
-          {step === 4 ? (
+          ) : (
             <div className="space-y-5">
-              <h2 className="font-display text-3xl">Ready when you are.</h2>
-              <div className="flex items-center justify-between gap-4">
-                <Label htmlFor="onboard-startup">Launch when Windows starts</Label>
-                <Switch id="onboard-startup" checked={startup} onCheckedChange={setStartup} />
-              </div>
-              <p className="text-sm text-white/60">
-                Say “{character.wakePhrase}”, wait for the listening glow, then make the request. The mute button closes the mic for Teams calls in the room.
+              <h2 className="font-display text-3xl">Sign in to Grok Bot</h2>
+              <p className="text-sm leading-relaxed text-white/65">
+                Open Supreme Leader in the Grok Bot app and sign in once. The password stays there. This desk never stores it.
               </p>
+              <Button variant="ghost" onClick={() => void bridge.openGrokBot()}>
+                Open Supreme Leader
+              </Button>
+              <WakeTest phrase={character.wakePhrase} sensitivity={settings.wakeSensitivity} micId={settings.micDeviceId} />
               <Button size="lg" onClick={() => void finish()}>
                 Enter the desk
               </Button>
             </div>
-          ) : null}
+          )}
         </section>
       </div>
     </main>
   );
 }
 
-function WakeStep({
+function WakeTest({
   phrase,
-  threshold,
+  sensitivity,
   micId,
-  note,
-  ratio,
-  onNote,
-  onRatio,
-  onSkip,
-  onPass,
 }: {
   phrase: string;
-  threshold: number;
+  sensitivity: WakeSensitivity;
   micId: string;
-  note: string;
-  ratio: number | null;
-  onNote: (note: string) => void;
-  onRatio: (ratio: number | null) => void;
-  onSkip: () => void;
-  onPass: () => void;
 }) {
   const [listening, setListening] = useState(false);
+  const [heard, setHeard] = useState("");
+  const [verdict, setVerdict] = useState<"idle" | "pass" | "fail">("idle");
+  const [note, setNote] = useState("Optional. Skip it and enter the desk.");
 
   const test = async () => {
     setListening(true);
-    onNote("Listening… say the wake phrase once.");
-    const client = new WhisperClient((progress) => onRatio(progress));
+    setVerdict("idle");
+    setHeard("");
+    setNote("Listening… say Supreme Leader.");
+    const client = new WhisperClient(() => undefined);
     const mic = new MicLoop();
     try {
       await client.load();
-      onRatio(null);
-      let heard = "";
       await new Promise<void>((resolve, reject) => {
-        const timer = window.setTimeout(() => resolve(), 7000);
+        const timer = window.setTimeout(() => resolve(), 8000);
         void mic
           .start(micId, {
             onLevel: () => undefined,
             onStart: () => undefined,
             onSegment: (pcm) => {
               void client.transcribe(pcm, 16000).then((text) => {
-                heard = text;
-                window.clearTimeout(timer);
-                resolve();
+                const line = text.trim();
+                if (!line) return;
+                setHeard(line);
+                if (matchWake(line, phrase, sensitivity).matched) {
+                  setVerdict("pass");
+                  setNote("That counts.");
+                  window.clearTimeout(timer);
+                  resolve();
+                } else {
+                  setVerdict("fail");
+                  setNote("Not yet. Try again, or skip.");
+                }
               });
             },
           })
           .catch(reject);
       });
-      await mic.stop();
-      const scored = scoreWakePhrase(heard, phrase, threshold);
-      if (scored.matched) {
-        onNote(`Heard “${heard || phrase}”. That counts.`);
-        onPass();
-      } else {
-        onNote(heard ? `Heard “${heard}”. That was not the wake phrase.` : "Didn't catch speech. Try again, closer to the mic.");
-      }
     } catch (error) {
-      onNote(error instanceof Error ? error.message : "The wake test could not start.");
+      setNote(error instanceof Error ? error.message : "The wake test could not start.");
+      setVerdict("fail");
     } finally {
       await mic.stop();
       setListening(false);
@@ -310,21 +183,19 @@ function WakeStep({
   };
 
   return (
-    <div className="space-y-4">
-      <h2 className="font-display text-3xl">Test the wake phrase</h2>
-      <p className="text-white/65">
-        Say <span className="text-[var(--accent)]">{phrase}</span>. The spotter is strict on purpose, so a quiet room and a clear phrase work best.
+    <div className="space-y-3 rounded-2xl border border-white/10 p-4">
+      <p className="text-sm text-white/70">
+        Optional microphone check. Say <span className="text-[var(--accent)]">{phrase}</span>. Loose matching is on, so a close mishear still passes.
       </p>
-      {ratio !== null ? (
-        <p className="text-sm text-white/50">Downloading the speech model · {Math.round(ratio * 100)}%</p>
-      ) : null}
-      <p className="text-sm text-white/75">{note}</p>
+      <p className="text-sm text-white/80" data-testid="wake-transcript">
+        {heard ? `Heard “${heard}”` : "Live transcript appears here."}
+      </p>
+      <p className={`text-sm ${verdict === "pass" ? "text-[var(--accent)]" : "text-white/60"}`} data-testid="wake-verdict">
+        {verdict === "pass" ? "Pass" : verdict === "fail" ? "Not a match" : note}
+      </p>
       <div className="flex flex-wrap gap-2">
         <Button disabled={listening} onClick={() => void test()}>
-          {listening ? "Listening…" : "Test wake phrase"}
-        </Button>
-        <Button variant="ghost" onClick={onSkip}>
-          Skip for now
+          {listening ? "Listening…" : verdict === "idle" ? "Test wake phrase" : "Retry"}
         </Button>
       </div>
     </div>

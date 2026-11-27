@@ -14,6 +14,7 @@ export type TtsProviderId = "xai" | "elevenlabs" | "offline";
 export type TtsPreference = "auto" | TtsProviderId;
 export type SttBackend = "sidecar" | "browser";
 export type SttPreference = "auto" | SttBackend;
+export type WakeSensitivity = "strict" | "normal" | "loose";
 export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
 
 export interface VoiceSettings {
@@ -78,6 +79,8 @@ export interface Settings {
   ttsProvider: TtsPreference;
   sttBackend: SttPreference;
   wakeThreshold: number | null;
+  /** Strict, Normal, or Loose. Loose is the out-of-the-box setting. */
+  wakeSensitivity: WakeSensitivity;
   micDeviceId: string;
   speakerDeviceId: string;
   launchAtStartup: boolean;
@@ -85,7 +88,7 @@ export interface Settings {
   updateFeedUrl: string;
   /** Optional per-bot chat addresses. Empty until Jamie saves one. */
   botChatUrls: Record<string, string>;
-  /** When on, a short xAI pass cleans dictation before it is sent. Default off. */
+  /** When on, a short xAI pass cleans dictation before it is sent. On by default. */
   polishTranscripts: boolean;
 }
 

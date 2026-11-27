@@ -1,5 +1,6 @@
+import { SENT_TO_BOT } from "../bots/supreme";
 import { CancelledError, isAbortError, messageOf } from "./errors";
-import { scoreWakePhrase } from "./fuzzy";
+import { matchWake, type WakeSensitivity } from "./fuzzy";
 import { Session } from "./session";
 import { prepareSpokenText, userWantsLongForm } from "./speech";
 import type { Character, LlmClient, Phase, SpeechToText, TextToSpeech } from "./types";
@@ -37,6 +38,7 @@ export class Orchestrator {
   private abort = new AbortController();
   /** Bumped by cancel() so a stale turn cannot overwrite a newer phase. */
   private token = 0;
+  private sensitivity: WakeSensitivity = "loose";
   private readonly listeners = new Set<(event: OrchestratorEvent) => void>();
 
   constructor(
@@ -45,13 +47,15 @@ export class Orchestrator {
     private readonly stt: SpeechToText,
     private llm: LlmClient,
     private tts: TextToSpeech,
-    private threshold = character.wakeThreshold,
+    _threshold = character.wakeThreshold,
     private readonly now: () => number = () => Date.now(),
-  ) {}
+  ) {
+    void _threshold;
+  }
 
   setCharacter(character: Character, threshold?: number): void {
     this.character = character;
-    this.threshold = threshold ?? character.wakeThreshold;
+    void threshold;
   }
 
   setEngines(llm: LlmClient, tts: TextToSpeech): void {
@@ -60,7 +64,11 @@ export class Orchestrator {
   }
 
   setThreshold(threshold: number): void {
-    this.threshold = threshold;
+    void threshold;
+  }
+
+  setSensitivity(sensitivity: WakeSensitivity): void {
+    this.sensitivity = sensitivity;
   }
 
   on(listener: (event: OrchestratorEvent) => void): () => void {
@@ -103,7 +111,7 @@ export class Orchestrator {
     if (token !== this.token || this.muted) {
       return { kind: "ignored", transcript, score: 0, reason: "muted" };
     }
-    const scored = scoreWakePhrase(transcript, this.character.wakePhrase, this.threshold);
+    const scored = matchWake(transcript, this.character.wakePhrase, this.sensitivity);
     if (!scored.matched) {
       this.restore(token, "idle");
       return { kind: "nomatch", transcript, score: scored.score };
@@ -143,7 +151,7 @@ export class Orchestrator {
       this.restore(token, "listening");
       return { kind: "empty", transcript: "", score: 0 };
     }
-    const scored = scoreWakePhrase(transcript, this.character.wakePhrase, this.threshold);
+    const scored = matchWake(transcript, this.character.wakePhrase, this.sensitivity);
     if (scored.matched && !scored.remainder.trim()) {
       this.restore(token, "listening");
       return { kind: "awake", transcript, score: scored.score };
@@ -197,6 +205,11 @@ export class Orchestrator {
       return { ok: false, userText: text, assistantText: "", spokenText: "", error: message };
     }
     assistant = assistant.trim();
+    if (assistant === SENT_TO_BOT) {
+      if (token === this.token) this.emit({ type: "draft", text: "" });
+      this.restore(token, "idle");
+      return { ok: true, userText: text, assistantText: "", spokenText: "" };
+    }
     if (!assistant) {
       if (token === this.token) this.emit({ type: "draft", text: "" });
       const message = "Grok returned an empty reply.";

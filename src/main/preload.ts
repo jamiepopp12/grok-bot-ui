@@ -67,4 +67,6 @@ contextBridge.exposeInMainWorld("desk", {
   openCharactersFolder: () => ipcRenderer.invoke("characters:open"),
   setLaunchAtStartup: (on: boolean) => ipcRenderer.invoke("startup:set", on),
   windowControl: (action: "minimize" | "close" | "fullscreen") => ipcRenderer.invoke("window:control", action),
+  openGrokBot: () => ipcRenderer.invoke("grok:open"),
+  sendGrokPrompt: (text: string) => ipcRenderer.invoke("grok:send", text),
 });

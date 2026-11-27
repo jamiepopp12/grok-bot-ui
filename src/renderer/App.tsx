@@ -27,21 +27,16 @@ function Boot() {
     const bridge = getBridge();
     void bridge.getSettings().then((loaded) => setSettings(parseSettings(loaded)));
     void bridge.listCharacters().then((registry) => {
-      const active = activeCharacter(registry.characters);
-      if (!active) {
-        setProblem(registry.errors[0]?.message ?? "No character is enabled. Add a character file and turn enabled on.");
-        setCharacter(null);
-        return;
-      }
+      const active = activeCharacter(registry.characters) ?? bundled;
       setCharacter(active);
       if (registry.errors.length) setProblem(registry.errors.map((error) => error.message).join(" "));
-    });
+    }).catch(() => setCharacter(bundled));
   }, []);
 
   if (!settings || (!character && !problem)) {
     return (
       <main className="desk grid min-h-dvh place-items-center">
-        <p className="text-xs tracking-[0.42em] text-[var(--accent)] uppercase">Grok UI</p>
+        <p className="text-xs tracking-[0.42em] text-[var(--accent)] uppercase">Grok Bot UI</p>
       </main>
     );
   }

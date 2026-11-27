@@ -15,7 +15,9 @@ describe("chat adapter", () => {
   it("maps wake phrases onto bots", () => {
     const settings = defaultSettings();
     expect(botForTranscript("supreme leeder", settings)?.id).toBe("supreme-leader");
-    expect(botForTranscript("hey homer what is the type", settings)?.id).toBe("homer");
+    expect(botForTranscript("dream leader", settings)?.id).toBe("supreme-leader");
+    expect(botForTranscript("hey homer what is the type", settings)).toBeNull();
     expect(botForTranscript("the supreme court is in session", settings)).toBeNull();
+    expect(botForTranscript("leader", settings)).toBeNull();
   });
 });

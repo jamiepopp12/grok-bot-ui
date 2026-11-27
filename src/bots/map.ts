@@ -1,5 +1,5 @@
 import raw from "../../bots/wake-map.json";
-import { scoreWakePhrase } from "../core/fuzzy";
+import { matchWake } from "../core/fuzzy";
 import type { Settings } from "../core/types";
 
 export interface BotVoice {
@@ -32,7 +32,7 @@ export function chatUrlFor(bot: DeskBot, settings: Settings): string {
 export function botForTranscript(transcript: string, settings?: Settings): DeskBot | null {
   let best: { bot: DeskBot; score: number } | null = null;
   for (const bot of BOTS) {
-    const scored = scoreWakePhrase(transcript, bot.wakePhrase, bot.wakeThreshold);
+    const scored = matchWake(transcript, bot.wakePhrase, settings?.wakeSensitivity ?? "loose");
     if (!scored.matched) continue;
     if (!best || scored.score > best.score) best = { bot, score: scored.score };
   }

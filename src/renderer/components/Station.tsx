@@ -1,8 +1,7 @@
 import { Mic, MicOff, Send, Settings as SettingsIcon, Square, X } from "lucide-react";
-import { useEffect, useRef, useState, createElement } from "react";
-import type { MutableRefObject } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { MutableRefObject, ReactNode } from "react";
 import type { Character, ChatLine, Phase, Settings } from "../../core/types";
-import { defaultSettings } from "../../core/settings";
 import { getBridge } from "../bridge";
 import { useDesk } from "../useDesk";
 import { Button } from "./ui/button";
@@ -13,15 +12,13 @@ import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 import { listAudioDevices } from "../audio/mic";
-import { chatUrlFor, withSavedUrls, type DeskBot } from "../../bots/map";
-import { checkComposer, pullAvatar, registerGrokView } from "../grok/session";
+import type { DeskBot } from "../../bots/map";
+import { SUPREME_APP_LINK } from "../../bots/supreme";
 import { AvatarStage } from "./AvatarStage";
 import leaderAvatar from "../../../assets/characters/supreme-leader/avatar.png";
-import homerAvatar from "../../../assets/characters/homer/avatar.png";
 
 const AVATARS: Record<string, string> = {
   "supreme-leader": leaderAvatar,
-  homer: homerAvatar,
 };
 
 const STATUS: Record<Phase, string> = {
@@ -43,14 +40,7 @@ export function LiveStation({
   onSettings: (settings: Settings) => void;
 }) {
   const desk = useDesk(character, settings);
-  const [face, setFace] = useState(AVATARS[desk.activeBot.id] ?? leaderAvatar);
-  useEffect(() => {
-    const file = AVATARS[desk.activeBot.id] ?? leaderAvatar;
-    setFace(file);
-    void pullAvatar({ ...desk.activeBot, chatUrl: chatUrlFor(desk.activeBot, settings) }).then((url) => {
-      if (url) setFace(url);
-    });
-  }, [desk.activeBot, settings]);
+  const face = AVATARS[desk.activeBot.id] ?? leaderAvatar;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   return (
@@ -69,8 +59,7 @@ export function LiveStation({
         voiceNote={desk.hasKey ? desk.voiceNote : "xAI speech uses the saved key"}
         bot={desk.activeBot}
         avatarSrc={face}
-        settings={settings}
-        embedChat
+        exchange={desk.exchange}
         fullscreen={fullscreen}
         onToggleMute={desk.toggleMute}
         onSubmit={desk.submit}
@@ -128,8 +117,13 @@ export function ShotStation({ character, shot }: { character: Character; shot: "
       voiceNote="xAI speech · sirius"
       bot={{ id: "supreme-leader", name: "Supreme Leader", wakePhrase: "Supreme Leader", wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "sirius", xaiSpeed: 1.18, useSpeechTags: true, offlinePitch: 1.48, offlineRate: 1.12, offlineVoiceHints: [] } }}
       avatarSrc={leaderAvatar}
-      settings={defaultSettings()}
-      embedChat={false}
+      exchange={
+        shot === "talking"
+          ? { raw: "uh what's still open today", cleaned: "What's still open today?" }
+          : shot === "listening"
+            ? { raw: "what's still open today", cleaned: "what's still open today" }
+            : null
+      }
       fullscreen
       onToggleMute={() => undefined}
       onSubmit={() => undefined}
@@ -156,8 +150,7 @@ function DeskView({
   voiceNote,
   bot,
   avatarSrc,
-  settings,
-  embedChat = false,
+  exchange,
   fullscreen,
   onToggleMute,
   onSubmit,
@@ -180,8 +173,7 @@ function DeskView({
   voiceNote: string;
   bot: DeskBot;
   avatarSrc: string;
-  settings: Settings;
-  embedChat?: boolean;
+  exchange: { raw: string; cleaned: string } | null;
   fullscreen: boolean;
   onToggleMute: () => void;
   onSubmit: (text: string) => void;
@@ -207,7 +199,7 @@ function DeskView({
       <div className="horizon" />
       <header className="relative z-10 flex items-center justify-between gap-3 px-4 py-4 sm:px-8">
         <div>
-          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Grok UI</p>
+          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Grok Bot UI</p>
           <p className="text-xs text-white/45">Personal station</p>
         </div>
         <div className="flex items-center gap-2">
@@ -230,7 +222,7 @@ function DeskView({
               Window
             </Button>
           ) : null}
-          <Button variant="quiet" size="icon" onClick={() => onWindow("close")} aria-label="Close Grok UI">
+          <Button variant="quiet" size="icon" onClick={() => onWindow("close")} aria-label="Close Grok Bot UI">
             <X className="h-4 w-4" />
           </Button>
         </div>
@@ -253,10 +245,23 @@ function DeskView({
         <div className="mt-2 grid w-full flex-1 grid-cols-1 items-center gap-6 lg:grid-cols-[minmax(260px,440px)_minmax(0,1fr)]">
           <AvatarStage name={bot.name} src={avatarSrc} phase={phase} levelRef={levelRef} accent={bot.accent || character.accent} />
           <div className="glass flex h-[min(52dvh,560px)] min-h-[240px] min-w-0 flex-col overflow-hidden rounded-3xl">
-            <p className="border-b border-white/10 px-4 py-3 text-xs tracking-[0.22em] text-white/50 uppercase">
-              {bot.name} chat
-            </p>
-            {embedChat ? <GrokPane bot={bot} settings={settings} /> : <ShotChat messages={messages} draft={draft} phase={phase} name={bot.name} />}
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+              <p className="text-xs tracking-[0.22em] text-white/50 uppercase">{bot.name}</p>
+              <Button type="button" variant="ghost" size="sm" onClick={() => void getBridge().openGrokBot()}>
+                Open Grok Bot
+              </Button>
+            </div>
+            {exchange ? (
+              <div data-testid="exchange" className="space-y-1 border-b border-white/10 px-4 py-3 text-sm">
+                <p className="text-white/50">
+                  Heard <span className="text-white/85">{exchange.raw}</span>
+                </p>
+                <p className="text-white/50">
+                  Sending <span className="text-white">{exchange.cleaned}</span>
+                </p>
+              </div>
+            ) : null}
+            <ShotChat messages={messages} draft={draft} phase={phase} name={bot.name} />
           </div>
         </div>
         <p className="min-h-7 text-lg text-white/80" aria-live="polite" data-testid="status">
@@ -344,30 +349,59 @@ function SettingsDialog({
   const [xai, setXai] = useState("");
   const [eleven, setEleven] = useState("");
   const [note, setNote] = useState("");
-  const [savedFlash, setSavedFlash] = useState("");
+  const [toast, setToast] = useState("");
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
   const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
   const [draft, setDraft] = useState(settings);
-  const [checkNote, setCheckNote] = useState("");
 
   useEffect(() => {
-    if (open) {
-      setDraft(settings);
-      setSavedFlash("");
-    }
-  }, [open, settings]);
+    if (!open) return;
+    setDraft(settings);
+    setToast("");
+    // Reset the draft only when the dialog opens. Saving updates settings and must not clear the toast.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 2800);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   const save = (next: Settings) => setDraft(next);
   const persist = async () => {
     await bridge.saveSettings(draft);
     await bridge.setLaunchAtStartup(draft.launchAtStartup);
     onSettings(draft);
-    setSavedFlash("Settings saved.");
+    setToast("Settings saved.");
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        className="settings-sheet"
+        onSave={() => void persist()}
+        footer={
+          <div className="space-y-3">
+            {toast ? (
+              <div role="status" data-testid="save-confirm" className="save-toast-inline">
+                <span className="h-2 w-2 rounded-full bg-[var(--accent)] shadow-[0_0_12px_var(--accent)]" />
+                {toast}
+              </div>
+            ) : (
+              <p className="text-center text-xs tracking-[0.14em] text-white/40 uppercase">Ctrl+S saves too</p>
+            )}
+            <Button
+              type="button"
+              size="lg"
+              className="save-glow h-12 w-full bg-[var(--accent)] text-base font-semibold text-[#04141c]"
+              data-testid="save-settings"
+              onClick={() => void persist()}
+            >
+              Save settings
+            </Button>
+          </div>
+        }
         onOpenAutoFocus={() => {
           void listAudioDevices()
             .then((devices) => {
@@ -377,182 +411,179 @@ function SettingsDialog({
             .catch(() => undefined);
         }}
       >
-        <DialogTitle>Desk settings</DialogTitle>
-        <DialogDescription>
-          Keys stay in Windows Credential Manager on the installed app. They are never written into the project folder.
-        </DialogDescription>
-        <div className="mt-6 space-y-5">
-          <div className="space-y-2">
-            <Label htmlFor="xai-key">xAI API key</Label>
-            <Input id="xai-key" type="password" autoComplete="off" value={xai} placeholder="Paste a new key to replace the saved one" onChange={(event) => setXai(event.target.value)} />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="eleven-key">ElevenLabs key, optional</Label>
-            <Input id="eleven-key" type="password" autoComplete="off" value={eleven} placeholder="Only if you designed a voice there" onChange={(event) => setEleven(event.target.value)} />
-          </div>
-          <Button
-            type="button"
-            onClick={() => {
-              void (async () => {
-                if (xai.trim()) {
-                  const checked = await bridge.testXai(xai.trim());
-                  setNote(checked.message);
-                  if (!checked.ok) return;
-                  await bridge.saveSecret("xai", xai.trim());
-                  setXai("");
-                }
-                if (eleven.trim()) {
-                  const checked = await bridge.testEleven(eleven.trim());
-                  setNote(checked.message);
-                  if (!checked.ok) return;
-                  await bridge.saveSecret("elevenlabs", eleven.trim());
-                  setEleven("");
-                }
-                onChanged();
-                if (!note) setNote("Saved.");
-              })();
-            }}
-          >
-            Test and save keys
-          </Button>
-          {note ? <p className="text-sm text-white/70">{note}</p> : null}
+        <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">Grok Bot UI</p>
+        <DialogTitle className="mt-1">Settings</DialogTitle>
+        <DialogDescription>Supreme Leader is already on this desk. Save keeps the choices below.</DialogDescription>
+        <div className="mt-5 space-y-4">
+          <section className="settings-panel flex items-center gap-4">
+            <img
+              src={leaderAvatar}
+              alt=""
+              className="h-[4.5rem] w-[4.5rem] shrink-0 rounded-full object-cover shadow-[0_0_0_2px_var(--accent)]"
+            />
+            <div className="min-w-0">
+              <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Preloaded</p>
+              <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Supreme Leader</h3>
+              <p className="mt-2 text-sm text-white/70">
+                Wake phrase <span className="text-white">Supreme Leader</span>
+              </p>
+              <p className="mt-1 text-xs break-all text-[var(--accent)]">{SUPREME_APP_LINK}</p>
+            </div>
+          </section>
 
-          <div className="space-y-2">
-            <Label htmlFor="model">Grok model</Label>
-            <Input id="model" value={draft.model} onChange={(event) => void save({ ...draft, model: event.target.value })} />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="voice-provider">Voice</Label>
-            <select
-              id="voice-provider"
-              className="h-12 w-full rounded-2xl border border-white/10 bg-black/30 px-4"
-              value={draft.ttsProvider}
-              onChange={(event) => void save({ ...draft, ttsProvider: event.target.value as Settings["ttsProvider"] })}
-            >
-              <option value="auto">Automatic: xAI, then ElevenLabs, then offline</option>
-              <option value="xai">xAI speech ({character.voice.xaiVoiceId})</option>
-              <option value="elevenlabs">ElevenLabs designed voice</option>
-              <option value="offline">Offline Windows voice</option>
-            </select>
-            <p className="text-xs leading-relaxed text-white/45">{character.voice.designNotes}</p>
-          </div>
-          <div className="space-y-3">
-            <Label>Wake strictness · {((draft.wakeThreshold ?? character.wakeThreshold) * 100).toFixed(0)}</Label>
-            <Slider
-              min={80}
-              max={96}
-              step={1}
-              value={[Math.round((draft.wakeThreshold ?? character.wakeThreshold) * 100)]}
-              onValueChange={(value) => void save({ ...draft, wakeThreshold: (value[0] ?? 88) / 100 })}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="mic">Microphone</Label>
-            <select
-              id="mic"
-              className="h-12 w-full rounded-2xl border border-white/10 bg-black/30 px-4"
-              value={draft.micDeviceId}
-              onChange={(event) => void save({ ...draft, micDeviceId: event.target.value })}
-            >
-              <option value="">System default</option>
-              {inputs.map((device) => (
-                <option key={device.deviceId} value={device.deviceId}>
-                  {device.label || "Microphone"}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="speaker">Speaker</Label>
-            <select
-              id="speaker"
-              className="h-12 w-full rounded-2xl border border-white/10 bg-black/30 px-4"
-              value={draft.speakerDeviceId}
-              onChange={(event) => void save({ ...draft, speakerDeviceId: event.target.value })}
-            >
-              <option value="">System default</option>
-              {outputs.map((device) => (
-                <option key={device.deviceId} value={device.deviceId}>
-                  {device.label || "Speaker"}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="update-feed">Update feed</Label>
-            <Input
-              id="update-feed"
-              value={draft.updateFeedUrl}
-              placeholder="Leave blank. Updates stay off."
-              onChange={(event) => void save({ ...draft, updateFeedUrl: event.target.value.trim() })}
-            />
-            <p className="text-xs leading-relaxed text-white/45">
-              A web folder with latest.yml from electron-updater. Empty means this install never checks for updates.
-            </p>
-          </div>
-          <div className="flex items-center justify-between gap-4">
-            <Label htmlFor="startup">Launch when Windows starts</Label>
-            <Switch
-              id="startup"
-              checked={draft.launchAtStartup}
-              onCheckedChange={(checked) => void save({ ...draft, launchAtStartup: checked })}
-            />
-          </div>
-          <div className="flex flex-wrap gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={() => void bridge.openCharactersFolder()}>
-              Open characters folder
-            </Button>
-            <div className="space-y-3 rounded-2xl border border-white/10 p-3">
-              <p className="text-xs tracking-[0.16em] text-white/50 uppercase">Bot chats</p>
-              {withSavedUrls(draft).map((bot) => (
-                <div key={bot.id} className="space-y-2">
-                  <Label htmlFor={`url-${bot.id}`}>{bot.name}</Label>
-                  <Input
-                    id={`url-${bot.id}`}
-                    value={draft.botChatUrls[bot.id] ?? ""}
-                    placeholder="Chat address. Leave blank until you have one."
-                    onChange={(event) =>
-                      save({ ...draft, botChatUrls: { ...draft.botChatUrls, [bot.id]: event.target.value } })
-                    }
-                  />
-                </div>
-              ))}
-              <Button type="button" variant="ghost" onClick={() => void checkComposer().then(setCheckNote)}>
-                Check the message box
-              </Button>
-              {checkNote ? <p className="text-sm text-white/70">{checkNote}</p> : null}
+          <SettingsPanel eyebrow="Keys" title="xAI">
+            <div className="space-y-2">
+              <Label htmlFor="xai-key">xAI API key</Label>
+              <Input id="xai-key" type="password" autoComplete="off" value={xai} placeholder="Paste a new key to replace the saved one" onChange={(event) => setXai(event.target.value)} />
             </div>
-            <div className="flex items-center justify-between gap-4">
-              <Label htmlFor="polish">Clean up dictation with Grok before sending</Label>
-              <Switch
-                id="polish"
-                checked={draft.polishTranscripts}
-                onCheckedChange={(checked) => save({ ...draft, polishTranscripts: checked })}
-              />
+            <div className="space-y-2">
+              <Label htmlFor="eleven-key">ElevenLabs key, optional</Label>
+              <Input id="eleven-key" type="password" autoComplete="off" value={eleven} placeholder="Only if you designed a voice there" onChange={(event) => setEleven(event.target.value)} />
             </div>
-            <Button type="button" data-testid="save-settings" onClick={() => void persist()}>
-              Save
-            </Button>
-            {savedFlash ? <p className="text-sm text-[var(--accent)]">{savedFlash}</p> : null}
-            <Button type="button" variant="ghost" onClick={onClear}>
-              Clear conversation
-            </Button>
             <Button
               type="button"
-              variant="danger"
+              variant="ghost"
               onClick={() => {
-                void bridge.forgetSecrets().then(() => {
-                  setNote("Keys forgotten on this PC.");
+                void (async () => {
+                  if (xai.trim()) {
+                    const checked = await bridge.testXai(xai.trim());
+                    setNote(checked.message);
+                    if (!checked.ok) return;
+                    await bridge.saveSecret("xai", xai.trim());
+                    setXai("");
+                  }
+                  if (eleven.trim()) {
+                    const checked = await bridge.testEleven(eleven.trim());
+                    setNote(checked.message);
+                    if (!checked.ok) return;
+                    await bridge.saveSecret("elevenlabs", eleven.trim());
+                    setEleven("");
+                  }
                   onChanged();
-                });
+                  setNote((current) => current || "Key stored on this PC.");
+                })();
               }}
             >
-              Forget keys
+              Test and store key
             </Button>
-          </div>
+            {note ? <p className="text-sm text-white/75">{note}</p> : null}
+          </SettingsPanel>
+
+          <SettingsPanel eyebrow="Listening" title="Wake and devices">
+            <div className="space-y-3">
+              <Label>
+                Wake sensitivity · {draft.wakeSensitivity === "strict" ? "Strict" : draft.wakeSensitivity === "normal" ? "Normal" : "Loose"}
+              </Label>
+              <Slider
+                min={0}
+                max={2}
+                step={1}
+                value={[["strict", "normal", "loose"].indexOf(draft.wakeSensitivity)]}
+                onValueChange={(value) => {
+                  const next = (["strict", "normal", "loose"] as const)[value[0] ?? 2] ?? "loose";
+                  save({ ...draft, wakeSensitivity: next });
+                }}
+              />
+              <div className="flex justify-between text-[11px] tracking-wide text-white/45 uppercase">
+                <span>Strict</span>
+                <span>Normal</span>
+                <span>Loose</span>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="polish">Clean up speech before sending</Label>
+              <Switch id="polish" checked={draft.polishTranscripts} onCheckedChange={(checked) => save({ ...draft, polishTranscripts: checked })} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="mic">Microphone</Label>
+              <select id="mic" className="field" value={draft.micDeviceId} onChange={(event) => void save({ ...draft, micDeviceId: event.target.value })}>
+                <option value="">Windows default</option>
+                {inputs.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.label || "Microphone"}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="speaker">Speaker</Label>
+              <select id="speaker" className="field" value={draft.speakerDeviceId} onChange={(event) => void save({ ...draft, speakerDeviceId: event.target.value })}>
+                <option value="">Windows default</option>
+                {outputs.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.label || "Speaker"}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </SettingsPanel>
+
+          <SettingsPanel eyebrow="Voice" title={character.name}>
+            <div className="space-y-2">
+              <Label htmlFor="voice-provider">Spoken voice</Label>
+              <select
+                id="voice-provider"
+                className="field"
+                value={draft.ttsProvider}
+                onChange={(event) => void save({ ...draft, ttsProvider: event.target.value as Settings["ttsProvider"] })}
+              >
+                <option value="auto">Automatic: xAI, then ElevenLabs, then offline</option>
+                <option value="xai">xAI speech ({character.voice.xaiVoiceId})</option>
+                <option value="elevenlabs">ElevenLabs designed voice</option>
+                <option value="offline">Offline Windows voice</option>
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="model">Cleanup model</Label>
+              <Input id="model" value={draft.model} onChange={(event) => void save({ ...draft, model: event.target.value })} />
+            </div>
+          </SettingsPanel>
+
+          <SettingsPanel eyebrow="This PC" title="Startup">
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="startup">Launch when Windows starts</Label>
+              <Switch id="startup" checked={draft.launchAtStartup} onCheckedChange={(checked) => void save({ ...draft, launchAtStartup: checked })} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="update-feed">Update feed</Label>
+              <Input
+                id="update-feed"
+                value={draft.updateFeedUrl}
+                placeholder="Leave blank. Updates stay off."
+                onChange={(event) => void save({ ...draft, updateFeedUrl: event.target.value.trim() })}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="ghost" onClick={onClear}>
+                Clear conversation
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                onClick={() => {
+                  void bridge.forgetSecrets().then(() => {
+                    setNote("Keys forgotten on this PC.");
+                    onChanged();
+                  });
+                }}
+              >
+                Forget keys
+              </Button>
+            </div>
+          </SettingsPanel>
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function SettingsPanel({ eyebrow, title, children }: { eyebrow: string; title: string; children: ReactNode }) {
+  return (
+    <section className="settings-panel">
+      <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">{eyebrow}</p>
+      <h3 className="font-display mt-1 text-xl text-[#f4f7fb]">{title}</h3>
+      <div className="mt-4 space-y-4">{children}</div>
+    </section>
   );
 }
 
@@ -575,7 +606,7 @@ function ShotChat({
     <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4" data-testid="transcript">
       {messages.length === 0 && !draft ? (
         <p className="px-2 py-8 text-center text-sm leading-6 text-white/50">
-          The bot chat sits here after you save its address and sign in.
+          Say Supreme Leader, then the request. It is cleaned and placed in his Grok Bot chat.
         </p>
       ) : null}
       {messages.map((message, index) => (
@@ -600,24 +631,3 @@ function ShotChat({
   );
 }
 
-function GrokPane({ bot, settings }: { bot: DeskBot; settings: Settings }) {
-  const url = chatUrlFor(bot, settings);
-  const ref = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    registerGrokView(ref.current as never);
-    return () => registerGrokView(null);
-  }, [url]);
-  if (!url) {
-    return (
-      <p className="p-6 text-sm leading-6 text-white/60">
-        Paste {bot.name}&apos;s chat address above and press Save. Sign in inside this pane. Grok UI never stores the password.
-      </p>
-    );
-  }
-  return createElement("webview", {
-    ref,
-    src: url,
-    partition: "persist:grokui",
-    className: "min-h-0 w-full flex-1 bg-transparent",
-  });
-}

@@ -1,6 +1,15 @@
 /** Model the packaged app loads for on-device speech. English-only. */
 export const PACKAGED_WHISPER_MODEL = "Xenova/whisper-tiny.en";
 
+/**
+ * Hotword the sidecar passes as faster-whisper `initial_prompt`.
+ * The packaged wasm path (transformers.js 4.x) accepts `prompt_ids` on the
+ * generation config but does not apply them inside Whisper `generate()`,
+ * so this build does not pass a prompt there. Passing `language` or `task`
+ * throws on the English-only model.
+ */
+export const WHISPER_HOTWORD = "Supreme Leader";
+
 export function isEnglishOnlyAsrModel(modelId: string): boolean {
   return /(?:^|[\\/])whisper-[^\\/]*\.en$/i.test(modelId);
 }

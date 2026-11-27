@@ -1,6 +1,6 @@
 appId: com.jamiepopp.grokui
-productName: Grok UI
-executableName: GrokUI
+productName: Grok Bot UI
+executableName: GrokBotUI
 copyright: Personal use only. Not for redistribution.
 directories:
   output: release
@@ -13,6 +13,8 @@ files:
 extraResources:
   - from: public/characters
     to: characters
+  - from: assets/characters/supreme-leader/avatar.png
+    to: characters/supreme-leader/avatar.png
   - from: windows
     to: windows
   - from: sidecar
@@ -34,5 +36,5 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Grok UI
-  uninstallDisplayName: Grok UI
+  shortcutName: Grok Bot UI
+  uninstallDisplayName: Grok Bot UI

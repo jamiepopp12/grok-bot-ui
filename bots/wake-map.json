@@ -4,8 +4,8 @@
       "id": "supreme-leader",
       "name": "Supreme Leader",
       "wakePhrase": "Supreme Leader",
-      "wakeThreshold": 0.84,
-      "chatUrl": "",
+      "wakeThreshold": 0.7,
+      "chatUrl": "grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8",
       "accent": "#3ddcff",
       "accentSecondary": "#2f6bff",
       "voice": {
@@ -15,23 +15,6 @@
         "offlinePitch": 1.48,
         "offlineRate": 1.12,
         "offlineVoiceHints": ["Microsoft Aria", "Microsoft Zira", "Microsoft David"]
-      }
-    },
-    {
-      "id": "homer",
-      "name": "Homer - Designer's",
-      "wakePhrase": "Homer",
-      "wakeThreshold": 0.88,
-      "chatUrl": "",
-      "accent": "#69b7ff",
-      "accentSecondary": "#1d4ed8",
-      "voice": {
-        "xaiVoiceId": "rex",
-        "xaiSpeed": 1.02,
-        "useSpeechTags": false,
-        "offlinePitch": 0.92,
-        "offlineRate": 0.96,
-        "offlineVoiceHints": ["Microsoft David", "Microsoft Guy"]
       }
     }
   ]

@@ -1,3 +1,5 @@
+export type WakeSensitivity = "strict" | "normal" | "loose";
+
 export interface WakeScore {
   score: number;
   matched: boolean;
@@ -121,6 +123,91 @@ export function scoreWakePhrase(
     score: Math.min(1, best.score),
     matched: best.score >= threshold,
     remainder,
+    startWord: best.start,
+    endWord: best.end,
+  };
+}
+
+const SUPREME_CLOSE = new Set(["supreme", "suprem", "supreem", "supream", "spreme", "suppreme"]);
+const SUPREME_LOOSE = new Set(["dream", "dreem", "seem", "seeme"]);
+const LEADER_CLOSE = new Set(["leader", "leeder", "lider", "leadr"]);
+const LEADER_LOOSE = new Set(["lead", "leed"]);
+
+function collapseSplits(words: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const next = words[i + 1];
+    if (words[i] === "sup" && next && (next.startsWith("reme") || next === "ream")) {
+      out.push("supreme");
+      i += 1;
+    } else {
+      out.push(words[i]!);
+    }
+  }
+  return out;
+}
+
+function firstPart(word: string, sensitivity: WakeSensitivity): number {
+  if (SUPREME_CLOSE.has(word)) return 0.96;
+  if (sensitivity === "loose" && SUPREME_LOOSE.has(word)) return 0.9;
+  if (word[0] !== "s") return 0;
+  const bones = skeleton(word) === skeleton("supreme") && skeleton(word).length >= 2 ? 0.9 : 0;
+  const score = Math.max(similarity(word, "supreme"), bones);
+  const min = sensitivity === "strict" ? 0.86 : sensitivity === "normal" ? 0.74 : 0.62;
+  return score >= min ? score : 0;
+}
+
+function secondPart(word: string, sensitivity: WakeSensitivity): number {
+  if (word === "court" || word === "reader") return 0;
+  if (LEADER_CLOSE.has(word)) return word === "leader" ? 1 : 0.92;
+  if (sensitivity !== "strict" && LEADER_LOOSE.has(word)) return 0.86;
+  if (word[0] !== "l") return 0;
+  const bones = skeleton(word) === skeleton("leader") && skeleton(word).length >= 2 ? 0.9 : 0;
+  const score = Math.max(similarity(word, "leader"), bones);
+  const min = sensitivity === "strict" ? 0.86 : sensitivity === "normal" ? 0.74 : 0.62;
+  return score >= min ? score : 0;
+}
+
+/**
+ * Wake match for the live desk. Looks at a phrase at the start of the line
+ * and in the last three words. Loose (the default) accepts the Whisper
+ * mishears Jamie actually gets. Strict stays with a close spelling.
+ */
+export function matchWake(
+  transcript: string,
+  phrase: string,
+  sensitivity: WakeSensitivity = "loose",
+): WakeScore {
+  const phraseNorm = normalizeSpeech(phrase);
+  if (phraseNorm !== "supreme leader") {
+    const threshold = sensitivity === "strict" ? 0.9 : sensitivity === "normal" ? 0.8 : 0.7;
+    return scoreWakePhrase(transcript, phrase, threshold);
+  }
+  const words = collapseSplits(normalizeSpeech(transcript).split(" ").filter(Boolean));
+  const empty: WakeScore = { score: 0, matched: false, remainder: words.join(" "), startWord: -1, endWord: -1 };
+  let best: Span = { score: 0, start: -1, end: -1 };
+  for (let i = 0; i < words.length; i++) {
+    let idx = i;
+    if (FILLERS.has(words[idx]!) && idx + 1 < words.length) idx += 1;
+    const first = words[idx];
+    const second = words[idx + 1];
+    if (!first || !second) continue;
+    const a = firstPart(first, sensitivity);
+    const b = secondPart(second, sensitivity);
+    if (a <= 0 || b <= 0) continue;
+    const start = idx;
+    const end = idx + 2;
+    const inTail = start >= words.length - 3;
+    const early = start <= 2;
+    if (!inTail && !early) continue;
+    const score = (a + b) / 2;
+    if (score > best.score) best = { score, start, end };
+  }
+  if (best.start < 0) return empty;
+  return {
+    score: best.score,
+    matched: true,
+    remainder: words.slice(best.end).join(" "),
     startWord: best.start,
     endWord: best.end,
   };

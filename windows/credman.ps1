@@ -54,7 +54,7 @@ public static class DeskCred {
       cred.CredentialBlob = blob;
       cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
       cred.UserName = "GrokUI";
-      cred.Comment = "Grok UI";
+      cred.Comment = "Grok Bot UI";
       if (!CredWrite(ref cred, 0)) {
         throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
       }

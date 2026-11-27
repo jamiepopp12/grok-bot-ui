@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { EnergyVad } from "../src/audio/vad";
 import { resampleLinear } from "../src/audio/resample";
@@ -12,7 +12,8 @@ import {
 } from "../src/core/characters";
 import { redactSecrets } from "../src/core/errors";
 import { buildElevenRequest } from "../src/core/elevenlabs";
-import { scoreWakePhrase } from "../src/core/fuzzy";
+import { SUPREME_APP_LINK } from "../src/bots/supreme";
+import { matchWake, scoreWakePhrase } from "../src/core/fuzzy";
 import { Orchestrator } from "../src/core/orchestrator";
 import { decodeInt16, encodeInt16 } from "../src/core/pcm";
 import { offlineDeskReply } from "../src/core/preview";
@@ -51,7 +52,15 @@ describe("character registry", () => {
     const character = leader();
     expect(character.id).toBe("supreme-leader");
     expect(character.enabled).toBe(true);
+    expect(character.name).toBe("Supreme Leader");
     expect(character.wakePhrase).toBe("Supreme Leader");
+    const wakeMap = JSON.parse(readFileSync(new URL("../bots/wake-map.json", import.meta.url), "utf8")) as {
+      bots: { name: string; wakePhrase: string; chatUrl: string }[];
+    };
+    expect(wakeMap.bots.map((bot) => bot.name)).toEqual(["Supreme Leader"]);
+    expect(wakeMap.bots[0]?.wakePhrase).toBe("Supreme Leader");
+    expect(wakeMap.bots[0]?.chatUrl).toBe(SUPREME_APP_LINK);
+    expect(existsSync(new URL("../assets/characters/supreme-leader/avatar.png", import.meta.url))).toBe(true);
     expect(character.voice.xaiVoiceId).toBe("sirius");
     expect(character.accent).toBe("#3ddcff");
     expect(character.personaPrompt).toMatch(/Jamie Popp/);
@@ -131,6 +140,28 @@ describe("wake phrase", () => {
       threshold,
     );
     expect(buried.matched).toBe(false);
+  });
+
+  it("accepts the Whisper mishears on Loose and rejects lookalikes", () => {
+    for (const line of [
+      "dream leader",
+      "supreme leeder",
+      "the supreme leader",
+      "supreme lead",
+      "sup reme leader",
+      "seem leader",
+    ]) {
+      expect(matchWake(line, "Supreme Leader", "loose").matched, line).toBe(true);
+    }
+    expect(matchWake("supreme leader what time is it", "Supreme Leader", "loose").remainder).toBe(
+      "what time is it",
+    );
+    expect(matchWake("supreme court", "Supreme Leader", "loose").matched).toBe(false);
+    expect(matchWake("the supreme court is in session", "Supreme Leader", "loose").matched).toBe(false);
+    expect(matchWake("leader", "Supreme Leader", "loose").matched).toBe(false);
+    expect(matchWake("leader of the pack", "Supreme Leader", "loose").matched).toBe(false);
+    expect(matchWake("dream leader", "Supreme Leader", "strict").matched).toBe(false);
+    expect(matchWake("supreme leeder", "Supreme Leader", "strict").matched).toBe(true);
   });
 });
 
