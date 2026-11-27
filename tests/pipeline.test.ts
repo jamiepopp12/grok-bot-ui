@@ -13,6 +13,7 @@ import {
 import { redactSecrets } from "../src/core/errors";
 import { buildElevenRequest } from "../src/core/elevenlabs";
 import { SUPREME_APP_LINK } from "../src/bots/supreme";
+import { defaultSettings } from "../src/core/settings";
 import { matchWake, scoreWakePhrase } from "../src/core/fuzzy";
 import { Orchestrator } from "../src/core/orchestrator";
 import { decodeInt16, encodeInt16 } from "../src/core/pcm";
@@ -61,6 +62,12 @@ describe("character registry", () => {
     expect(wakeMap.bots[0]?.wakePhrase).toBe("Supreme Leader");
     expect(wakeMap.bots[0]?.chatUrl).toBe(SUPREME_APP_LINK);
     expect(existsSync(new URL("../assets/characters/supreme-leader/avatar.png", import.meta.url))).toBe(true);
+    const desk = defaultSettings();
+    expect(desk.wakeSensitivity).toBe("loose");
+    expect(desk.polishTranscripts).toBe(true);
+    expect(desk.micDeviceId).toBe("");
+    expect(desk.speakerDeviceId).toBe("");
+    expect(desk.sttBackend).toBe("auto");
     expect(character.voice.xaiVoiceId).toBe("sirius");
     expect(character.accent).toBe("#3ddcff");
     expect(character.personaPrompt).toMatch(/Jamie Popp/);

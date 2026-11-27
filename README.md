@@ -36,7 +36,12 @@ The chat target is the Grok Bot desktop app, not grok.com. There is no public we
 - Open the agent: `grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8`
 - Place the request: `grokbot://app/v1/prompt?id=56454737-f1fe-4eeb-846f-de573520f8e8&text=…`
 
-The prompt link fills the composer only when it is empty, and it does not send by itself. On Windows the desk then presses Enter in the Grok Bot window. If that window is not in front, the words are waiting in the composer. This version does not read the reply back out of the Grok Bot window, so it does not invent a spoken answer.
+There is no web page for this chat. The desk does not embed a browser view, and a `grokbot://` address cannot be loaded inside one. Sign-in and the chat both leave this window:
+
+- **Sign in** calls `shell.openExternal` on `grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8`. That brings the installed Grok Bot app to Supreme Leader.
+- **Send** calls `shell.openExternal` on `grokbot://app/v1/prompt?id=56454737-f1fe-4eeb-846f-de573520f8e8&text=…`. The Grok Bot docs say that link fills an empty composer and does not send. On Windows the desk then presses Enter in the Grok Bot window.
+
+What works: the microphone, the wake phrase, on-device speech-to-text, the xAI cleanup of that text, and opening Grok Bot on this agent. What does not: reading Supreme Leader's reply out of the Grok Bot window, and therefore speaking that reply. The speech engine is in the app, and it has nothing to say until a reply can be read. The desk does not invent one.
 
 - Type a request and press Enter. Typing works while the room is muted.
 - **Mute room** closes the microphone for a call in the room.
@@ -59,7 +64,7 @@ Supreme Leader's voice is the built-in xAI voice `sirius`, a little fast. It is 
 
 ## Picture
 
-The large picture is `assets/characters/supreme-leader/avatar.png`. The file in this build is a labeled placeholder. The real Grok Bot avatar was not available to bundle. Replace that file when you have it.
+The large picture is `assets/characters/supreme-leader/avatar.png`, the 256×256 portrait bundled with this install.
 
 The app icon is the original blue mark in `build/icon.png`. It is not the xAI logo.
 

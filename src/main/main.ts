@@ -123,7 +123,7 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      webviewTag: true,
+      webviewTag: false,
     },
   });
   win.once("ready-to-show", () => {

@@ -197,6 +197,16 @@ function WakeTest({
         <Button disabled={listening} onClick={() => void test()}>
           {listening ? "Listening…" : verdict === "idle" ? "Test wake phrase" : "Retry"}
         </Button>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            setListening(false);
+            setVerdict("idle");
+            setNote("Skipped. Sign in, then enter the desk.");
+          }}
+        >
+          Skip
+        </Button>
       </div>
     </div>
   );
