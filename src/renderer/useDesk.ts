@@ -16,7 +16,7 @@ import { cleanupRequest } from "../bots/supreme";
 import { BOTS, type DeskBot } from "../bots/map";
 import { maySpeakConfirmation, parseDictate, queueOrSend, speakRepliesEnabled, type OutboundMessage } from "../bots/dictate";
 import { POPP_PITCH, POPP_RATE, POPP_TEST_LINE, POPP_XAI_SPEED, POPP_XAI_VOICE, playbackSink, poppTtsPreference, poppVoiceHints } from "../core/popp-voice";
-import { LAUGH_MS, replyIsJoke } from "./avatar-pose";
+import { CHEER_MS, LAUGH_MS, replyIsJoke } from "./avatar-pose";
 import { WhisperClient } from "./stt/whisperClient";
 
 function bytesToBase64(pcm: Float32Array): string {
@@ -84,7 +84,9 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
   const [pttArmed, setPttArmed] = useState(false);
   const [lineSpeaking, setLineSpeaking] = useState(false);
   const [laughing, setLaughing] = useState(false);
+  const [successCheer, setSuccessCheer] = useState(false);
   const laughPlayed = useRef("");
+  const cheerPlayed = useRef("");
   const lineSpeakingRef = useRef(false);
   const [inputLevel, setInputLevel] = useState(0);
   const [wakeFlash, setWakeFlash] = useState(false);
@@ -781,6 +783,17 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
   }, [messages, onCall, lineSpeaking, phase]);
 
   useEffect(() => {
+    const last = [...messages].reverse().find((message) => message.role === "assistant");
+    const key = last && !replyIsJoke(last.content) ? last.content : "";
+    if (!key || key === cheerPlayed.current) return;
+    if (onCall || lineSpeaking || phase === "speaking" || phase === "listening" || phase === "transcribing" || phase === "thinking") return;
+    cheerPlayed.current = key;
+    setSuccessCheer(true);
+    const timer = window.setTimeout(() => setSuccessCheer(false), CHEER_MS);
+    return () => window.clearTimeout(timer);
+  }, [messages, onCall, lineSpeaking, phase]);
+
+  useEffect(() => {
     if (phase !== "listening") return;
     listenTimerRef.current = window.setTimeout(() => orchRef.current?.returnToIdle(), 8000);
     return () => window.clearTimeout(listenTimerRef.current);
@@ -807,6 +820,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
     hangUp: () => actionsRef.current.hangUp(),
     lineSpeaking,
     laughing,
+    successCheer,
     inputLevel,
     wakeFlash,
     micReady,

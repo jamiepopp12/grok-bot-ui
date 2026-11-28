@@ -359,7 +359,10 @@ select {
   .popp-avatar .antenna-glow,
   .popp-avatar .listen-ring,
   .popp-avatar .popp-tilt,
-  .status-light i {
+  .status-light i,
+  .projector-glow,
+  .projector-scan,
+  .thumbs-up {
     animation: none !important;
   }
 }
@@ -389,6 +392,76 @@ select {
 
 .pose-think .antenna-glow.on {
   animation-duration: 0.42s;
+}
+
+.projector {
+  position: absolute;
+  inset: 8%;
+  overflow: hidden;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.projector-glow {
+  position: absolute;
+  inset: -8%;
+  background: radial-gradient(circle, rgba(255, 196, 92, 0.55), rgba(255, 140, 40, 0.12) 58%, transparent 72%);
+  animation: projector-flicker 1.8s steps(2, end) infinite;
+}
+
+.projector-scan {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 214, 150, 0.22) 0px,
+    rgba(255, 214, 150, 0.22) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+  animation: scan-drift 2.2s linear infinite;
+}
+
+.thumbs-up {
+  position: absolute;
+  right: -2%;
+  bottom: 6%;
+  width: 42px;
+  height: 42px;
+  animation: thumb-pop 0.4s ease-out both;
+}
+
+.thumb-palm {
+  position: absolute;
+  left: 14px;
+  bottom: 2px;
+  width: 16px;
+  height: 18px;
+  border-radius: 6px;
+  background: #f3d7a4;
+  box-shadow: inset 0 -3px 0 rgba(150, 96, 32, 0.35);
+}
+
+.thumb-up {
+  position: absolute;
+  left: 8px;
+  top: 2px;
+  width: 11px;
+  height: 22px;
+  border-radius: 6px;
+  background: #f8e6c2;
+  transform: rotate(-16deg);
+  box-shadow: 0 0 12px rgba(255, 196, 90, 0.85);
+}
+
+.reduced-motion .projector-glow,
+.reduced-motion .projector-scan,
+.reduced-motion .thumbs-up {
+  animation: none;
+}
+
+.reduced-motion .projector-glow {
+  opacity: 0.8;
 }
 
 .pose-laugh .popp-tilt {
@@ -661,6 +734,23 @@ html.is-hidden .popp-avatar .think-orbit {
 
 @keyframes think-spin {
   to { transform: rotate(360deg); }
+}
+
+@keyframes projector-flicker {
+  0%, 100% { opacity: 0.9; }
+  35% { opacity: 0.55; }
+  38% { opacity: 0.95; }
+  72% { opacity: 0.68; }
+}
+
+@keyframes scan-drift {
+  from { transform: translateY(0); }
+  to { transform: translateY(4px); }
+}
+
+@keyframes thumb-pop {
+  from { transform: translateY(8px) scale(0.6); opacity: 0; }
+  to { transform: none; opacity: 1; }
 }
 
 @keyframes antenna-pulse {

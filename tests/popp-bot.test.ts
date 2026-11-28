@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fastPathFor, hearDesk, planCallChange } from "../src/bots/calls";
 import { HANDBACK_LINE, TRANSFER_ANNOUNCEMENT, WELCOME_BACK_LINE, asleepWake, handoffSteps, shouldAskPopp } from "../src/bots/handoff";
-import { avatarPose, flapIntervalMs, listenCue, mouthShape, replyIsJoke, wavesActive } from "../src/renderer/avatar-pose";
+import { avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, replyIsJoke, showThumbsUp, wavesActive } from "../src/renderer/avatar-pose";
 import { focusTarget } from "../src/core/window-policy";
 import { deskStatus } from "../src/renderer/status-light";
 import { micViz } from "../src/renderer/mic-state";
@@ -266,6 +266,12 @@ describe("avatar and mic states", () => {
     expect(replyIsJoke("Ha ha, that is a joke.")).toBe(true);
     expect(replyIsJoke("[laugh] Nice one, Jamie.")).toBe(true);
     expect(replyIsJoke("The meeting is at three.")).toBe(false);
+    expect(showThumbsUp({ onCall: false, lineSpeaking: false, phase: "idle", wake: true, success: false })).toBe(true);
+    expect(showThumbsUp({ onCall: false, lineSpeaking: false, phase: "idle", wake: false, success: true })).toBe(true);
+    expect(showThumbsUp({ onCall: true, lineSpeaking: false, phase: "idle", wake: true, success: true })).toBe(false);
+    expect(showThumbsUp({ onCall: false, lineSpeaking: true, phase: "speaking", wake: true, success: true })).toBe(false);
+    expect(projectionActive("think")).toBe(true);
+    expect(projectionActive("listen")).toBe(false);
     expect(["closed", "mid", "open", "mid"].map((_, step) => mouthShape(step, "speak", false))).toEqual([
       "closed",
       "mid",

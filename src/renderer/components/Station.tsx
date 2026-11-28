@@ -78,6 +78,8 @@ export function LiveStation({
         onCall={desk.onCall}
         lineSpeaking={desk.lineSpeaking}
         laughing={desk.laughing}
+        wake={desk.wakeFlash}
+        success={desk.successCheer}
         hint={desk.hint}
         hangupIn={desk.hangupIn}
         chatOpen={settings.chatOpen}
@@ -198,6 +200,8 @@ function DeskView({
   onCall = false,
   lineSpeaking = false,
   laughing = false,
+  wake = false,
+  success = false,
   hint = null,
   hangupIn = null,
   chatOpen = true,
@@ -227,6 +231,8 @@ function DeskView({
   onCall?: boolean;
   lineSpeaking?: boolean;
   laughing?: boolean;
+  wake?: boolean;
+  success?: boolean;
   hint?: string | null;
   hangupIn?: number | null;
   chatOpen?: boolean;
@@ -313,7 +319,7 @@ function DeskView({
       <section className="desk-stage relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col items-center px-4 pt-2 pb-6">
         <h1 className="font-display mt-6 text-center text-5xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
         <div className="mt-8 flex w-full flex-col items-center">
-          <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} laughing={laughing} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} showName={false} />
+          <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} laughing={laughing} wake={wake} success={success} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} showName={false} />
           {chatVisible ? (
             <div className="reply-panel glass mt-6 flex w-full max-w-xl flex-col overflow-hidden rounded-3xl" data-testid="chat-panel">
               <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">

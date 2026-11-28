@@ -8,6 +8,7 @@ export const LISTEN_TILT_DEG = -3;
 export const IDLE_WANDER_AFTER_MS = 20000;
 export const WANDER_MS = 2800;
 export const LAUGH_MS = 2200;
+export const CHEER_MS = 1400;
 
 const JOKE = /\b(ha(ha)+|he(he)+|lol|lmao|rofl)\b|\[(laugh|laughs|laughing|chuckle|joke)\]|\b(just kidding|that(?:'s| is) a joke|i(?:'m| am) joking)\b/i;
 
@@ -52,6 +53,26 @@ export function flapIntervalMs(amplitude: number): number {
 /** Concentric rings run only during Popp Bot speech, and they stop when motion is reduced. */
 export function wavesActive(pose: AvatarPose, reducedMotion: boolean): boolean {
   return pose === "speak" && !reducedMotion;
+}
+
+/**
+ * A small original thumbs-up. Wake shows it immediately. A finished plain
+ * reply shows it once speaking is over. A live call or speech hides it.
+ */
+export function showThumbsUp(input: {
+  onCall: boolean;
+  lineSpeaking: boolean;
+  phase: Phase;
+  wake: boolean;
+  success: boolean;
+}): boolean {
+  if (input.onCall || input.lineSpeaking || input.phase === "speaking") return false;
+  return input.wake || input.success;
+}
+
+/** Thinking is drawn as a warm projected frame. Flicker is CSS, and reduced motion leaves the glow still. */
+export function projectionActive(pose: AvatarPose): boolean {
+  return pose === "think";
 }
 
 export function listenCue(pose: AvatarPose, reducedMotion: boolean): { tiltDeg: number; antenna: boolean; ring: boolean; pulse: boolean } {

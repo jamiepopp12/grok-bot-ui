@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Phase } from "../../core/types";
 import { POPP_BOT_ID } from "../../bots/handoff";
-import { IDLE_WANDER_AFTER_MS, WANDER_MS, avatarPose, flapIntervalMs, listenCue, mouthShape, wavesActive } from "../avatar-pose";
+import { IDLE_WANDER_AFTER_MS, WANDER_MS, avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, showThumbsUp, wavesActive } from "../avatar-pose";
 import idleFrame from "../../../assets/characters/popp-bot/idle.png";
 import mouthMid from "../../../assets/characters/popp-bot/mouth-mid.png";
 import mouthOpenFrame from "../../../assets/characters/popp-bot/mouth-open.png";
@@ -14,6 +14,8 @@ export function AvatarStage({
   onCall = false,
   lineSpeaking = false,
   laughing = false,
+  wake = false,
+  success = false,
   levelRef,
   accent,
   hangupIn = null,
@@ -26,6 +28,8 @@ export function AvatarStage({
   onCall?: boolean;
   lineSpeaking?: boolean;
   laughing?: boolean;
+  wake?: boolean;
+  success?: boolean;
   levelRef: { current: number };
   accent: string;
   hangupIn?: number | null;
@@ -131,6 +135,8 @@ export function AvatarStage({
   const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const cue = listenCue(pose, reduced);
   const waves = wavesActive(pose, reduced);
+  const cheer = showThumbsUp({ onCall, lineSpeaking, phase, wake, success });
+  const projected = projectionActive(pose);
 
   return (
     <div className="flex flex-col items-center" data-testid="avatar-stage" data-pose={pose}>
@@ -153,12 +159,19 @@ export function AvatarStage({
           <img ref={openMouth} src={mouthOpenFrame} alt="" className="avatar-mouth" data-mouth="open" style={{ opacity: pose === "speak" ? "1" : "0" }} />
           <span className={`antenna-glow${cue.antenna || pose === "think" ? " on" : ""}`} />
         </div>
-        {pose === "think" && !reduced ? (
-          <span className="think-orbit" aria-hidden>
-            <i /><i /><i />
+        {projected ? (
+          <span className="projector" aria-hidden>
+            <span className="projector-glow" />
+            <span className="projector-scan" />
           </span>
         ) : null}
         <span className={`listen-ring${cue.ring ? " on" : ""}`} />
+        {cheer ? (
+          <span className="thumbs-up" data-testid="thumbs-up" aria-hidden>
+            <span className="thumb-up" />
+            <span className="thumb-palm" />
+          </span>
+        ) : null}
         {pose === "wander" ? <span className="home-ring" aria-hidden /> : null}
         {hangupIn ? (
           <div className="hangup-ring" data-testid="hangup-ring" aria-hidden>
