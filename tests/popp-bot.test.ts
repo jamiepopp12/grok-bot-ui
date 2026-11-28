@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fastPathFor, hearDesk, planCallChange } from "../src/bots/calls";
 import { HANDBACK_LINE, TRANSFER_ANNOUNCEMENT, WELCOME_BACK_LINE, asleepWake, handoffSteps, shouldAskPopp } from "../src/bots/handoff";
-import { addressesAsleep, isRepeatedHallucination, isSilenceHallucination, scorePoppWake, wantsPoppBack } from "../src/bots/popp-wake";
+import { addressesAsleep, isRepeatedHallucination, isSilenceHallucination, keepWhisperSegment, scorePoppWake, wantsPoppBack } from "../src/bots/popp-wake";
 import { interpretCallButtons, stepCallWatch } from "../src/bots/call-watch";
 import { quipFromExchange, readQuip } from "../src/bots/quips";
 import { damp, poseTargets, resolveFigurePose, secondaryMotion } from "../src/renderer/figure-motion";
@@ -263,6 +263,10 @@ describe("living figure", () => {
       expect(scorePoppWake(line).matched, line).toBe(true);
     }
     expect(isSilenceHallucination("pop, pop, pop, pop")).toBe(true);
+    expect(keepWhisperSegment({ text: " You", noSpeechProb: 0.89, avgLogProb: -0.2 })).toBe(false);
+    expect(keepWhisperSegment({ text: " You", noSpeechProb: 0.1, avgLogProb: -0.2 })).toBe(false);
+    expect(keepWhisperSegment({ text: "hello", noSpeechProb: 0.1, avgLogProb: -0.4 })).toBe(true);
+    expect(keepWhisperSegment({ text: "Popp Bot", noSpeechProb: 0.2, avgLogProb: -1.2 })).toBe(false);
     expect(isRepeatedHallucination(["pop", "pop", "pop"])).toBe(true);
     expect(scorePoppWake("pop, pop, pop").matched).toBe(false);
     expect(wantsPoppBack("transfer back to Popp Bot")).toBe(true);

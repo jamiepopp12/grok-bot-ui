@@ -155,6 +155,16 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW): WakeSco
   };
 }
 
+/** Same cutoffs as the faster-whisper sidecar. Silence often comes back as "You". */
+export const NO_SPEECH_MAX = 0.6;
+export const AVG_LOGPROB_MIN = -1;
+
+export function keepWhisperSegment(segment: { noSpeechProb?: number; avgLogProb?: number; text: string }): boolean {
+  if ((segment.noSpeechProb ?? 0) > NO_SPEECH_MAX) return false;
+  if ((segment.avgLogProb ?? 0) < AVG_LOGPROB_MIN) return false;
+  return !isSilenceHallucination(segment.text);
+}
+
 /** Whisper often invents these from a quiet room. They are not a wake. */
 export function isSilenceHallucination(transcript: string): boolean {
   const words = speechWords(transcript);

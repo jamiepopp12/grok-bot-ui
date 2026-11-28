@@ -3,7 +3,7 @@ import { CancelledError, isAbortError, messageOf } from "./errors";
 import { matchWake, type WakeSensitivity } from "./fuzzy";
 import { Session } from "./session";
 import { readQuip, quipFromExchange } from "../bots/quips";
-import { prepareSpokenText, userWantsLongForm } from "./speech";
+import { completeSentences, prepareSpokenText, userWantsLongForm } from "./speech";
 import type { Character, LlmClient, Phase, SpeechToText, TextToSpeech } from "./types";
 
 export type SpotKind = "wake" | "end" | "speech" | "nomatch" | "dictate" | "talk" | "listen";
@@ -222,12 +222,39 @@ export class Orchestrator {
     this.emit({ type: "draft", text: "" });
     this.setPhase("thinking");
     let assistant = "";
+    let sent = 0;
+    let chain = Promise.resolve();
+    const asked = userWantsLongForm(text);
+    const maxSentences = this.character.maxSpokenSentences;
+    const speakPiece = (piece: string) => {
+      const line = piece.trim();
+      if (!line) return;
+      chain = chain.then(async () => {
+        if (signal.aborted || token !== this.token) return;
+        if (this.phase !== "speaking") this.setPhase("speaking");
+        await this.tts.speak(line, {
+          signal,
+          onAmplitude: (level) => {
+            if (token === this.token) this.emit({ type: "amplitude", level });
+          },
+        });
+      });
+    };
+    const queueReady = (final: boolean) => {
+      const ready = completeSentences(assistant, final);
+      const cap = asked ? ready.length : Math.min(ready.length, maxSentences);
+      while (sent < cap) {
+        speakPiece(ready[sent] ?? "");
+        sent += 1;
+      }
+    };
     try {
       const messages = this.session.toApiMessages(this.character.personaPrompt);
       for await (const chunk of this.llm.streamReply(messages, signal)) {
         if (signal.aborted || token !== this.token) throw new CancelledError();
         assistant += chunk;
         this.emit({ type: "draft", text: assistant });
+        queueReady(false);
       }
       if (signal.aborted || token !== this.token) throw new CancelledError();
     } catch (error) {
@@ -269,16 +296,11 @@ export class Orchestrator {
     this.emitSession();
     const spoken = prepareSpokenText(assistant, {
       maxSentences: this.character.maxSpokenSentences,
-      userAskedForMore: userWantsLongForm(text),
+      userAskedForMore: asked,
     });
-    this.setPhase("speaking");
+    queueReady(true);
     try {
-      await this.tts.speak(spoken, {
-        signal,
-        onAmplitude: (level) => {
-          if (token === this.token) this.emit({ type: "amplitude", level });
-        },
-      });
+      await chain;
     } catch (error) {
       if (isAbortError(error) || token !== this.token) {
         this.restore(token, "idle");

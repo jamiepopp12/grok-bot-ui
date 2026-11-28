@@ -24,6 +24,15 @@ export function stripMarkup(text: string): string {
     .trim();
 }
 
+/** Sentences finished so far. The last one is held back until `final` if it has no closing punctuation. */
+export function completeSentences(text: string, final: boolean): string[] {
+  const clean = stripMarkup(text);
+  if (!clean) return [];
+  const sentences = splitSentences(clean);
+  if (final || /[.!?]["']?$/.test(clean)) return sentences;
+  return sentences.slice(0, -1);
+}
+
 export function prepareSpokenText(
   reply: string,
   options: { maxSentences: number; userAskedForMore: boolean },
