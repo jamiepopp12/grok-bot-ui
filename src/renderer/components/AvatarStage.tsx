@@ -1,7 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Phase } from "../../core/types";
 import { POPP_BOT_ID } from "../../bots/handoff";
-import { avatarPose, flapIntervalMs, listenCue, mouthShape, wavesActive } from "../avatar-pose";
+import { IDLE_WANDER_AFTER_MS, WANDER_MS, avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, showThumbsUp, wavesActive } from "../avatar-pose";
 import idleFrame from "../../../assets/characters/popp-bot/idle.png";
 import mouthMid from "../../../assets/characters/popp-bot/mouth-mid.png";
 import mouthOpenFrame from "../../../assets/characters/popp-bot/mouth-open.png";
@@ -13,6 +13,9 @@ export function AvatarStage({
   phase,
   onCall = false,
   lineSpeaking = false,
+  laughing = false,
+  wake = false,
+  success = false,
   levelRef,
   accent,
   hangupIn = null,
@@ -24,6 +27,9 @@ export function AvatarStage({
   phase: Phase;
   onCall?: boolean;
   lineSpeaking?: boolean;
+  laughing?: boolean;
+  wake?: boolean;
+  success?: boolean;
   levelRef: { current: number };
   accent: string;
   hangupIn?: number | null;
@@ -33,7 +39,39 @@ export function AvatarStage({
   const midMouth = useRef<HTMLImageElement>(null);
   const openMouth = useRef<HTMLImageElement>(null);
   const popp = botId === POPP_BOT_ID;
-  const pose = popp ? avatarPose({ onCall, phase, lineSpeaking }) : "idle";
+  const [wandering, setWandering] = useState(false);
+  const pose = popp ? avatarPose({ onCall, phase, lineSpeaking, laughing, wandering }) : "idle";
+
+  useEffect(() => {
+    if (!popp) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || onCall) {
+      setWandering(false);
+      return;
+    }
+    let hop = 0;
+    let back = 0;
+    const arm = () => {
+      window.clearTimeout(hop);
+      hop = window.setTimeout(() => {
+        const current = avatarPose({ onCall, phase, lineSpeaking, laughing, wandering: false });
+        if (current !== "idle") {
+          arm();
+          return;
+        }
+        setWandering(true);
+        back = window.setTimeout(() => {
+          setWandering(false);
+          arm();
+        }, WANDER_MS);
+      }, IDLE_WANDER_AFTER_MS);
+    };
+    arm();
+    return () => {
+      window.clearTimeout(hop);
+      window.clearTimeout(back);
+    };
+  }, [popp, onCall, phase, lineSpeaking, laughing]);
 
   useEffect(() => {
     const node = frame.current;
@@ -48,7 +86,7 @@ export function AvatarStage({
     document.addEventListener("visibilitychange", onHide);
     const draw = (now: number) => {
       const level = levelRef.current;
-      const current = avatarPose({ onCall, phase, lineSpeaking });
+      const current = avatarPose({ onCall, phase, lineSpeaking, laughing, wandering });
       const hidden = document.hidden;
       const dt = now - last;
       last = now;
@@ -76,7 +114,7 @@ export function AvatarStage({
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onHide);
     };
-  }, [levelRef, onCall, phase, lineSpeaking, popp]);
+  }, [levelRef, onCall, phase, lineSpeaking, laughing, wandering, popp]);
 
   if (!popp) {
     return (
@@ -97,6 +135,8 @@ export function AvatarStage({
   const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const cue = listenCue(pose, reduced);
   const waves = wavesActive(pose, reduced);
+  const cheer = showThumbsUp({ onCall, lineSpeaking, phase, wake, success });
+  const projected = projectionActive(pose);
 
   return (
     <div className="flex flex-col items-center" data-testid="avatar-stage" data-pose={pose}>
@@ -117,9 +157,22 @@ export function AvatarStage({
           <img src={idleFrame} alt="" className="avatar-face" />
           <img ref={midMouth} src={mouthMid} alt="" className="avatar-mouth" data-mouth="mid" />
           <img ref={openMouth} src={mouthOpenFrame} alt="" className="avatar-mouth" data-mouth="open" style={{ opacity: pose === "speak" ? "1" : "0" }} />
-          <span className={`antenna-glow${cue.antenna ? " on" : ""}`} />
+          <span className={`antenna-glow${cue.antenna || pose === "think" ? " on" : ""}`} />
         </div>
+        {projected ? (
+          <span className="projector" aria-hidden>
+            <span className="projector-glow" />
+            <span className="projector-scan" />
+          </span>
+        ) : null}
         <span className={`listen-ring${cue.ring ? " on" : ""}`} />
+        {cheer ? (
+          <span className="thumbs-up" data-testid="thumbs-up" aria-hidden>
+            <span className="thumb-up" />
+            <span className="thumb-palm" />
+          </span>
+        ) : null}
+        {pose === "wander" ? <span className="home-ring" aria-hidden /> : null}
         {hangupIn ? (
           <div className="hangup-ring" data-testid="hangup-ring" aria-hidden>
             <span>{hangupIn}</span>

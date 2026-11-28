@@ -1,6 +1,6 @@
 import { resampleLinear } from "../../audio/resample";
 import { EnergyVad } from "../../audio/vad";
-import { applyRoboticEffect } from "../../core/popp-voice";
+import { applyRoboticEffect, playbackSink } from "../../core/popp-voice";
 
 export class MicLoop {
   private context: AudioContext | null = null;
@@ -115,13 +115,33 @@ export async function playPcmBytes(
   signal?: AbortSignal,
   sinkId?: string,
   robotMix = 0,
+  note?: (line: string) => void,
 ): Promise<void> {
+  if (bytes.byteLength < 64) throw new Error("empty audio");
   const context = new AudioContext();
-  if (sinkId && "setSinkId" in context) {
-    await (context as AudioContext & { setSinkId: (id: string) => Promise<void> }).setSinkId(sinkId).catch(() => undefined);
+  const fail = async (error: unknown): Promise<never> => {
+    await context.close().catch(() => undefined);
+    throw error instanceof Error ? error : new Error("playback failed");
+  };
+  if (context.state === "suspended") await context.resume().catch(() => undefined);
+  if (context.state === "suspended") return fail(new Error("audio context stayed suspended"));
+  const sink = playbackSink(sinkId);
+  if (sink && "setSinkId" in context) {
+    await (context as AudioContext & { setSinkId: (id: string) => Promise<void> })
+      .setSinkId(sink)
+      .catch(() => note?.(`playback sink failed ${sink}`));
   }
   const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  const audio = await context.decodeAudioData(copy);
+  let audio: AudioBuffer;
+  try {
+    audio = await context.decodeAudioData(copy);
+  } catch {
+    return fail(new Error("could not decode speech audio"));
+  }
+  if (!(audio.duration > 0.05) || audio.length < 8) return fail(new Error("decoded speech was silent"));
+  note?.(
+    `playback playing bytes=${bytes.byteLength} seconds=${audio.duration.toFixed(2)} state=${context.state} sink=${sink || "system-default"}`,
+  );
   if (robotMix > 0) {
     for (let channel = 0; channel < audio.numberOfChannels; channel++) {
       const data = audio.getChannelData(channel);
@@ -153,7 +173,10 @@ export async function playPcmBytes(
       void context.close();
       resolve();
     };
-    source.onended = finish;
+    source.onended = () => {
+      note?.(`playback end seconds=${audio.duration.toFixed(2)}`);
+      finish();
+    };
     signal?.addEventListener("abort", () => {
       try {
         source.stop();
@@ -181,7 +204,7 @@ export function speakBrowser(
     utterance.pitch = Math.min(2, Math.max(0.5, pitch));
     utterance.rate = Math.min(2, Math.max(0.5, rate));
     const voices = synth.getVoices();
-    const preferred = voices.find((voice) => /aria|zira|guy|david/i.test(voice.name));
+    const preferred = voices.find((voice) => /guy|david|george|ryan/i.test(voice.name));
     if (preferred) utterance.voice = preferred;
     let frame = 0;
     const started = performance.now();

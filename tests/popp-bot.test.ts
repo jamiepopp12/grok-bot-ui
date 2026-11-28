@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fastPathFor, hearDesk, planCallChange } from "../src/bots/calls";
 import { HANDBACK_LINE, TRANSFER_ANNOUNCEMENT, WELCOME_BACK_LINE, asleepWake, handoffSteps, shouldAskPopp } from "../src/bots/handoff";
-import { avatarPose, flapIntervalMs, listenCue, mouthShape, wavesActive } from "../src/renderer/avatar-pose";
+import { avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, replyIsJoke, showThumbsUp, wavesActive } from "../src/renderer/avatar-pose";
 import { focusTarget } from "../src/core/window-policy";
+import { deskStatus } from "../src/renderer/status-light";
 import { micViz } from "../src/renderer/mic-state";
 import { backupFileName, shouldReplacePersona } from "../src/main/persona-migrate";
 import { formatCheckedAt } from "../src/core/update-gate";
@@ -21,6 +22,7 @@ import {
   POPP_XAI_SPEED,
   POPP_XAI_VOICE,
   applyRoboticEffect,
+  playbackSink,
   poppTtsPreference,
   selectPoppVoice,
   type InstalledVoice,
@@ -157,12 +159,20 @@ describe("Popp Bot voice", () => {
 
   it("prefers a calm US male voice and skips the British pack", () => {
     expect(POPP_VOICE_CHAIN[0]).toMatch(/Guy/);
-    expect(POPP_XAI_VOICE).toBe("rex");
-    expect(POPP_XAI_SPEED).toBeLessThan(1);
+    expect(POPP_XAI_VOICE).toBe("leo");
+    expect(POPP_XAI_SPEED).toBeLessThanOrEqual(0.9);
     expect(POPP_RATE).toBeLessThan(1);
     expect(POPP_PITCH).toBeLessThan(1);
-    expect(POPP_ROBOT_DEFAULT).toBeGreaterThan(0);
-    expect(POPP_ROBOT_DEFAULT).toBeLessThanOrEqual(0.08);
+    expect(POPP_ROBOT_DEFAULT).toBeGreaterThan(0.1);
+    expect(POPP_ROBOT_DEFAULT).toBeLessThanOrEqual(0.2);
+    expect(playbackSink("default")).toBe("");
+    expect(playbackSink("communications")).toBe("");
+    expect(playbackSink("")).toBe("");
+    expect(playbackSink("speaker-1")).toBe("speaker-1");
+    expect(deskStatus({ micReady: true, muted: false, wakeFlash: false })).toEqual({ tone: "green", label: "Online" });
+    expect(deskStatus({ micReady: true, muted: true, wakeFlash: false })).toEqual({ tone: "red", label: "Muted" });
+    expect(deskStatus({ micReady: false, muted: false, wakeFlash: false })).toEqual({ tone: "red", label: "Offline" });
+    expect(deskStatus({ micReady: true, muted: false, wakeFlash: true })).toEqual({ tone: "wake", label: "Online" });
     expect(POPP_TEST_LINE).toContain("Jamie");
     expect(poppTtsPreference(true)).toBe("xai");
     expect(poppTtsPreference(false)).toBe("offline");
@@ -205,6 +215,13 @@ describe("Popp Bot wake while asleep", () => {
       expect(asleepWake(line), line).toBe("wake");
     }
     expect(asleepWake("Hey Popp Bot what time is it")).toBe("talk");
+    expect(asleepWake("Hello PopBot.")).toBe("wake");
+    expect(asleepWake("Hello Pop bot.")).toBe("wake");
+    expect(asleepWake("Hiya Popbot")).toBe("wake");
+    expect(asleepWake("Hello PopBot why can't you talk")).toBe("talk");
+    expect(asleepWake("Why can't you talk?")).toBe("ignore");
+    expect(asleepWake("Can you hear me?")).toBe("ignore");
+    expect(asleepWake("So you can hear me right now.")).toBe("ignore");
     expect(asleepWake("hey homer what is the type")).toBe("ignore");
     expect(asleepWake("Popp")).toBe("ignore");
     expect(asleepWake("hey popp")).toBe("ignore");
@@ -240,6 +257,21 @@ describe("avatar and mic states", () => {
     expect(avatarPose({ onCall: false, phase: "listening", lineSpeaking: false })).toBe("listen");
     expect(avatarPose({ onCall: false, phase: "speaking", lineSpeaking: false })).toBe("speak");
     expect(avatarPose({ onCall: true, phase: "speaking", lineSpeaking: true })).toBe("idle");
+    expect(avatarPose({ onCall: false, phase: "thinking", lineSpeaking: false })).toBe("think");
+    expect(avatarPose({ onCall: true, phase: "thinking", lineSpeaking: false, laughing: true, wandering: true })).toBe("idle");
+    expect(avatarPose({ onCall: false, phase: "speaking", lineSpeaking: false, laughing: true })).toBe("speak");
+    expect(avatarPose({ onCall: false, phase: "listening", lineSpeaking: false, laughing: true })).toBe("listen");
+    expect(avatarPose({ onCall: false, phase: "idle", lineSpeaking: false, laughing: true })).toBe("laugh");
+    expect(avatarPose({ onCall: false, phase: "idle", lineSpeaking: false, wandering: true })).toBe("wander");
+    expect(replyIsJoke("Ha ha, that is a joke.")).toBe(true);
+    expect(replyIsJoke("[laugh] Nice one, Jamie.")).toBe(true);
+    expect(replyIsJoke("The meeting is at three.")).toBe(false);
+    expect(showThumbsUp({ onCall: false, lineSpeaking: false, phase: "idle", wake: true, success: false })).toBe(true);
+    expect(showThumbsUp({ onCall: false, lineSpeaking: false, phase: "idle", wake: false, success: true })).toBe(true);
+    expect(showThumbsUp({ onCall: true, lineSpeaking: false, phase: "idle", wake: true, success: true })).toBe(false);
+    expect(showThumbsUp({ onCall: false, lineSpeaking: true, phase: "speaking", wake: true, success: true })).toBe(false);
+    expect(projectionActive("think")).toBe(true);
+    expect(projectionActive("listen")).toBe(false);
     expect(["closed", "mid", "open", "mid"].map((_, step) => mouthShape(step, "speak", false))).toEqual([
       "closed",
       "mid",

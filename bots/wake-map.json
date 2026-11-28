@@ -16,11 +16,11 @@
       "accent": "#3ddcff",
       "accentSecondary": "#2f6bff",
       "voice": {
-        "xaiVoiceId": "rex",
-        "xaiSpeed": 0.96,
+        "xaiVoiceId": "leo",
+        "xaiSpeed": 0.88,
         "useSpeechTags": false,
-        "offlinePitch": 0.94,
-        "offlineRate": 0.96,
+        "offlinePitch": 0.9,
+        "offlineRate": 0.92,
         "offlineVoiceHints": [
           "Microsoft Guy Online (Natural) - English (United States)",
           "Microsoft Christopher Online (Natural) - English (United States)",

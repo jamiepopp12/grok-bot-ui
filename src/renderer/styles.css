@@ -202,16 +202,83 @@ select {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
-.call-state {
+.status-light {
   display: inline-flex;
-  margin-top: 0.35rem;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: #f4fdff;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+  color: rgba(244, 247, 251, 0.82);
   font-size: 12px;
-  letter-spacing: 0.08em;
-  padding: 0.2rem 0.7rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.status-light i {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #3ddf7a;
+  box-shadow: 0 0 10px #3ddf7a;
+}
+
+.status-light[data-tone="red"] i {
+  background: #ff5d5d;
+  box-shadow: 0 0 10px #ff5d5d;
+}
+
+.status-light[data-tone="wake"] i {
+  background: #d8ffe4;
+  box-shadow: 0 0 16px #7dff9a;
+  animation: status-pulse 0.8s ease-in-out infinite;
+}
+
+@keyframes status-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.75; }
+}
+
+.desk-pill {
+  height: 2.1rem;
+  border-radius: 999px;
+}
+
+.window-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.35rem;
+}
+
+.window-controls {
+  display: flex;
+  gap: 2px;
+}
+
+.window-btn {
+  display: grid;
+  width: 36px;
+  height: 28px;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(244, 247, 251, 0.82);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.window-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.window-close:hover {
+  background: #e81123;
+  color: white;
+}
+
+.window-gear {
+  width: 32px;
+  height: 28px;
 }
 
 .hangup-ring {
@@ -291,7 +358,11 @@ select {
   .popp-avatar .sound-wave,
   .popp-avatar .antenna-glow,
   .popp-avatar .listen-ring,
-  .popp-avatar .popp-tilt {
+  .popp-avatar .popp-tilt,
+  .status-light i,
+  .projector-glow,
+  .projector-scan,
+  .thumbs-up {
     animation: none !important;
   }
 }
@@ -313,6 +384,138 @@ select {
 
 .pose-speak .popp-tilt {
   animation: popp-bob 160ms ease-in-out infinite alternate;
+}
+
+.pose-think .popp-tilt {
+  transform: translateY(-6px);
+}
+
+.pose-think .antenna-glow.on {
+  animation-duration: 0.42s;
+}
+
+.projector {
+  position: absolute;
+  inset: 8%;
+  overflow: hidden;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.projector-glow {
+  position: absolute;
+  inset: -8%;
+  background: radial-gradient(circle, rgba(255, 196, 92, 0.55), rgba(255, 140, 40, 0.12) 58%, transparent 72%);
+  animation: projector-flicker 1.8s steps(2, end) infinite;
+}
+
+.projector-scan {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 214, 150, 0.22) 0px,
+    rgba(255, 214, 150, 0.22) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+  animation: scan-drift 2.2s linear infinite;
+}
+
+.thumbs-up {
+  position: absolute;
+  right: -2%;
+  bottom: 6%;
+  width: 42px;
+  height: 42px;
+  animation: thumb-pop 0.4s ease-out both;
+}
+
+.thumb-palm {
+  position: absolute;
+  left: 14px;
+  bottom: 2px;
+  width: 16px;
+  height: 18px;
+  border-radius: 6px;
+  background: #f3d7a4;
+  box-shadow: inset 0 -3px 0 rgba(150, 96, 32, 0.35);
+}
+
+.thumb-up {
+  position: absolute;
+  left: 8px;
+  top: 2px;
+  width: 11px;
+  height: 22px;
+  border-radius: 6px;
+  background: #f8e6c2;
+  transform: rotate(-16deg);
+  box-shadow: 0 0 12px rgba(255, 196, 90, 0.85);
+}
+
+.reduced-motion .projector-glow,
+.reduced-motion .projector-scan,
+.reduced-motion .thumbs-up {
+  animation: none;
+}
+
+.reduced-motion .projector-glow {
+  opacity: 0.8;
+}
+
+.pose-laugh .popp-tilt {
+  transform-origin: 50% 72%;
+  animation: popp-laugh 0.42s ease-in-out 5;
+}
+
+.pose-wander .popp-tilt {
+  animation: popp-hop 2.8s ease-in-out 1;
+}
+
+.think-orbit {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: think-spin 3.4s linear infinite;
+}
+
+.think-orbit i {
+  position: absolute;
+  left: 50%;
+  top: 2%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 999px;
+  background: #9be7ff;
+  box-shadow: 0 0 8px var(--accent);
+}
+
+.think-orbit i:nth-child(2) {
+  top: auto;
+  bottom: 10%;
+  left: 6%;
+}
+
+.think-orbit i:nth-child(3) {
+  top: auto;
+  right: 6%;
+  bottom: 10%;
+  left: auto;
+}
+
+.reduced-motion.pose-laugh .popp-tilt {
+  transform: scaleY(0.95);
+}
+
+.reduced-motion.pose-think .popp-tilt {
+  transform: translateY(-4px);
+}
+
+.reduced-motion.pose-wander .popp-tilt,
+.reduced-motion .think-orbit {
+  animation: none;
 }
 
 .avatar-mouth {
@@ -343,6 +546,14 @@ select {
 .antenna-glow.on {
   opacity: 0.95;
   animation: antenna-pulse 1.4s ease-in-out infinite;
+}
+
+.home-ring {
+  position: absolute;
+  inset: 8%;
+  border-radius: 999px;
+  border: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  pointer-events: none;
 }
 
 .listen-ring {
@@ -395,7 +606,8 @@ select {
 html.is-hidden .popp-avatar .popp-tilt,
 html.is-hidden .popp-avatar .sound-wave,
 html.is-hidden .popp-avatar .antenna-glow,
-html.is-hidden .popp-avatar .listen-ring {
+html.is-hidden .popp-avatar .listen-ring,
+html.is-hidden .popp-avatar .think-orbit {
   animation-play-state: paused;
 }
 
@@ -506,6 +718,39 @@ html.is-hidden .popp-avatar .listen-ring {
 @keyframes popp-bob {
   from { transform: translateY(0); }
   to { transform: translateY(-2px); }
+}
+
+@keyframes popp-laugh {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  40% { transform: translateY(-8px) scale(1.03, 0.93); }
+}
+
+@keyframes popp-hop {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  32% { transform: translate(64px, -26px) rotate(7deg); }
+  58% { transform: translate(70px, -4px) rotate(3deg); }
+  78% { transform: translate(16px, -14px) rotate(-3deg); }
+}
+
+@keyframes think-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes projector-flicker {
+  0%, 100% { opacity: 0.9; }
+  35% { opacity: 0.55; }
+  38% { opacity: 0.95; }
+  72% { opacity: 0.68; }
+}
+
+@keyframes scan-drift {
+  from { transform: translateY(0); }
+  to { transform: translateY(4px); }
+}
+
+@keyframes thumb-pop {
+  from { transform: translateY(8px) scale(0.6); opacity: 0; }
+  to { transform: none; opacity: 1; }
 }
 
 @keyframes antenna-pulse {

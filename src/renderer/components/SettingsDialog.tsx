@@ -104,7 +104,7 @@ export function SettingsDialog({
           <Panel eyebrow="Voice" title="How Popp Bot sounds">
             <Field label="Windows voice" htmlFor="popp-voice">
               <select id="popp-voice" className="field" value={draft.poppVoice} onChange={(event) => void apply({ ...draft, poppVoice: event.target.value })}>
-                <option value="">Auto · Guy, Christopher, Ryan, then David</option>
+                <option value="">Auto · Guy, Christopher, Ryan, then David. Cloud voice is Leo.</option>
                 {POPP_VOICE_CHAIN.map((name) => (
                   <option key={name} value={name}>{name}</option>
                 ))}
@@ -259,7 +259,7 @@ export function SettingsDialog({
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>
             <div className="update-readout" data-testid="update-status">
-              <p>Version {update?.currentVersion || "1.0.8"}</p>
+              <p>Version {update?.currentVersion || "1.0.9"}</p>
               <p>Last check {formatCheckedAt(update?.checkedAt ?? "")}</p>
               <p>{update?.message || "Idle until the installed app checks."}</p>
             </div>

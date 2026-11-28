@@ -70,7 +70,7 @@ export function parseNumberWords(text: string): number | null {
 function stripAddress(transcript: string): string {
   return speechWords(transcript)
     .join(" ")
-    .replace(/^(?:hey |hi |yo |ok |okay )?(?:popp bot|pop bot|popbot|grok bot bot|grok bot)\s+/, "")
+    .replace(/^(?:hello |hey |hi |hiya |yo |ok |okay )?(?:popp bot|pop bot|popbot|grok bot bot|grok bot)\s+/, "")
     .trim();
 }
 

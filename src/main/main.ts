@@ -870,10 +870,12 @@ function registerIpc(): void {
               const bytes = await synthesizeXaiSpeech({
                 apiKey: key,
                 text,
-                voiceId: payload.voice.xaiVoiceId || "sirius",
-                speed: payload.voice.xaiSpeed || 1.15,
+                voiceId: payload.voice.xaiVoiceId || "leo",
+                speed: payload.voice.xaiSpeed || 0.88,
                 signal: controller.signal,
               });
+              if (bytes.byteLength < 64) throw new Error("xAI speech returned silence.");
+              log(`speak xai bytes=${bytes.byteLength} voice=${payload.voice.xaiVoiceId || "leo"}`);
               return { audioBase64: Buffer.from(bytes).toString("base64"), mime: "audio/mpeg", provider: "xai" };
             }
             if (provider === "elevenlabs" && status.elevenlabs && payload.voice.elevenLabsVoiceId) {

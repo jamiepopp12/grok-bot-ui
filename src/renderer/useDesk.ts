@@ -15,7 +15,8 @@ import { phraseLines } from "../bots/phrases";
 import { cleanupRequest } from "../bots/supreme";
 import { BOTS, type DeskBot } from "../bots/map";
 import { maySpeakConfirmation, parseDictate, queueOrSend, speakRepliesEnabled, type OutboundMessage } from "../bots/dictate";
-import { POPP_PITCH, POPP_RATE, POPP_TEST_LINE, POPP_XAI_SPEED, POPP_XAI_VOICE, poppTtsPreference, poppVoiceHints } from "../core/popp-voice";
+import { POPP_PITCH, POPP_RATE, POPP_TEST_LINE, POPP_XAI_SPEED, POPP_XAI_VOICE, playbackSink, poppTtsPreference, poppVoiceHints } from "../core/popp-voice";
+import { CHEER_MS, LAUGH_MS, replyIsJoke } from "./avatar-pose";
 import { WhisperClient } from "./stt/whisperClient";
 
 function bytesToBase64(pcm: Float32Array): string {
@@ -82,6 +83,10 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
   const [pendingMessage, setPendingMessage] = useState<{ botName: string; text: string; cleaning: boolean } | null>(null);
   const [pttArmed, setPttArmed] = useState(false);
   const [lineSpeaking, setLineSpeaking] = useState(false);
+  const [laughing, setLaughing] = useState(false);
+  const [successCheer, setSuccessCheer] = useState(false);
+  const laughPlayed = useRef("");
+  const cheerPlayed = useRef("");
   const lineSpeakingRef = useRef(false);
   const [inputLevel, setInputLevel] = useState(0);
   const [wakeFlash, setWakeFlash] = useState(false);
@@ -144,6 +149,45 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
         })();
       },
     };
+    const playHeard = async (
+      bytes: Uint8Array,
+      level: (value: number) => void,
+      signal: AbortSignal | undefined,
+    ) => {
+      const sink = playbackSink(settingsRef.current.speakerDeviceId);
+      bridge.deskLog(`playback start bytes=${bytes.byteLength} sink=${sink || "system-default"}`);
+      await playPcmBytes(bytes, level, signal, sink, settingsRef.current.roboticEffect, (line) => bridge.deskLog(line));
+    };
+    const playOrFallback = async (
+      spoken: { audioBase64?: string; provider?: string; error?: string },
+      offline: () => Promise<{ audioBase64?: string; provider?: string; error?: string }>,
+      level: (value: number) => void,
+      signal: AbortSignal | undefined,
+      text: string,
+      browserPitch: number,
+      browserRate: number,
+    ) => {
+      if (spoken.error) throw new Error(spoken.error);
+      const tryPlay = async (audioBase64: string | undefined) => {
+        if (!audioBase64) return false;
+        await playHeard(base64ToBytes(audioBase64), level, signal);
+        return true;
+      };
+      try {
+        if (await tryPlay(spoken.audioBase64)) return;
+      } catch (error) {
+        bridge.deskLog(`playback failed ${error instanceof Error ? error.message : "unknown"}`);
+        if (spoken.provider !== "offline") {
+          try {
+            const fallback = await offline();
+            if (fallback.audioBase64 && (await tryPlay(fallback.audioBase64))) return;
+          } catch (again) {
+            bridge.deskLog(`offline playback failed ${again instanceof Error ? again.message : "unknown"}`);
+          }
+        }
+      }
+      await speakBrowser(text, browserPitch, browserRate, level, signal);
+    };
     const tts: TextToSpeech = {
       provider: "offline",
       async speak(text, opts) {
@@ -171,17 +215,29 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
         });
         opts?.signal?.removeEventListener("abort", abort);
         if (opts?.signal?.aborted) throw new CancelledError();
-        if (result.error) throw new Error(result.error);
         const level = (value: number) => {
           levelRef.current = value;
           opts?.onAmplitude?.(value);
         };
-        if (result.audioBase64) {
-          const robot = popp && result.provider === "offline" ? settingsRef.current.roboticEffect : 0;
-          await playPcmBytes(base64ToBytes(result.audioBase64), level, opts?.signal, settingsRef.current.speakerDeviceId, robot);
-          return;
-        }
-        await speakBrowser(text, botVoice.offlinePitch, botVoice.offlineRate, level, opts?.signal);
+        const voice = {
+          ...current.voice,
+          provider: preference,
+          xaiVoiceId: popp ? POPP_XAI_VOICE : botVoice.xaiVoiceId,
+          xaiSpeed: popp ? POPP_XAI_SPEED : botVoice.xaiSpeed,
+          useSpeechTags: popp ? false : botVoice.useSpeechTags,
+          offlinePitch: popp ? POPP_PITCH : botVoice.offlinePitch,
+          offlineRate: popp ? POPP_RATE : botVoice.offlineRate,
+          offlineVoiceHints: popp ? poppVoiceHints(settingsRef.current.poppVoice) : botVoice.offlineVoiceHints,
+        };
+        await playOrFallback(
+          result,
+          () => bridge.speak({ text, voice, preference: "offline", voiceMode: popp ? "popp" : "legacy", pinnedVoice: popp ? settingsRef.current.poppVoice : "" }),
+          level,
+          opts?.signal,
+          text,
+          popp ? POPP_PITCH : botVoice.offlinePitch,
+          popp ? POPP_RATE : botVoice.offlineRate,
+        );
       },
     };
     const poppBot = () => BOTS.find((item) => item.id === POPP_BOT_ID) ?? BOTS[0]!;
@@ -209,21 +265,33 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
           voiceMode: "popp",
           pinnedVoice: settingsRef.current.poppVoice,
         });
-        if (spoken.audioBase64) {
-          await playPcmBytes(
-            base64ToBytes(spoken.audioBase64),
-            (level) => {
-              levelRef.current = level;
-            },
-            undefined,
-            settingsRef.current.speakerDeviceId,
-            settingsRef.current.roboticEffect,
-          );
-        } else {
-          await speakBrowser(text, POPP_PITCH, POPP_RATE, (level) => {
-            levelRef.current = level;
-          });
-        }
+        const level = (value: number) => {
+          levelRef.current = value;
+        };
+        await playOrFallback(
+          spoken,
+          () =>
+            bridge.speak({
+              text,
+              voice: {
+                ...characterRef.current.voice,
+                xaiVoiceId: POPP_XAI_VOICE,
+                xaiSpeed: POPP_XAI_SPEED,
+                useSpeechTags: false,
+                offlinePitch: POPP_PITCH,
+                offlineRate: POPP_RATE,
+                offlineVoiceHints: poppVoiceHints(settingsRef.current.poppVoice),
+              },
+              preference: "offline",
+              voiceMode: "popp",
+              pinnedVoice: settingsRef.current.poppVoice,
+            }),
+          level,
+          undefined,
+          text,
+          POPP_PITCH,
+          POPP_RATE,
+        );
       } finally {
         levelRef.current = 0;
         lineSpeakingRef.current = false;
@@ -429,9 +497,31 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
           voiceMode: "popp",
           pinnedVoice: settingsRef.current.poppVoice,
         });
-        if (spoken.audioBase64) {
-          await playPcmBytes(base64ToBytes(spoken.audioBase64), () => undefined, undefined, settingsRef.current.speakerDeviceId, settingsRef.current.roboticEffect);
-        }
+        const line = `Sending to ${item.botName}. ${item.text}`;
+        await playOrFallback(
+          spoken,
+          () =>
+            bridge.speak({
+              text: line,
+              voice: {
+                ...characterRef.current.voice,
+                xaiVoiceId: POPP_XAI_VOICE,
+                xaiSpeed: POPP_XAI_SPEED,
+                useSpeechTags: false,
+                offlinePitch: POPP_PITCH,
+                offlineRate: POPP_RATE,
+                offlineVoiceHints: poppVoiceHints(settingsRef.current.poppVoice),
+              },
+              preference: "offline",
+              voiceMode: "popp",
+              pinnedVoice: settingsRef.current.poppVoice,
+            }),
+          () => undefined,
+          undefined,
+          line,
+          POPP_PITCH,
+          POPP_RATE,
+        );
       }
       const result = await bridge.deliverMessage(item.chatUrl, item.text);
       setHint(result.sent ? `Sent to ${item.botName}.` : result.message);
@@ -678,6 +768,32 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
   }, [phase, onCall, bridge]);
 
   useEffect(() => {
+    const last = [...messages].reverse().find((message) => message.role === "assistant");
+    const key = last && replyIsJoke(last.content) ? last.content : "";
+    if (!key || key === laughPlayed.current) return;
+    if (onCall) {
+      laughPlayed.current = key;
+      return;
+    }
+    if (lineSpeaking || phase === "speaking" || phase === "listening" || phase === "transcribing" || phase === "thinking") return;
+    laughPlayed.current = key;
+    setLaughing(true);
+    const timer = window.setTimeout(() => setLaughing(false), LAUGH_MS);
+    return () => window.clearTimeout(timer);
+  }, [messages, onCall, lineSpeaking, phase]);
+
+  useEffect(() => {
+    const last = [...messages].reverse().find((message) => message.role === "assistant");
+    const key = last && !replyIsJoke(last.content) ? last.content : "";
+    if (!key || key === cheerPlayed.current) return;
+    if (onCall || lineSpeaking || phase === "speaking" || phase === "listening" || phase === "transcribing" || phase === "thinking") return;
+    cheerPlayed.current = key;
+    setSuccessCheer(true);
+    const timer = window.setTimeout(() => setSuccessCheer(false), CHEER_MS);
+    return () => window.clearTimeout(timer);
+  }, [messages, onCall, lineSpeaking, phase]);
+
+  useEffect(() => {
     if (phase !== "listening") return;
     listenTimerRef.current = window.setTimeout(() => orchRef.current?.returnToIdle(), 8000);
     return () => window.clearTimeout(listenTimerRef.current);
@@ -703,6 +819,8 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
     switchToBot: (bot: DeskBot) => actionsRef.current.switchTo(bot),
     hangUp: () => actionsRef.current.hangUp(),
     lineSpeaking,
+    laughing,
+    successCheer,
     inputLevel,
     wakeFlash,
     micReady,
@@ -740,15 +858,21 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
           pinnedVoice: pin,
         });
         if (spoken.audioBase64) {
-          await playPcmBytes(
-            base64ToBytes(spoken.audioBase64),
-            (level) => {
-              levelRef.current = level;
-            },
-            undefined,
-            settingsRef.current.speakerDeviceId,
-            robot,
-          );
+          const bridge = getBridge();
+          try {
+            await playPcmBytes(
+              base64ToBytes(spoken.audioBase64),
+              (level) => {
+                levelRef.current = level;
+              },
+              undefined,
+              playbackSink(settingsRef.current.speakerDeviceId),
+              robot,
+              (line) => bridge.deskLog(line),
+            );
+          } catch (error) {
+            bridge.deskLog(`playback failed ${error instanceof Error ? error.message : "unknown"}`);
+          }
         }
       })();
     },
