@@ -303,6 +303,22 @@ describe("Popp Bot wake while asleep", () => {
     expect(asleepWake("hey homer what is the type")).toBe("ignore");
     expect(asleepWake("Popp")).toBe("ignore");
     expect(asleepWake("hey popp")).toBe("wake");
+    for (const line of [
+      "Hello pop-a-bot.",
+      "top spot. Hello. Why is this way for now working?",
+      "Oh, bot, are you there?",
+      "a pop-pop. Transfer me to Comic Book Diet.",
+      "roof, so that sucks. Hello PopBot.",
+      "topspot",
+      "ohbot",
+    ]) {
+      expect(scorePoppWake(line).matched, line).toBe(true);
+      expect(asleepWake(line), line).not.toBe("ignore");
+    }
+    expect(scorePoppWake("hop on the bus").matched).toBe(false);
+    expect(hearDesk("a pop-pop. Transfer me to Comic Book Diet.")).toMatchObject({ type: "wake", bot: { id: "comic-book-guy" } });
+    expect(hearDesk("supposed to transfer me to comic book guys.")).toMatchObject({ type: "wake", bot: { id: "comic-book-guy" } });
+    expect(hearDesk("transfer to Supreme Leader.")).toMatchObject({ type: "wake", bot: { id: "supreme-leader" } });
     expect(asleepWake("pop")).toBe("ignore");
     expect(asleepWake("hello")).toBe("ignore");
     expect(asleepWake("")).toBe("ignore");

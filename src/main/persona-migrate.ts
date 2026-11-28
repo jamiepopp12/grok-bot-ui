@@ -20,3 +20,19 @@ export function hangupPhrasesNeedBye(value: string): boolean {
 export function withBye(value: string): string {
   return `${value.trim()}\nbye`;
 }
+
+/** The listen window shipped through 1.0.12. */
+export const PREVIOUS_LISTEN_SEC = 30;
+/** Inactivity before Popp Bot sleeps. Speech and replies reset it. */
+export const LISTEN_WINDOW_SEC = 60;
+
+/** Move a saved 30 second window to 60 once. A later choice of 30 is left alone. */
+export function migrateListenWindow(raw: {
+  listenSeconds?: unknown;
+  listenWindowExtended?: unknown;
+}): { listenSeconds?: number; listenWindowExtended?: boolean; changed: boolean } {
+  if (raw.listenSeconds === PREVIOUS_LISTEN_SEC && raw.listenWindowExtended !== true) {
+    return { listenSeconds: LISTEN_WINDOW_SEC, listenWindowExtended: true, changed: true };
+  }
+  return { changed: false };
+}

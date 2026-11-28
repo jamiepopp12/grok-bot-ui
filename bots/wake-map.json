@@ -274,7 +274,11 @@
       "wakePhrase": "Comic",
       "aliases": [
         "Comic Book Guy",
-        "Comic Book"
+        "Comic Book",
+        "Comic Book Guys",
+        "Comic Book Diet",
+        "Comic Book Diets",
+        "Comic Book Guide"
       ],
       "wakeThreshold": 0.84,
       "chatUrl": "grokbot://app/v1/agent?id=9beac483-4f43-4513-8cb2-5e61deee9f9c",

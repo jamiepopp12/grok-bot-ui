@@ -10,7 +10,13 @@ export class WhisperClient {
   private worker: Worker | null = null;
   private ready: Promise<void> | null = null;
   private nextId = 1;
+  private inflight = 0;
   private readonly pending = new Map<number, { resolve: (text: string) => void; reject: (error: Error) => void }>();
+
+  /** True while a decode is queued or running. Partials skip so the final segment is not stuck behind them. */
+  get busy(): boolean {
+    return this.inflight > 0;
+  }
 
   constructor(private readonly onProgress: (ratio: number, label: string) => void) {}
 
@@ -53,14 +59,20 @@ export class WhisperClient {
     const id = this.nextId++;
     const worker = this.worker;
     if (!worker) throw new Error("Speech model is not loaded.");
+    this.inflight += 1;
     return new Promise((resolve, reject) => {
+      const finish = () => {
+        this.inflight = Math.max(0, this.inflight - 1);
+      };
       this.pending.set(id, {
         resolve: (text) => {
           this.pending.delete(id);
+          finish();
           resolve(text);
         },
         reject: (error) => {
           this.pending.delete(id);
+          finish();
           reject(error);
         },
       });

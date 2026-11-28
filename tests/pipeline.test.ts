@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { EnergyVad } from "../src/audio/vad";
+import { EnergyVad, VAD_END_SILENCE_MS, VAD_MAX_SEGMENT_MS, VAD_PRE_ROLL_MS } from "../src/audio/vad";
 import { resampleLinear } from "../src/audio/resample";
 import {
   activeCharacter,
@@ -491,6 +491,47 @@ describe("audio gate", () => {
     const ended = events.find((event) => event.type === "end");
     expect(ended?.type).toBe("end");
     if (ended?.type === "end") expect(ended.segment.length).toBeGreaterThan(1000);
+  });
+
+  it("keeps a pre-roll and closes 500 ms after speech, not 900", () => {
+    const endpoint = (endSilenceMs: number, preRollMs: number) => {
+      const vad = new EnergyVad({ sampleRate: 16_000, minSpeechMs: 200, endSilenceMs, preRollMs });
+      const lead = new Float32Array(16_000 * 0.3);
+      lead.fill(0.02);
+      vad.push(lead);
+      const speech = new Float32Array(16_000 * 0.5);
+      for (let i = 0; i < speech.length; i++) speech[i] = Math.sin(i * 0.35) * 0.45;
+      vad.push(speech);
+      let waited = 0;
+      let segment: Float32Array | null = null;
+      while (waited < 2000 && !segment) {
+        const events = vad.push(new Float32Array(320));
+        waited += 20;
+        const ended = events.find((event) => event.type === "end");
+        if (ended?.type === "end") segment = ended.segment;
+      }
+      return { waited, segment };
+    };
+    const before = endpoint(900, 0);
+    const after = endpoint(VAD_END_SILENCE_MS, VAD_PRE_ROLL_MS);
+    expect(before.waited).toBe(900);
+    expect(after.waited).toBe(VAD_END_SILENCE_MS);
+    expect(after.waited).toBeLessThan(before.waited);
+    const quietLead = (segment: Float32Array | null) => {
+      if (!segment) return 0;
+      let count = 0;
+      while (count < segment.length && Math.abs(segment[count] ?? 0) < 0.05) count += 1;
+      return count;
+    };
+    expect(quietLead(after.segment)).toBeGreaterThan(16_000 * 0.2);
+    expect(quietLead(after.segment)).toBeGreaterThan(quietLead(before.segment));
+
+    const capped = new EnergyVad({ sampleRate: 16_000, minSpeechMs: 200, endSilenceMs: 5_000, maxSegmentMs: VAD_MAX_SEGMENT_MS, preRollMs: 0 });
+    const long = new Float32Array(16_000 * 9);
+    for (let i = 0; i < long.length; i++) long[i] = Math.sin(i * 0.2) * 0.4;
+    const flushed = capped.push(long).find((event) => event.type === "end");
+    expect(flushed?.type).toBe("end");
+    if (flushed?.type === "end") expect(flushed.segment.length / 16).toBeLessThanOrEqual(VAD_MAX_SEGMENT_MS + 40);
   });
 
   it("resamples 48 kHz audio toward 16 kHz and round-trips pcm", () => {

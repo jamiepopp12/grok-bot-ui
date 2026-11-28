@@ -2,7 +2,8 @@ import { speechWords } from "../core/fuzzy";
 import { shouldHangUp } from "./calls";
 
 /** Popp Bot's own listen window. 0 means the timeout is off. The call hang-up uses silenceSeconds instead. */
-export const LISTEN_DEFAULT_SEC = 30;
+/** Quiet seconds after the last speech or reply before Popp Bot waits for his name. */
+export const LISTEN_DEFAULT_SEC = 60;
 export const LISTEN_MIN_SEC = 10;
 export const LISTEN_MAX_SEC = 600;
 

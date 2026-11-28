@@ -104,6 +104,8 @@ export interface Settings {
   silenceSeconds: number;
   /** Popp Bot returns to the wake word after this many quiet seconds. 0 means the listen timeout is off. */
   listenSeconds: number;
+  /** True after the one-time move from the old 30 second default to 60. */
+  listenWindowExtended: boolean;
   /** Comma-separated accessible names for the voice-call button. */
   callButtonNames: string;
   /** Comma-separated accessible names for Hang up. */

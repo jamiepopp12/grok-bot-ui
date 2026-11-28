@@ -393,6 +393,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
       hangUp: () => void finishCall("command"),
     };
     partialRef.current = (pcm) => {
+      if (!onCallRef.current || whisper.busy) return;
       if (Date.now() < guardUntilRef.current) return;
       const lists = defaultPhraseLists();
       void transcribeRef.current(pcm)
@@ -552,6 +553,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
         bridge.deskLog(`debug drop hallucination ${JSON.stringify(transcript)}`);
         return "nomatch";
       }
+      if (!asleepRef.current) lastPoppAt.current = Date.now();
       if (!addressed.matched && addressed.score >= NEAR_SCORE) nearMissAt.current = Date.now();
       if (
         asleepRef.current &&
@@ -579,6 +581,11 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
       if (command) {
         pendingListenRef.current = command;
         return "listen";
+      }
+      const transfer = heardNow(transcript);
+      if (transfer.type === "wake") {
+        markAwake();
+        return "wake";
       }
       if (!onCallRef.current && addressed.matched) {
         markAwake();
@@ -738,6 +745,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
           if (onCallRef.current && level > 0.12) lastVoiceRef.current = Date.now();
         },
         onStart: () => {
+          if (!asleepRef.current) lastPoppAt.current = Date.now();
           if (orchRef.current?.phase === "listening") window.clearTimeout(listenTimerRef.current);
         },
         onPartial: (pcm) => partialRef.current(pcm),

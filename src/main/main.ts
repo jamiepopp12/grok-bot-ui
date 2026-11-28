@@ -23,7 +23,7 @@ import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
-import { backupFileName, hangupPhrasesNeedBye, shouldReplacePersona, withBye } from "./persona-migrate";
+import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, shouldReplacePersona, withBye } from "./persona-migrate";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
 
 const vault = new SecretVault();
@@ -68,11 +68,20 @@ function settingsPath(): string {
 function readSettings(): Settings {
   try {
     const rawText = fs.readFileSync(settingsPath(), "utf8");
-    const raw = JSON.parse(rawText) as { hangupPhrases?: unknown; listenSeconds?: unknown };
+    const raw = JSON.parse(rawText) as {
+      hangupPhrases?: unknown;
+      listenSeconds?: unknown;
+      listenWindowExtended?: unknown;
+    };
     let migrated = raw;
     let changed = false;
     if (typeof raw.hangupPhrases === "string" && hangupPhrasesNeedBye(raw.hangupPhrases)) {
       migrated = { ...raw, hangupPhrases: withBye(raw.hangupPhrases) };
+      changed = true;
+    }
+    const listen = migrateListenWindow(migrated);
+    if (listen.changed) {
+      migrated = { ...migrated, listenSeconds: listen.listenSeconds, listenWindowExtended: true };
       changed = true;
     }
     if (raw.listenSeconds === undefined) changed = true;
