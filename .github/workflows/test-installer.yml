@@ -26,9 +26,9 @@ jobs:
           $env:Path = "$nsis;" + $env:Path
           $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
           npm run installer:win
-          Copy-Item "release\GrokBotUI-Setup-1.0.10.exe" "release\GrokBotUI-Setup-1.0.10-test.exe"
+          Copy-Item "release\GrokBotUI-Setup-1.0.11.exe" "release\GrokBotUI-Setup-1.0.11-test.exe"
       - uses: actions/upload-artifact@v4
         with:
-          name: GrokBotUI-Setup-1.0.10-test
-          path: release/GrokBotUI-Setup-1.0.10-test.exe
+          name: GrokBotUI-Setup-1.0.11-test
+          path: release/GrokBotUI-Setup-1.0.11-test.exe
           if-no-files-found: error

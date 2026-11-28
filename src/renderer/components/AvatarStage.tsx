@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { Phase } from "../../core/types";
 import { POPP_BOT_ID } from "../../bots/handoff";
-import { IDLE_WANDER_AFTER_MS, WANDER_MS, avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, showThumbsUp, wavesActive } from "../avatar-pose";
-import idleFrame from "../../../assets/characters/popp-bot/idle.png";
-import mouthMid from "../../../assets/characters/popp-bot/mouth-mid.png";
-import mouthOpenFrame from "../../../assets/characters/popp-bot/mouth-open.png";
-
+import { avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, showThumbsUp, wavesActive } from "../avatar-pose";
+import { PoppFigure } from "./PoppFigure";
+import type { Quip } from "../figure-motion";
 export function AvatarStage({
   name,
   src,
@@ -16,6 +14,8 @@ export function AvatarStage({
   laughing = false,
   wake = false,
   success = false,
+  asleep = false,
+  quip = "none" as Quip,
   levelRef,
   accent,
   hangupIn = null,
@@ -30,6 +30,8 @@ export function AvatarStage({
   laughing?: boolean;
   wake?: boolean;
   success?: boolean;
+  asleep?: boolean;
+  quip?: Quip;
   levelRef: { current: number };
   accent: string;
   hangupIn?: number | null;
@@ -39,39 +41,7 @@ export function AvatarStage({
   const midMouth = useRef<HTMLImageElement>(null);
   const openMouth = useRef<HTMLImageElement>(null);
   const popp = botId === POPP_BOT_ID;
-  const [wandering, setWandering] = useState(false);
-  const pose = popp ? avatarPose({ onCall, phase, lineSpeaking, laughing, wandering }) : "idle";
-
-  useEffect(() => {
-    if (!popp) return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced || onCall) {
-      setWandering(false);
-      return;
-    }
-    let hop = 0;
-    let back = 0;
-    const arm = () => {
-      window.clearTimeout(hop);
-      hop = window.setTimeout(() => {
-        const current = avatarPose({ onCall, phase, lineSpeaking, laughing, wandering: false });
-        if (current !== "idle") {
-          arm();
-          return;
-        }
-        setWandering(true);
-        back = window.setTimeout(() => {
-          setWandering(false);
-          arm();
-        }, WANDER_MS);
-      }, IDLE_WANDER_AFTER_MS);
-    };
-    arm();
-    return () => {
-      window.clearTimeout(hop);
-      window.clearTimeout(back);
-    };
-  }, [popp, onCall, phase, lineSpeaking, laughing]);
+  const pose = popp ? avatarPose({ onCall, phase, lineSpeaking, laughing }) : "idle";
 
   useEffect(() => {
     const node = frame.current;
@@ -86,7 +56,7 @@ export function AvatarStage({
     document.addEventListener("visibilitychange", onHide);
     const draw = (now: number) => {
       const level = levelRef.current;
-      const current = avatarPose({ onCall, phase, lineSpeaking, laughing, wandering });
+      const current = avatarPose({ onCall, phase, lineSpeaking, laughing });
       const hidden = document.hidden;
       const dt = now - last;
       last = now;
@@ -114,7 +84,7 @@ export function AvatarStage({
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onHide);
     };
-  }, [levelRef, onCall, phase, lineSpeaking, laughing, wandering, popp]);
+  }, [levelRef, onCall, phase, lineSpeaking, laughing, popp]);
 
   if (!popp) {
     return (
@@ -153,12 +123,16 @@ export function AvatarStage({
             <span className="sound-wave wave-3" />
           </>
         ) : null}
-        <div className="popp-tilt">
-          <img src={idleFrame} alt="" className="avatar-face" />
-          <img ref={midMouth} src={mouthMid} alt="" className="avatar-mouth" data-mouth="mid" />
-          <img ref={openMouth} src={mouthOpenFrame} alt="" className="avatar-mouth" data-mouth="open" style={{ opacity: pose === "speak" ? "1" : "0" }} />
-          <span className={`antenna-glow${cue.antenna || pose === "think" ? " on" : ""}`} />
-        </div>
+        <PoppFigure
+          phase={phase}
+          onCall={onCall}
+          lineSpeaking={lineSpeaking}
+          asleep={asleep}
+          wake={wake}
+          quip={quip === "none" && success ? "thumb" : quip}
+          levelRef={levelRef}
+          reduced={reduced}
+        />
         {projected ? (
           <span className="projector" aria-hidden>
             <span className="projector-glow" />

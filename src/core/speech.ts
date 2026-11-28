@@ -12,6 +12,7 @@ export function splitSentences(text: string): string[] {
 
 export function stripMarkup(text: string): string {
   return text
+    .replace(/\[\s*quip\s*:\s*(?:laugh|salute|shrug|thumb)\s*\]/gi, " ")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/!\[[^\]]*]\([^)]*\)/g, " ")

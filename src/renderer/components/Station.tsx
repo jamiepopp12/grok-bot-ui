@@ -76,6 +76,8 @@ export function LiveStation({
         laughing={desk.laughing}
         wake={desk.wakeFlash}
         success={desk.successCheer}
+        asleep={desk.asleep}
+        quip={desk.quip}
         hint={desk.hint}
         hangupIn={desk.hangupIn}
         chatOpen={settings.chatOpen}
@@ -118,11 +120,14 @@ export function ShotStation({
   chatOpen = true,
 }: {
   character: Character;
-  shot: "idle" | "listening" | "talking" | "thinking";
+  shot: "idle" | "listening" | "talking" | "thinking" | "wave" | "laugh" | "salute" | "sleep";
   chatOpen?: boolean;
 }) {
   const levelRef = { current: shot === "talking" ? 0.72 : shot === "listening" ? 0.4 : 0.12 };
   const phase: Phase = shot === "talking" ? "speaking" : shot === "listening" ? "listening" : shot === "thinking" ? "thinking" : "idle";
+  const wake = shot === "wave";
+  const asleep = shot === "sleep";
+  const quip = shot === "laugh" ? "laugh" : shot === "salute" ? "salute" : "none";
   const messages: ChatLine[] =
     shot === "talking"
       ? [
@@ -147,6 +152,9 @@ export function ShotStation({
       preview={false}
       onCall={false}
       lineSpeaking={shot === "talking"}
+      wake={wake}
+      asleep={asleep}
+      quip={quip}
       chatOpen={chatOpen}
       status={shot === "listening" ? { tone: "wake", label: "Online" } : { tone: "green", label: "Online" }}
       bot={{ id: "popp-bot", name: "Popp Bot", wakePhrase: "Popp Bot", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "leo", xaiSpeed: 0.88, useSpeechTags: false, offlinePitch: 0.9, offlineRate: 0.92, offlineVoiceHints: [] } }}
@@ -189,6 +197,8 @@ function DeskView({
   laughing = false,
   wake = false,
   success = false,
+  asleep = false,
+  quip = "none" as const,
   hint = null,
   hangupIn = null,
   chatOpen = true,
@@ -219,6 +229,8 @@ function DeskView({
   laughing?: boolean;
   wake?: boolean;
   success?: boolean;
+  asleep?: boolean;
+  quip?: "none" | "laugh" | "salute" | "shrug" | "thumb";
   hint?: string | null;
   hangupIn?: number | null;
   chatOpen?: boolean;
@@ -320,7 +332,7 @@ function DeskView({
       <section className="desk-stage relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col items-center px-4 pb-8">
         <h1 className="desk-title font-display text-center text-5xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
         <div className="avatar-anchor flex w-full flex-col items-center">
-          <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} laughing={laughing} wake={wake} success={success} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} showName={false} />
+          <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} laughing={laughing} wake={wake} success={success} asleep={asleep} quip={quip} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} showName={false} />
           <div className="mt-6 flex justify-center">
             <Button type="button" variant="ghost" className="desk-pill" data-testid="show-chat" onClick={() => setChat(!chatVisible)}>
               {chatVisible ? "Hide chat" : "Show chat"}

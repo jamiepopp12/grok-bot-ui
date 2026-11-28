@@ -18,6 +18,8 @@ import { BOTS, type DeskBot } from "../bots/map";
 import { maySpeakConfirmation, parseDictate, queueOrSend, speakRepliesEnabled, type OutboundMessage } from "../bots/dictate";
 import { POPP_PITCH, POPP_RATE, POPP_TEST_LINE, POPP_XAI_SPEED, POPP_XAI_VOICE, playbackSink, poppTtsPreference, poppVoiceHints } from "../core/popp-voice";
 import { CHEER_MS, LAUGH_MS, replyIsJoke } from "./avatar-pose";
+import { quipFromExchange } from "../bots/quips";
+import type { Quip } from "./figure-motion";
 import { WhisperClient } from "./stt/whisperClient";
 
 function bytesToBase64(pcm: Float32Array): string {
@@ -85,8 +87,10 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
   const [pttArmed, setPttArmed] = useState(false);
   const [lineSpeaking, setLineSpeaking] = useState(false);
   const [laughing, setLaughing] = useState(false);
+  const [quip, setQuip] = useState<Quip>("none");
   const [successCheer, setSuccessCheer] = useState(false);
   const laughPlayed = useRef("");
+  const quipPlayed = useRef("");
   const nearMissAt = useRef(0);
   const cheerPlayed = useRef("");
   const lineSpeakingRef = useRef(false);
@@ -650,6 +654,14 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
       else if (event.type === "draft") setDraft(event.text);
       else if (event.type === "error") setError(event.message);
       else if (event.type === "amplitude") levelRef.current = event.level;
+      else if (event.type === "quip" && event.quip !== "none") {
+        setQuip(event.quip);
+        setLaughing(event.quip === "laugh");
+        window.setTimeout(() => {
+          setQuip("none");
+          setLaughing(false);
+        }, LAUGH_MS);
+      }
     });
     orchRef.current = orch;
     void bridge.secretStatus().then((status) => {
@@ -806,7 +818,25 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
     if (lineSpeaking || phase === "speaking" || phase === "listening" || phase === "transcribing" || phase === "thinking") return;
     laughPlayed.current = key;
     setLaughing(true);
-    const timer = window.setTimeout(() => setLaughing(false), LAUGH_MS);
+    setQuip("laugh");
+    const timer = window.setTimeout(() => {
+      setLaughing(false);
+      setQuip("none");
+    }, LAUGH_MS);
+    return () => window.clearTimeout(timer);
+  }, [messages, onCall, lineSpeaking, phase]);
+
+  useEffect(() => {
+    const lastUser = [...messages].reverse().find((message) => message.role === "user");
+    const last = [...messages].reverse().find((message) => message.role === "assistant");
+    if (!last) return;
+    const next = quipFromExchange(lastUser?.content ?? "", last.content);
+    const key = `${last.content}:${next}`;
+    if (next === "none" || next === "laugh" || key === quipPlayed.current) return;
+    if (onCall || lineSpeaking || phase === "speaking" || phase === "listening" || phase === "transcribing" || phase === "thinking") return;
+    quipPlayed.current = key;
+    setQuip(next);
+    const timer = window.setTimeout(() => setQuip("none"), CHEER_MS);
     return () => window.clearTimeout(timer);
   }, [messages, onCall, lineSpeaking, phase]);
 
@@ -848,6 +878,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
     hangUp: () => actionsRef.current.hangUp(),
     lineSpeaking,
     laughing,
+    quip,
     successCheer,
     inputLevel,
     wakeFlash,

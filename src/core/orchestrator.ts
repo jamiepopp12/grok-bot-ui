@@ -2,6 +2,7 @@ import { SENT_TO_BOT } from "../bots/supreme";
 import { CancelledError, isAbortError, messageOf } from "./errors";
 import { matchWake, type WakeSensitivity } from "./fuzzy";
 import { Session } from "./session";
+import { readQuip, quipFromExchange } from "../bots/quips";
 import { prepareSpokenText, userWantsLongForm } from "./speech";
 import type { Character, LlmClient, Phase, SpeechToText, TextToSpeech } from "./types";
 
@@ -18,7 +19,8 @@ export type OrchestratorEvent =
   | { type: "talk"; transcript: string }
   | { type: "listen"; transcript: string }
   | { type: "error"; message: string }
-  | { type: "amplitude"; level: number };
+  | { type: "amplitude"; level: number }
+  | { type: "quip"; quip: "none" | "laugh" | "salute" | "shrug" | "thumb" };
 
 export interface TurnResult {
   ok: boolean;
@@ -243,7 +245,9 @@ export class Orchestrator {
       this.restore(token, "idle");
       return { ok: false, userText: text, assistantText: "", spokenText: "", error: message };
     }
-    assistant = assistant.trim();
+    const parsed = readQuip(assistant.trim());
+    const quip = parsed.quip === "none" ? quipFromExchange(text, parsed.clean) : parsed.quip;
+    assistant = parsed.clean;
     if (assistant === SENT_TO_BOT) {
       if (token === this.token) this.emit({ type: "draft", text: "" });
       this.restore(token, "idle");
@@ -260,6 +264,7 @@ export class Orchestrator {
       return { ok: false, userText: text, assistantText: assistant, spokenText: "", error: "cancelled" };
     }
     this.session.add("assistant", assistant);
+    this.emit({ type: "quip", quip });
     this.emit({ type: "draft", text: "" });
     this.emitSession();
     const spoken = prepareSpokenText(assistant, {

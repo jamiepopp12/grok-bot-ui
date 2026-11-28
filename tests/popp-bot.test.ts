@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { fastPathFor, hearDesk, planCallChange } from "../src/bots/calls";
 import { HANDBACK_LINE, TRANSFER_ANNOUNCEMENT, WELCOME_BACK_LINE, asleepWake, handoffSteps, shouldAskPopp } from "../src/bots/handoff";
 import { addressesAsleep, isSilenceHallucination, scorePoppWake } from "../src/bots/popp-wake";
+import { quipFromExchange, readQuip } from "../src/bots/quips";
+import { damp, poseTargets, resolveFigurePose, secondaryMotion } from "../src/renderer/figure-motion";
 import { avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, replyIsJoke, showThumbsUp, wavesActive } from "../src/renderer/avatar-pose";
 import { focusTarget } from "../src/core/window-policy";
 import { deskStatus } from "../src/renderer/status-light";
@@ -229,6 +231,33 @@ describe("mangled Popp Bot wake", () => {
     expect(isSilenceHallucination("thanks for watching")).toBe(true);
     expect(addressesAsleep("Why aren't you talking?")).toBe(true);
     expect(addressesAsleep("a pop-flop, are you alive?")).toBe(true);
+  });
+});
+
+describe("living figure", () => {
+  it("maps phases to poses and eases between them", () => {
+    expect(resolveFigurePose({ onCall: false, phase: "idle", lineSpeaking: false, asleep: false, wake: true, quip: "none", bored: false })).toBe("wave");
+    expect(resolveFigurePose({ onCall: false, phase: "listening", lineSpeaking: false, asleep: false, wake: false, quip: "none", bored: false })).toBe("listen");
+    expect(resolveFigurePose({ onCall: false, phase: "thinking", lineSpeaking: false, asleep: false, wake: false, quip: "none", bored: false })).toBe("think");
+    expect(resolveFigurePose({ onCall: false, phase: "speaking", lineSpeaking: true, asleep: false, wake: false, quip: "laugh", bored: false })).toBe("speak");
+    expect(resolveFigurePose({ onCall: false, phase: "idle", lineSpeaking: false, asleep: false, wake: false, quip: "laugh", bored: false })).toBe("laugh");
+    expect(resolveFigurePose({ onCall: false, phase: "idle", lineSpeaking: false, asleep: false, wake: false, quip: "salute", bored: false })).toBe("salute");
+    expect(resolveFigurePose({ onCall: false, phase: "idle", lineSpeaking: false, asleep: false, wake: false, quip: "thumb", bored: false })).toBe("thumbsup");
+    expect(resolveFigurePose({ onCall: false, phase: "idle", lineSpeaking: false, asleep: false, wake: false, quip: "shrug", bored: false })).toBe("shrug");
+    expect(resolveFigurePose({ onCall: false, phase: "idle", lineSpeaking: false, asleep: true, wake: false, quip: "none", bored: false })).toBe("sleep");
+    expect(resolveFigurePose({ onCall: false, phase: "idle", lineSpeaking: false, asleep: false, wake: false, quip: "none", bored: true })).toBe("bored");
+    expect(resolveFigurePose({ onCall: true, phase: "speaking", lineSpeaking: true, asleep: false, wake: true, quip: "laugh", bored: true })).toBe("idle");
+    expect(Object.keys(poseTargets("wave")).length).toBeGreaterThan(5);
+    const step = damp(0, 10, 16, 150);
+    expect(step).toBeGreaterThan(0);
+    expect(step).toBeLessThan(10);
+    expect(secondaryMotion(1000, "idle", 0, false).breath).not.toBe(0);
+    expect(secondaryMotion(1000, "idle", 0, true).breath).toBe(0);
+    expect(readQuip("General Knowledge! [quip:salute]").clean).toBe("General Knowledge!");
+    expect(readQuip("Nice. [quip:laugh]").quip).toBe("laugh");
+    expect(quipFromExchange("general knowledge", "Ok")).toBe("salute");
+    expect(quipFromExchange("the plan", "Legendary. [quip:salute]")).toBe("salute");
+    expect(quipFromExchange("pull my finger", "That's what she said.")).toBe("laugh");
   });
 });
 
