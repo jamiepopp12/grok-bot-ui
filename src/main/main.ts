@@ -767,17 +767,87 @@ function voiceStatus() {
   };
 }
 
+interface CallWatchSnap {
+  state: "live" | "idle" | "unknown";
+  names: string[];
+  ms: number;
+  at: number;
+  generation: number;
+}
+
+let callWatchChild: ChildProcessWithoutNullStreams | null = null;
+let callWatchBuf = "";
+let callWatchGeneration = 0;
+let callWatchStarted = 0;
+let callWatchSnap: CallWatchSnap = { state: "unknown", names: [], ms: 0, at: 0, generation: 0 };
+
+function rememberCallWatch(line: string, generation: number): void {
+  if (!line.trim().startsWith("{")) return;
+  try {
+    const parsed = JSON.parse(line) as { state?: unknown; names?: unknown; ms?: unknown };
+    const state = parsed.state === "live" || parsed.state === "idle" ? parsed.state : "unknown";
+    const names = Array.isArray(parsed.names) ? parsed.names.filter((name): name is string => typeof name === "string") : [];
+    const ms = typeof parsed.ms === "number" ? parsed.ms : 0;
+    callWatchSnap = { state, names, ms, at: Date.now(), generation };
+    log(`watch state=${state} ms=${ms}`);
+  } catch {
+    // A partial line is completed on the next chunk.
+  }
+}
+
+function stopCallWatcher(): void {
+  const child = callWatchChild;
+  callWatchChild = null;
+  if (!child || child.killed) return;
+  child.kill();
+}
+
+function ensureCallWatcher(): void {
+  if (process.platform !== "win32") return;
+  const last = callWatchSnap.generation === callWatchGeneration ? callWatchSnap.at : callWatchStarted;
+  if (callWatchChild && callWatchStarted > 0 && Date.now() - last > 8000) {
+    log("watch state=unknown ms=timeout");
+    try {
+      fs.appendFileSync(uiaLogPath(), `${new Date().toISOString()} watch state=unknown ms=timeout\n`);
+    } catch {
+      // The UIA log is optional.
+    }
+    stopCallWatcher();
+    callWatchSnap = { state: "unknown", names: [], ms: 6000, at: Date.now(), generation: callWatchGeneration };
+  }
+  if (callWatchChild && !callWatchChild.killed) return;
+  callWatchBuf = "";
+  callWatchGeneration += 1;
+  const generation = callWatchGeneration;
+  callWatchStarted = Date.now();
+  const child = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "uia-call.ps1"), "-Action", "watch", "-Follow", "-LogFile", uiaLogPath()],
+    { windowsHide: true },
+  );
+  callWatchChild = child;
+  child.stdout.on("data", (chunk: Buffer) => {
+    if (generation !== callWatchGeneration) return;
+    callWatchBuf += chunk.toString("utf8");
+    const lines = callWatchBuf.split(/\r?\n/);
+    callWatchBuf = lines.pop() ?? "";
+    for (const line of lines) rememberCallWatch(line, generation);
+  });
+  child.on("close", () => {
+    if (callWatchChild === child) callWatchChild = null;
+  });
+}
+
 async function readCallWatch(): Promise<{ ok: boolean; window: boolean; state: "live" | "idle" | "unknown"; names: string[] }> {
   if (process.platform !== "win32") return { ok: false, window: false, state: "unknown", names: [] };
-  const ran = await runCapture(
-    "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "uia-call.ps1"), "-Action", "watch", "-LogFile", uiaLogPath()],
-    8000,
-  );
-  const parsed = lastJson(ran.out);
-  const names = Array.isArray(parsed?.names) ? parsed.names.filter((name): name is string => typeof name === "string") : [];
-  const state = parsed?.state === "live" || parsed?.state === "idle" ? parsed.state : "unknown";
-  return { ok: parsed?.ok === true, window: parsed?.window === true, state, names };
+  ensureCallWatcher();
+  const generation = callWatchGeneration;
+  const start = Date.now();
+  while (callWatchSnap.generation !== generation && Date.now() - start < 2500) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  if (callWatchSnap.generation !== generation) return { ok: false, window: false, state: "unknown", names: [] };
+  return { ok: true, window: true, state: callWatchSnap.state, names: callWatchSnap.names };
 }
 
 function registerIpc(): void {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { applyCallProbe, interpretCallButtons, transferClickAllowed } from "../src/bots/call-watch";
+import { UNKNOWN_END_STREAK, applyCallProbe, claimPoll, interpretCallButtons, releasePoll, transferClickAllowed } from "../src/bots/call-watch";
 import { decideTransfer, transferOfferInReply } from "../src/bots/desk-route";
 import { planUtterance } from "../src/bots/turn-route";
 import { applyGpuFlags, GPU_FLAGS } from "../src/core/gpu";
@@ -26,6 +26,26 @@ describe("1.0.19 call and transfer", () => {
     expect(ended.reason).toBe("controls-gone");
     expect(transferClickAllowed("live")).toBe(false);
     expect(transferClickAllowed("idle")).toBe(true);
+  });
+
+  it("ends a call after repeated unknown probes and skips an overlapping poll", () => {
+    let watch = { sawLive: true, idleStreak: 0, unknownStreak: 0, startedAt: 0 };
+    for (let i = 1; i < UNKNOWN_END_STREAK; i++) {
+      const step = applyCallProbe(true, watch, "unknown", i * 1000);
+      expect(step.event).toBe("none");
+      expect(step.onCall).toBe(true);
+      watch = step.watch;
+    }
+    const ended = applyCallProbe(true, watch, "unknown", 9000);
+    expect(ended.event).toBe("ended");
+    expect(ended.reason).toBe("unknown-streak");
+    expect(ended.onCall).toBe(false);
+    expect(applyCallProbe(false, ended.watch, "unknown", 10000).event).toBe("none");
+    const gate = { busy: false };
+    expect(claimPoll(gate)).toBe(true);
+    expect(claimPoll(gate)).toBe(false);
+    releasePoll(gate);
+    expect(claimPoll(gate)).toBe(true);
   });
 
   it("catches talk-to in the middle and a yes to a pending offer", () => {

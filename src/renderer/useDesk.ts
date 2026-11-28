@@ -11,7 +11,7 @@ import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } f
 import { hangupCountdown, hearDesk, shouldHangUp, botSpeechDetectable, defaultPhraseLists, fastPathFor } from "../bots/calls";
 import { handoffSteps, POPP_BOT_ID, poppAddress } from "../bots/handoff";
 import { NEAR_MISS_MS, NEAR_SCORE, addressesAsleep, isSilenceHallucination, keepWhisperSegment, segmentIsQuiet, segmentRms } from "../bots/popp-wake";
-import { applyCallProbe, type CallWatch } from "../bots/call-watch";
+import { applyCallProbe, claimPoll, releasePoll, type CallWatch } from "../bots/call-watch";
 import { listenConfirm, shouldSleepListen, type ListenCommand } from "../bots/listen";
 import { phraseLines } from "../bots/phrases";
 import { addPhrase, freshPhraseBook, notePhraseUse, phraseConfirm, removeLatestPhrase, removePhrase, type PhraseBook, type PhraseCommand } from "../bots/personality";
@@ -980,24 +980,33 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
 
   useEffect(() => {
     if (!bridge.isDesktop) return;
-    let watch: CallWatch = { sawLive: false, idleStreak: 0, startedAt: Date.now() };
+    let watch: CallWatch = { sawLive: false, idleStreak: 0, unknownStreak: 0, startedAt: Date.now() };
     let stopped = false;
+    const gate = { busy: false };
     const tick = async () => {
       if (stopped) return;
-      const probe = await bridge.callWatch();
-      if (stopped) return;
-      const step = applyCallProbe(onCallRef.current, watch, probe.state, Date.now());
-      watch = step.watch;
-      if (step.event === "detected") {
-        onCallRef.current = true;
-        setOnCall(true);
-        bridge.deskLog("call detected source=hang-up");
+      if (!claimPoll(gate)) {
+        bridge.deskLog("call watch skipped overlap");
         return;
       }
-      if (step.event === "ended") {
-        handbackRef.current(step.reason);
-        void bridge.restoreWindow();
-        bridge.deskLog("desk focus self after call");
+      try {
+        const probe = await bridge.callWatch();
+        if (stopped) return;
+        const step = applyCallProbe(onCallRef.current, watch, probe.state, Date.now());
+        watch = step.watch;
+        if (step.event === "detected") {
+          onCallRef.current = true;
+          setOnCall(true);
+          bridge.deskLog("call detected source=hang-up");
+          return;
+        }
+        if (step.event === "ended") {
+          handbackRef.current(step.reason);
+          void bridge.restoreWindow();
+          bridge.deskLog("desk focus self after call");
+        }
+      } finally {
+        releasePoll(gate);
       }
     };
     void tick();
