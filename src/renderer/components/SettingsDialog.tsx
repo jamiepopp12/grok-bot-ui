@@ -335,7 +335,7 @@ export function SettingsDialog({
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>
             <div className="update-readout" data-testid="update-status">
-              <p>Version {update?.currentVersion || "1.0.17"}</p>
+              <p>Version {update?.currentVersion || "1.0.18"}</p>
               <p data-testid="graphics-line">{graphics}</p>
               <p>Last check {formatCheckedAt(update?.checkedAt ?? "")}</p>
               <p>{update?.message || "Idle until the installed app checks."}</p>
