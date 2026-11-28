@@ -189,7 +189,7 @@ export function SettingsDialog({
                 <Label htmlFor="listen-timeout">Popp Bot listen timeout</Label>
                 <span className="text-sm text-white/70">{draft.listenSeconds <= 0 ? "Off" : `${draft.listenSeconds}s`}</span>
               </div>
-              <p className="setting-hint">Silence before Popp Bot waits for his name again. The call hang-up timer below is separate.</p>
+              <p className="setting-hint">Silence before Popp Bot waits for his name again. Speech and replies start it over. Say “go to sleep” to end it now. The call hang-up timer below is separate.</p>
               <Slider
                 id="listen-timeout"
                 className="mt-3"
@@ -198,7 +198,7 @@ export function SettingsDialog({
                 step={10}
                 value={[draft.listenSeconds]}
                 onValueChange={(value) => {
-                  const next = { ...draftRef.current, listenSeconds: value[0] ?? 30 };
+                  const next = { ...draftRef.current, listenSeconds: value[0] ?? 60 };
                   draftRef.current = next;
                   setDraft(next);
                 }}
@@ -280,7 +280,7 @@ export function SettingsDialog({
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>
             <div className="update-readout" data-testid="update-status">
-              <p>Version {update?.currentVersion || "1.0.12"}</p>
+              <p>Version {update?.currentVersion || "1.0.13"}</p>
               <p>Last check {formatCheckedAt(update?.checkedAt ?? "")}</p>
               <p>{update?.message || "Idle until the installed app checks."}</p>
             </div>

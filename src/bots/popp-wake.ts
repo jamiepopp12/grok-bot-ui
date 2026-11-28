@@ -1,7 +1,8 @@
 import { levenshtein, speechWords } from "../core/fuzzy";
 
 /** The name has to start inside this many words. */
-export const NAME_WINDOW = 5;
+/** The name can sit after a clipped onset. Five words dropped "Hello PopBot" in "roof, so that sucks. Hello PopBot." */
+export const NAME_WINDOW = 12;
 /** A name score at or above this wakes. */
 export const WAKE_SCORE = 0.82;
 /** Below a wake, but close enough to remember for a follow-up. */
@@ -79,12 +80,13 @@ function botLike(word: string, head: string): number {
 
 /** "popbot" and "popflop" are one token after Whisper drops the space. */
 function gluedPair(word: string): { score: number } | null {
-  for (const head of ["popp", "pop"]) {
+  if (word === "ohbot" || word === "obot") return { score: 0.86 };
+  for (const head of ["popp", "pop", "hot", "hop", "top", "pa"]) {
     if (!word.startsWith(head) || word.length <= head.length + 1) continue;
     const tail = word.slice(head.length);
     const second = botLike(tail, head);
     if (second <= 0) continue;
-    return { score: (popLike(head) + second) / 2 };
+    return { score: (Math.max(popLike(head), head === "pa" ? 0.9 : 0) + second) / 2 };
   }
   return null;
 }
@@ -120,6 +122,19 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW): WakeSco
         bestScore = next.score;
         bestEnd = next.end;
       }
+    }
+    if ((head === "oh" || head === "o") && i + 1 < words.length) {
+      const second = botLike(words[i + 1] ?? "", "pop");
+      if (second >= 0.9) {
+        const next = keep(bestScore, bestEnd, 0.86, i + 2);
+        bestScore = next.score;
+        bestEnd = next.end;
+      }
+    }
+    if ((head === "pop" || head === "popp") && words[i + 1] === head) {
+      const next = keep(bestScore, bestEnd, 0.86, i + 2);
+      bestScore = next.score;
+      bestEnd = next.end;
     }
     if (i + 1 >= words.length) continue;
     const first = popLike(head);

@@ -1,3 +1,10 @@
+/** Quiet time after speech before the segment closes. Was 900 ms through 1.0.12. */
+export const VAD_END_SILENCE_MS = 500;
+/** Audio kept from before the energy gate opens, so the first consonant is not cut off. */
+export const VAD_PRE_ROLL_MS = 360;
+/** Longest clip sent to Whisper. Was 20 s, which left a hallucinated segment transcribing. */
+export const VAD_MAX_SEGMENT_MS = 8_000;
+
 export type VadEvent =
   | { type: "start" }
   | { type: "partial"; segment: Float32Array }
@@ -10,6 +17,7 @@ export interface VadOptions {
   endSilenceMs?: number;
   maxSegmentMs?: number;
   partialEveryMs?: number;
+  preRollMs?: number;
   startMultiplier?: number;
   absoluteStart?: number;
 }
@@ -23,6 +31,7 @@ export class EnergyVad {
   private readonly frameMs: number;
   private readonly buffer: number[] = [];
   private speech: number[] = [];
+  private ring: number[] = [];
   private inSpeech = false;
   private voicedRun = 0;
   private silenceFrames = 0;
@@ -38,6 +47,7 @@ export class EnergyVad {
   reset(): void {
     this.buffer.length = 0;
     this.speech = [];
+    this.ring = [];
     this.inSpeech = false;
     this.voicedRun = 0;
     this.silenceFrames = 0;
@@ -62,23 +72,23 @@ export class EnergyVad {
     const rms = Math.sqrt(sum / frame.length);
     const threshold = Math.max(this.floor * (this.opts.startMultiplier ?? 4), this.opts.absoluteStart ?? 0.05);
     const voiced = rms >= threshold;
-    const endFrames = Math.max(1, Math.ceil((this.opts.endSilenceMs ?? 900) / this.frameMs));
+    const endFrames = Math.max(1, Math.ceil((this.opts.endSilenceMs ?? VAD_END_SILENCE_MS) / this.frameMs));
     const minSpeechMs = this.opts.minSpeechMs ?? 450;
-    const maxSegmentMs = this.opts.maxSegmentMs ?? 20_000;
+    const maxSegmentMs = this.opts.maxSegmentMs ?? VAD_MAX_SEGMENT_MS;
+    this.remember(frame);
 
     if (!this.inSpeech) {
       if (voiced) {
         this.voicedRun += 1;
         this.voicedMs += this.frameMs;
-        this.speech.push(...frame);
         if (this.voicedRun >= 3) {
           this.inSpeech = true;
           this.silenceFrames = 0;
+          this.speech = this.ring.slice();
           return { type: "start" };
         }
       } else {
         this.voicedRun = 0;
-        this.speech = [];
         this.voicedMs = 0;
         this.floor = this.floor * 0.95 + rms * 0.05;
       }
@@ -102,6 +112,7 @@ export class EnergyVad {
       this.voicedMs = 0;
       this.lastPartialMs = 0;
       this.speech = [];
+      this.ring = [];
       if (voicedMs < minSpeechMs) return null;
       return { type: "end", segment };
     }
@@ -111,5 +122,12 @@ export class EnergyVad {
       return { type: "partial", segment: Float32Array.from(this.speech) };
     }
     return null;
+  }
+
+  /** Last few hundred milliseconds, including the frames before the gate opened. */
+  private remember(frame: number[]): void {
+    const max = Math.max(this.frameSize, Math.round(this.opts.sampleRate * ((this.opts.preRollMs ?? VAD_PRE_ROLL_MS) / 1000)));
+    this.ring.push(...frame);
+    if (this.ring.length > max) this.ring.splice(0, this.ring.length - max);
   }
 }
