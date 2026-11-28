@@ -146,6 +146,61 @@ export function shouldHangUp(lastVoiceAt: number, now: number, timeoutSec: numbe
   return silenceRemainingMs(lastVoiceAt, now, timeoutSec) <= 0;
 }
 
+/** Ignore the room for this long after we start or end a call, so a greeting is not a new wake. */
+export const CALL_GUARD_MS = 2500;
+
+export function inCallGuard(startedAt: number, now: number, guard = CALL_GUARD_MS): boolean {
+  return startedAt > 0 && now - startedAt < guard;
+}
+
+const STRONG_TRANSFER = ["transfer to", "transfer me to", "switch to", "put me through to"];
+
+export interface FastPathPlan {
+  action: "commit" | "arm" | "none";
+  hangup: boolean;
+  botId: string;
+}
+
+function prefixRelation(words: string[], phrase: string): "none" | "partial" | "full" {
+  const targets = speechWords(phrase);
+  if (!words.length || !targets.length) return "none";
+  if (words.length < targets.length) {
+    return phraseAt(words, targets.slice(0, words.length).join(" ")) ? "partial" : "none";
+  }
+  return phraseAt(words, phrase) ? "full" : "none";
+}
+
+/**
+ * Decide from a partial transcript. A finished transfer or wake hangs up now.
+ * A prefix that is still being spoken only arms mute. There is no Grok Bot
+ * transfer API, so the desk hangs up and opens the next chat itself.
+ */
+export function fastPathFor(
+  transcript: string,
+  sensitivity: WakeSensitivity = "loose",
+  phrases: PhraseLists = defaultPhraseLists(),
+): FastPathPlan {
+  const none: FastPathPlan = { action: "none", hangup: false, botId: "" };
+  const heard = hearDesk(transcript, sensitivity, phrases);
+  if (heard.type === "end") return { action: "commit", hangup: true, botId: "" };
+  if (heard.type === "wake") return { action: "commit", hangup: true, botId: heard.bot.id };
+  const words = speechWords(transcript);
+  if (!words.length) return none;
+  for (const prefix of STRONG_TRANSFER) {
+    if (prefixRelation(words, prefix) === "full") return { action: "commit", hangup: true, botId: "" };
+  }
+  for (const prefix of phrases.transfer) {
+    if (prefixRelation(words, prefix) === "partial") return { action: "arm", hangup: false, botId: "" };
+  }
+  if (words.length === 1) {
+    for (const bot of BOTS) {
+      const parts = speechWords(bot.wakePhrase);
+      if (parts.length >= 2 && phraseAt(words, parts[0] ?? "")) return { action: "arm", hangup: false, botId: "" };
+    }
+  }
+  return none;
+}
+
 export function hangupCountdown(lastVoiceAt: number, now: number, timeoutSec: number, botSpeaking: boolean): number | null {
   if (botSpeaking) return null;
   const left = silenceRemainingMs(lastVoiceAt, now, timeoutSec);

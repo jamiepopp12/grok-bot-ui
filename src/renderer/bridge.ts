@@ -36,7 +36,13 @@ export interface DeskBridge {
     onToken: (token: string) => void,
   ): Promise<void>;
   cancelChat(): void;
-  speak(request: { text: string; voice: VoiceSettings; preference: TtsPreference }): Promise<SpeakResult>;
+  speak(request: {
+    text: string;
+    voice: VoiceSettings;
+    preference: TtsPreference;
+    voiceMode?: "popp" | "legacy";
+    pinnedVoice?: string;
+  }): Promise<SpeakResult>;
   cancelSpeak(): void;
   sttStatus(): Promise<{ sidecarReady: boolean; device: string }>;
   transcribeSidecar(pcmB64: string): Promise<{ ok: boolean; text: string; error?: string }>;
@@ -46,7 +52,11 @@ export interface DeskBridge {
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
   summonBot(url: string): Promise<{ ok: boolean; started: boolean; message: string }>;
   hangupCall(): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
-  learnUia(which: "call" | "hangup"): Promise<{ ok: boolean; button: { name: string; automationId: string; controlType: string; path: string[] } | null; message: string }>;
+  muteGrok(on: boolean): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
+  deliverMessage(url: string, text: string): Promise<{ ok: boolean; sent: boolean; message: string }>;
+  listVoices(): Promise<{ name: string; culture?: string; engine?: string }[]>;
+  reportActivity(activity: { callActive: boolean; idle: boolean }): Promise<void>;
+  learnUia(which: "call" | "hangup" | "composer" | "send"): Promise<{ ok: boolean; button: { name: string; automationId: string; controlType: string; path: string[] } | null; message: string }>;
   discoverUia(): Promise<{ ok: boolean; message: string }>;
   restoreWindow(): Promise<void>;
   snapHalf(side: "left" | "right", hint?: string): Promise<{ ok: boolean; moved: boolean }>;
@@ -62,7 +72,7 @@ export interface DeskBridge {
 }
 
 export interface UpdateStatus {
-  phase: "idle" | "checking" | "downloading" | "ready" | "none" | "error";
+  phase: "idle" | "checking" | "downloading" | "ready" | "installed" | "none" | "error";
   currentVersion: string;
   version: string;
   message: string;
@@ -167,6 +177,18 @@ const previewBridge: DeskBridge = {
   },
   async hangupCall() {
     return { ok: false, method: "fallback" as const };
+  },
+  async muteGrok() {
+    return { ok: false, method: "fallback" as const };
+  },
+  async deliverMessage() {
+    return { ok: false, sent: false, message: "Messages send from the installed app." };
+  },
+  async listVoices() {
+    return [];
+  },
+  async reportActivity() {
+    return;
   },
   async learnUia() {
     return { ok: false, button: null, message: "Button learning runs in the installed app on Windows." };

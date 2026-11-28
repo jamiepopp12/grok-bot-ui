@@ -108,10 +108,10 @@ export function Onboarding({
             <div className="space-y-5">
               <h2 className="font-display text-3xl">Sign in to Grok Bot</h2>
               <p className="text-sm leading-relaxed text-white/65">
-                Open Supreme Leader in the Grok Bot app and sign in once. The password stays there. This desk never stores it.
+                Open Popp bot in the Grok Bot app and sign in once. The password stays there. This desk never stores it.
               </p>
               <Button variant="ghost" onClick={() => void bridge.openGrokBot()}>
-                Open Supreme Leader
+                Open Popp bot
               </Button>
               <WakeTest phrase={character.wakePhrase} sensitivity={settings.wakeSensitivity} micId={settings.micDeviceId} />
               <Button size="lg" onClick={() => void finish()}>
@@ -143,7 +143,7 @@ function WakeTest({
     setListening(true);
     setVerdict("idle");
     setHeard("");
-    setNote("Listening… say Supreme Leader.");
+    setNote("Listening… say Popp bot.");
     const client = new WhisperClient(() => undefined);
     const mic = new MicLoop();
     try {

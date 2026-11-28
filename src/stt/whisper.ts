@@ -8,7 +8,7 @@ export const PACKAGED_WHISPER_MODEL = "Xenova/whisper-tiny.en";
  * so this build does not pass a prompt there. Passing `language` or `task`
  * throws on the English-only model.
  */
-export const WHISPER_HOTWORD = "Supreme Leader";
+export const WHISPER_HOTWORD = "Popp bot";
 
 export function isEnglishOnlyAsrModel(modelId: string): boolean {
   return /(?:^|[\\/])whisper-[^\\/]*\.en$/i.test(modelId);

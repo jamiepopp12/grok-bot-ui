@@ -8,6 +8,7 @@ import { synthesizeEleven } from "../core/elevenlabs";
 import { isAbortError, messageOf, redactSecrets } from "../core/errors";
 import { chooseTtsProvider } from "../core/providers";
 import { buildSapiSsml } from "../core/sapi";
+import { poppVoiceHints, selectPoppVoice, type InstalledVoice } from "../core/popp-voice";
 import { defaultSettings, parseSettings } from "../core/settings";
 import { applyVoicePerformance } from "../core/speech";
 import { NEW_BOT_TEMPLATE } from "../core/template";
@@ -22,7 +23,7 @@ import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
-import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, setupUpdates } from "./updates";
+import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
 
 const vault = new SecretVault();
 const chatJobs = new Map<string, AbortController>();
@@ -96,10 +97,10 @@ function seedSupremeLeader(): void {
   if (!fs.existsSync(editable) && fs.existsSync(bundledJson)) fs.copyFileSync(bundledJson, editable);
   const avatarDir = path.join(dir, "supreme-leader");
   fs.mkdirSync(avatarDir, { recursive: true });
-  const avatarDest = path.join(avatarDir, "avatar.png");
+  const avatarDest = path.join(avatarDir, "avatar.jpg");
   const avatarSrc = app.isPackaged
-    ? resource("characters", "supreme-leader", "avatar.png")
-    : path.join(app.getAppPath(), "assets", "characters", "supreme-leader", "avatar.png");
+    ? resource("characters", "supreme-leader", "avatar.jpg")
+    : path.join(app.getAppPath(), "assets", "characters", "supreme-leader", "avatar.jpg");
   if (!fs.existsSync(avatarDest) && fs.existsSync(avatarSrc)) fs.copyFileSync(avatarSrc, avatarDest);
 }
 
@@ -240,17 +241,75 @@ function appDeskPaths() {
   return { ...deskPaths(process.env), settingsFile: settingsPath() };
 }
 
+function promptLinkFor(chatUrl: string, text: string): string | null {
+  const target = summonTarget(chatUrl);
+  if (!target.ok) return null;
+  let id = "";
+  try {
+    id = new URL(target.url).searchParams.get("id") ?? "";
+  } catch {
+    return null;
+  }
+  if (!id) return null;
+  const single = text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 1000);
+  if (!single) return null;
+  return `grokbot://app/v1/prompt?id=${id}&text=${encodeURIComponent(single)}`;
+}
+
+async function runMessage(text: string): Promise<{ code: number; out: string }> {
+  if (process.platform !== "win32") return { code: 1, out: '{"ok":false,"method":"fallback","error":"not_windows"}' };
+  const settings = readSettings();
+  const learned = Buffer.from(
+    JSON.stringify({ composer: settings.learnedComposer, send: settings.learnedSend }),
+    "utf8",
+  ).toString("base64");
+  keepOverlayVisible();
+  const result = await runCapture(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      resource("windows", "uia-message.ps1"),
+      "-Text",
+      text,
+      "-BoxNames",
+      settings.messageBoxNames,
+      "-SendNames",
+      settings.sendButtonNames,
+      "-Learned",
+      learned,
+      "-LogFile",
+      uiaLogPath(),
+    ],
+    20000,
+  );
+  keepOverlayVisible();
+  return result;
+}
+
 function uiaLogPath(): string {
   const dir = path.join(app.getPath("userData"), "logs");
   fs.mkdirSync(dir, { recursive: true });
   return path.join(dir, "uia.log");
 }
 
-async function runUia(action: "discover" | "learn" | "invoke", which: "call" | "hangup"): Promise<{ code: number; out: string }> {
+async function runUia(
+  action: "discover" | "learn" | "invoke",
+  which: "call" | "hangup" | "mute" | "unmute",
+): Promise<{ code: number; out: string }> {
   if (process.platform !== "win32") return { code: 1, out: '{"ok":false,"method":"fallback","error":"not_windows"}' };
   const settings = readSettings();
-  const learned = which === "call" ? settings.learnedCall : settings.learnedHangup;
-  const names = which === "call" ? settings.callButtonNames : settings.hangupButtonNames;
+  const learned = which === "call" ? settings.learnedCall : which === "hangup" ? settings.learnedHangup : null;
+  const names =
+    which === "call"
+      ? settings.callButtonNames
+      : which === "hangup"
+        ? settings.hangupButtonNames
+        : which === "mute"
+          ? "Mute"
+          : "Unmute";
   const learnedArg = Buffer.from(JSON.stringify(learned ?? {}), "utf8").toString("base64");
   if (action === "invoke") keepOverlayVisible();
   const result = await runCapture(
@@ -409,23 +468,72 @@ async function transcribeSidecar(pcmB64: string): Promise<string> {
   });
 }
 
-async function speakSapi(ssml: string, hints: string[]): Promise<Buffer> {
+let voiceCache: InstalledVoice[] | null = null;
+
+async function installedVoices(script: string): Promise<InstalledVoice[]> {
+  if (voiceCache) return voiceCache;
+  if (process.platform !== "win32") return [];
+  const result = await runCapture(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-List"],
+    20000,
+  );
+  const parsed = lastJson(result.out);
+  const rows = Array.isArray(parsed?.voices) ? parsed.voices : [];
+  const voices: InstalledVoice[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as { name?: unknown; culture?: unknown; engine?: unknown };
+    if (typeof record.name !== "string" || !record.name) continue;
+    voices.push({
+      name: record.name,
+      culture: typeof record.culture === "string" ? record.culture : "",
+      engine: record.engine === "winrt" ? "winrt" : "sapi",
+    });
+  }
+  voiceCache = voices;
+  return voices;
+}
+
+async function speakSapi(ssml: string, hints: string[], mode: "legacy" | "popp", pinned: string): Promise<Buffer> {
   const wav = path.join(app.getPath("temp"), `desk-${Date.now()}.wav`);
   const script = resource("windows", "sapi-speak.ps1");
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      "powershell.exe",
-      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-WavPath", wav, "-Hints", hints.join("|")],
-      { windowsHide: true },
-    );
+  let voice = "";
+  let engine = "";
+  const hintList = mode === "popp" ? poppVoiceHints(pinned) : hints;
+  if (mode === "popp") {
+    const installed = await installedVoices(script);
+    if (installed.length) {
+      const pick = selectPoppVoice(installed, pinned);
+      voice = pick.name;
+      engine = pick.engine === "default" ? "" : pick.engine;
+      log(`offline voice selected name="${pick.name || "default"}" via=${pick.via} engine=${pick.engine} matched="${pick.matched}"`);
+    } else {
+      log("offline voice list empty; script tries the Popp bot order");
+    }
+  }
+  const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-WavPath", wav, "-Hints", hintList.join("|")];
+  if (voice) args.push("-Voice", voice);
+  if (engine) args.push("-Engine", engine);
+  const spoken = await new Promise<string>((resolve, reject) => {
+    const child = spawn("powershell.exe", args, { windowsHide: true });
     let err = "";
+    let out = "";
     child.stderr.on("data", (chunk: Buffer) => {
       err += chunk.toString("utf8");
     });
+    child.stdout.on("data", (chunk: Buffer) => {
+      out += chunk.toString("utf8");
+    });
     child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(err || "Windows voice failed."))));
+    child.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(err || "Windows voice failed."))));
     child.stdin.end(ssml);
   });
+  const used = spoken
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("VOICE:") || line.startsWith("ENGINE:"));
+  if (used.length) log(`offline voice used ${used.join(" ")}`);
   const bytes = fs.readFileSync(wav);
   fs.unlinkSync(wav);
   return bytes;
@@ -526,14 +634,68 @@ function registerIpc(): void {
     const invoked = invokeResult(ran.out);
     return { ok: invoked.ok, method: invoked.method };
   });
+  ipcMain.handle("grok:mute", async (_event, on: boolean) => {
+    const ran = await runUia("invoke", on ? "mute" : "unmute");
+    const invoked = invokeResult(ran.out);
+    log(`uia mute on=${Boolean(on)} ok=${invoked.ok} method=${invoked.method}`);
+    return { ok: invoked.ok, method: invoked.method };
+  });
+  ipcMain.handle("grok:deliver", async (_event, payload: { url?: string; text?: string }) => {
+    const target = summonTarget(String(payload?.url ?? ""));
+    const text = String(payload?.text ?? "").replace(/\s+/g, " ").trim();
+    if (!target.ok || !text) return { ok: false, sent: false, message: "Nothing to send." };
+    const logUia = (line: string) => {
+      try {
+        fs.appendFileSync(uiaLogPath(), `${new Date().toISOString()} ${line}\n`);
+      } catch {
+        // The desk log is optional.
+      }
+    };
+    try {
+      keepOverlayVisible();
+      logUia(`deliver open ${target.url}`);
+      await shell.openExternal(target.url);
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const ran = await runMessage(text);
+      logUia(`deliver uia ${ran.out.replace(/\s+/g, " ").slice(0, 400)}`);
+      const invoked = invokeResult(ran.out);
+      keepOverlayVisible();
+      if (invoked.ok) return { ok: true, sent: true, message: "" };
+      const prompt = promptLinkFor(target.url, text);
+      if (prompt) {
+        logUia("deliver fallback prompt link");
+        await shell.openExternal(prompt);
+        return { ok: true, sent: false, message: "Filled the composer. Send was not pressed." };
+      }
+      return { ok: false, sent: false, message: "Could not deliver the message." };
+    } catch (error) {
+      return { ok: false, sent: false, message: messageOf(error) };
+    }
+  });
+  ipcMain.handle("voices:list", async () => {
+    const script = resource("windows", "sapi-speak.ps1");
+    return installedVoices(script);
+  });
+  ipcMain.handle("updates:activity", (_event, payload: { callActive?: boolean; idle?: boolean }) => {
+    noteDeskActivity({ callActive: Boolean(payload?.callActive), idle: Boolean(payload?.idle) });
+    return currentUpdateStatus();
+  });
   ipcMain.handle("uia:learn", async (_event, which: string) => {
-    const kind = which === "hangup" ? "hangup" : "call";
-    const ran = await runUia("learn", kind);
+    const kind = which === "hangup" || which === "composer" || which === "send" ? which : "call";
+    const ran = await runUia("learn", kind === "hangup" ? "hangup" : "call");
     const parsed = parseUiaPayload(ran.out);
     const button = parseLearnedButton(parsed?.button);
     if (parsed?.ok === true && button && (button.name || button.automationId)) {
       const settings = readSettings();
-      writeSettings({ ...settings, ...(kind === "call" ? { learnedCall: button } : { learnedHangup: button }) });
+      const patch =
+        kind === "hangup"
+          ? { learnedHangup: button }
+          : kind === "composer"
+            ? { learnedComposer: button }
+            : kind === "send"
+              ? { learnedSend: button }
+              : { learnedCall: button };
+      writeSettings({ ...settings, ...patch });
       return { ok: true, button, message: `Saved ${button.name || button.automationId}.` };
     }
     return {
@@ -621,7 +783,14 @@ function registerIpc(): void {
     "speak",
     async (
       _event,
-      payload: { id: string; text: string; voice: VoiceSettings; preference: TtsPreference },
+      payload: {
+        id: string;
+        text: string;
+        voice: VoiceSettings;
+        preference: TtsPreference;
+        voiceMode?: "popp" | "legacy";
+        pinnedVoice?: string;
+      },
     ) => {
       const controller = new AbortController();
       speakJobs.set(payload.id, controller);
@@ -673,8 +842,14 @@ function registerIpc(): void {
             }
             if (provider === "offline") {
               if (process.platform !== "win32") return { browser: true, provider: "offline" };
-              const ssml = buildSapiSsml(payload.text, payload.voice.offlinePitch, payload.voice.offlineRate);
-              const bytes = await speakSapi(ssml, payload.voice.offlineVoiceHints ?? []);
+              const mode = payload.voiceMode === "popp" ? "popp" : "legacy";
+              const ssml = buildSapiSsml(
+                payload.text,
+                payload.voice.offlinePitch,
+                payload.voice.offlineRate,
+                mode === "popp" ? "en-GB" : "en-US",
+              );
+              const bytes = await speakSapi(ssml, payload.voice.offlineVoiceHints ?? [], mode, payload.pinnedVoice ?? "");
               return { audioBase64: bytes.toString("base64"), mime: "audio/wav", provider: "offline" };
             }
           } catch (error) {

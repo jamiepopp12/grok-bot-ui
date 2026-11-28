@@ -13,8 +13,8 @@ files:
 extraResources:
   - from: public/characters
     to: characters
-  - from: assets/characters/supreme-leader/avatar.png
-    to: characters/supreme-leader/avatar.png
+  - from: assets/characters/supreme-leader/avatar.jpg
+    to: characters/supreme-leader/avatar.jpg
   - from: windows
     to: windows
   - from: sidecar

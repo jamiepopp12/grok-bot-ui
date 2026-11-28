@@ -58,13 +58,13 @@ describe("character registry", () => {
     const wakeMap = JSON.parse(readFileSync(new URL("../bots/wake-map.json", import.meta.url), "utf8")) as {
       bots: { name: string; wakePhrase: string; chatUrl: string }[];
     };
-    expect(wakeMap.bots.map((bot) => bot.name)).toContain("Supreme Leader");
+    expect(wakeMap.bots.map((bot) => bot.name)).toContain("Popp bot");
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Homer");
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Comic Book Guy");
     expect(wakeMap.bots).toHaveLength(54);
-    expect(wakeMap.bots[0]?.wakePhrase).toBe("Supreme");
+    expect(wakeMap.bots[0]?.wakePhrase).toBe("Popp bot");
     expect(wakeMap.bots[0]?.chatUrl).toBe(SUPREME_APP_LINK);
-    expect(existsSync(new URL("../assets/characters/supreme-leader/avatar.png", import.meta.url))).toBe(true);
+    expect(existsSync(new URL("../assets/characters/supreme-leader/avatar.jpg", import.meta.url))).toBe(true);
     const desk = defaultSettings();
     expect(desk.wakeSensitivity).toBe("loose");
     expect(desk.polishTranscripts).toBe(false);

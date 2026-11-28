@@ -1,4 +1,4 @@
-import leader from "../../assets/characters/supreme-leader/avatar.png";
+import leader from "../../assets/characters/supreme-leader/avatar.jpg";
 import p_abe from "../../assets/characters/abe/avatar.jpg";
 import p_bart from "../../assets/characters/bart/avatar.jpg";
 import p_betsy from "../../assets/characters/betsy/avatar.jpg";

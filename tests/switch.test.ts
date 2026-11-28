@@ -85,7 +85,15 @@ describe("mid-call transfer", () => {
   });
 
   it("keeps the published phrase lists", () => {
-    expect(DEFAULT_TRANSFER_PHRASES).toEqual(["transfer to", "switch to", "call", "go to", "get me", "put me through to"]);
+    expect(DEFAULT_TRANSFER_PHRASES).toEqual([
+      "transfer to",
+      "transfer me to",
+      "switch to",
+      "call",
+      "go to",
+      "get me",
+      "put me through to",
+    ]);
     expect(DEFAULT_HANGUP_PHRASES).toEqual(["end call", "hang up", "end the call", "goodbye", "that's all"]);
   });
 });

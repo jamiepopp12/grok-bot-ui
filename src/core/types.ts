@@ -112,6 +112,18 @@ export interface Settings {
   learnedCall: { name: string; automationId: string; controlType: string; path: string[] } | null;
   /** Recorded when Jamie clicks Hang up once. */
   learnedHangup: { name: string; automationId: string; controlType: string; path: string[] } | null;
+  /** Empty uses the British Popp bot voice list. A name pins one installed voice. */
+  poppVoice: string;
+  /** Wet mix for the Popp bot robotic chain. 0 is dry. 0.12 is subtle. */
+  roboticEffect: number;
+  /** Speak "Sending to…" with local SAPI when no call is up. */
+  speakConfirmations: boolean;
+  /** Recorded when Jamie clicks the chat box once. */
+  learnedComposer: { name: string; automationId: string; controlType: string; path: string[] } | null;
+  /** Recorded when Jamie clicks Send once. */
+  learnedSend: { name: string; automationId: string; controlType: string; path: string[] } | null;
+  messageBoxNames: string;
+  sendButtonNames: string;
 }
 
 export const DEFAULT_MODEL = "grok-4.7";

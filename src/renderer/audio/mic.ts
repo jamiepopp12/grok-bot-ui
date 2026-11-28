@@ -1,5 +1,6 @@
 import { resampleLinear } from "../../audio/resample";
 import { EnergyVad } from "../../audio/vad";
+import { applyRoboticEffect } from "../../core/popp-voice";
 
 export class MicLoop {
   private context: AudioContext | null = null;
@@ -16,6 +17,7 @@ export class MicLoop {
     deviceId: string,
     handlers: {
       onSegment: (pcm: Float32Array) => void;
+      onPartial?: (pcm: Float32Array) => void;
       onLevel: (level: number) => void;
       onStart: () => void;
     },
@@ -63,6 +65,7 @@ export class MicLoop {
       const pcm = resampleLinear(frame, context.sampleRate, 16000);
       for (const event of this.vad.push(pcm)) {
         if (event.type === "start") handlers.onStart();
+        if (event.type === "partial") handlers.onPartial?.(event.segment);
         if (event.type === "end") handlers.onSegment(event.segment);
       }
     };
@@ -110,6 +113,7 @@ export async function playPcmBytes(
   onLevel: (level: number) => void,
   signal?: AbortSignal,
   sinkId?: string,
+  robotMix = 0,
 ): Promise<void> {
   const context = new AudioContext();
   if (sinkId && "setSinkId" in context) {
@@ -117,6 +121,12 @@ export async function playPcmBytes(
   }
   const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   const audio = await context.decodeAudioData(copy);
+  if (robotMix > 0) {
+    for (let channel = 0; channel < audio.numberOfChannels; channel++) {
+      const data = audio.getChannelData(channel);
+      data.set(applyRoboticEffect(data, audio.sampleRate, robotMix));
+    }
+  }
   const source = context.createBufferSource();
   source.buffer = audio;
   const analyser = context.createAnalyser();
