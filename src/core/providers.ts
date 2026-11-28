@@ -5,6 +5,17 @@ export interface TtsChoice {
   reason: string;
 }
 
+/** Popp Bot tries xAI only. Other preferences no longer fall through to Windows speech. */
+export function ttsProvidersToTry(input: {
+  preference: TtsPreference;
+  voiceMode?: "popp" | "legacy";
+}): Array<"xai" | "elevenlabs" | "offline"> {
+  if (input.voiceMode === "popp" || input.preference === "xai") return ["xai"];
+  if (input.preference === "elevenlabs") return ["elevenlabs", "xai"];
+  if (input.preference === "offline") return ["offline"];
+  return ["xai", "elevenlabs"];
+}
+
 export function chooseTtsProvider(input: {
   preference: TtsPreference;
   hasXaiKey: boolean;

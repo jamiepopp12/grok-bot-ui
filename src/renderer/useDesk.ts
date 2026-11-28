@@ -11,7 +11,7 @@ import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } f
 import { hangupCountdown, hearDesk, shouldHangUp, botSpeechDetectable, defaultPhraseLists, fastPathFor } from "../bots/calls";
 import { handoffSteps, POPP_BOT_ID, poppAddress } from "../bots/handoff";
 import { NEAR_MISS_MS, NEAR_SCORE, addressesAsleep, isSilenceHallucination, keepWhisperSegment, segmentIsQuiet, segmentRms } from "../bots/popp-wake";
-import { stepCallWatch, type CallWatch } from "../bots/call-watch";
+import { applyCallProbe, type CallWatch } from "../bots/call-watch";
 import { listenConfirm, shouldSleepListen, type ListenCommand } from "../bots/listen";
 import { phraseLines } from "../bots/phrases";
 import { addPhrase, freshPhraseBook, notePhraseUse, phraseConfirm, removeLatestPhrase, removePhrase, type PhraseBook, type PhraseCommand } from "../bots/personality";
@@ -22,7 +22,7 @@ import { audioHash, formatTurnTiming, type TurnMarks } from "../core/turn-timing
 import { bargeBeforeAudio, endsMidClause, mergeTranscripts, type TurnPiece } from "../audio/turn";
 import { recordWakeStat, wakeStatsLine, type WakeTune } from "../bots/popp-wake";
 import { cleanupRequest } from "../bots/supreme";
-import { botById, wantsGrokForward } from "../bots/desk-route";
+import { botById, transferOfferInReply, wantsGrokForward } from "../bots/desk-route";
 import { BOTS, type DeskBot } from "../bots/map";
 import { maySpeakConfirmation, queueOrSend, speakRepliesEnabled, type OutboundMessage } from "../bots/dictate";
 import { POPP_PITCH, POPP_RATE, POPP_TEST_LINE, POPP_XAI_SPEED, POPP_XAI_VOICE, playbackSink, poppTtsPreference, poppVoiceHints } from "../core/popp-voice";
@@ -126,6 +126,8 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
   const pendingListenRef = useRef<ListenCommand | null>(null);
   const pendingTalkRef = useRef("");
   const routedBotRef = useRef<DeskBot | null>(null);
+  const pendingTransferRef = useRef<{ id: string; name: string } | null>(null);
+  const handbackRef = useRef<(reason: string) => void>(() => undefined);
   const phaseAtRef = useRef(Date.now());
 
   useEffect(() => {
@@ -217,38 +219,20 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
     };
     const playOrFallback = async (
       spoken: { audioBase64?: string; provider?: string; error?: string },
-      offline: () => Promise<{ audioBase64?: string; provider?: string; error?: string }>,
       level: (value: number) => void,
       signal: AbortSignal | undefined,
-      text: string,
-      browserPitch: number,
-      browserRate: number,
     ) => {
       if (spoken.error) throw new Error(spoken.error);
-      const tryPlay = async (audioBase64: string | undefined) => {
-        if (!audioBase64) return false;
-        await playHeard(base64ToBytes(audioBase64), level, signal);
-        return true;
-      };
+      if (!spoken.audioBase64) {
+        bridge.deskLog("xAI speech did not play");
+        return;
+      }
       try {
-        if (await tryPlay(spoken.audioBase64)) return;
+        await playHeard(base64ToBytes(spoken.audioBase64), level, signal);
       } catch (error) {
         bridge.deskLog(`playback failed ${error instanceof Error ? error.message : "unknown"}`);
-        if (spoken.provider !== "offline") {
-          try {
-            const fallback = await offline();
-            if (fallback.audioBase64 && (await tryPlay(fallback.audioBase64))) return;
-          } catch (again) {
-            bridge.deskLog(`offline playback failed ${again instanceof Error ? again.message : "unknown"}`);
-          }
-        }
+        bridge.deskLog("xAI speech did not play");
       }
-      bridge.deskLog("xAI speech did not play");
-      void text;
-      void browserPitch;
-      void browserRate;
-      void level;
-      void signal;
     };
     const tts: TextToSpeech = {
       provider: "offline",
@@ -281,26 +265,8 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
           levelRef.current = value;
           opts?.onAmplitude?.(value);
         };
-        const voice = {
-          ...current.voice,
-          provider: preference,
-          xaiVoiceId: popp ? POPP_XAI_VOICE : botVoice.xaiVoiceId,
-          xaiSpeed: popp ? POPP_XAI_SPEED : botVoice.xaiSpeed,
-          useSpeechTags: popp ? false : botVoice.useSpeechTags,
-          offlinePitch: popp ? POPP_PITCH : botVoice.offlinePitch,
-          offlineRate: popp ? POPP_RATE : botVoice.offlineRate,
-          offlineVoiceHints: popp ? poppVoiceHints(settingsRef.current.poppVoice) : botVoice.offlineVoiceHints,
-        };
         if (!marksRef.current.firstByte) marksRef.current.firstByte = Date.now();
-        await playOrFallback(
-          result,
-          () => bridge.speak({ text, voice, preference: "offline", voiceMode: popp ? "popp" : "legacy", pinnedVoice: popp ? settingsRef.current.poppVoice : "" }),
-          level,
-          opts?.signal,
-          text,
-          popp ? POPP_PITCH : botVoice.offlinePitch,
-          popp ? POPP_RATE : botVoice.offlineRate,
-        );
+        await playOrFallback(result, level, opts?.signal);
       },
       begin(text, opts) {
         if (!marksRef.current.ttsRequest) marksRef.current.ttsRequest = Date.now();
@@ -333,15 +299,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
               levelRef.current = value;
               opts?.onAmplitude?.(value);
             };
-            await playOrFallback(
-              result,
-              () => bridge.speak({ text, voice, preference: "offline", voiceMode: popp ? "popp" : "legacy", pinnedVoice: popp ? settingsRef.current.poppVoice : "" }),
-              level,
-              opts?.signal,
-              text,
-              popp ? POPP_PITCH : botVoice.offlinePitch,
-              popp ? POPP_RATE : botVoice.offlineRate,
-            );
+            await playOrFallback(result, level, opts?.signal);
           };
         });
       },
@@ -375,30 +333,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
         const level = (value: number) => {
           levelRef.current = value;
         };
-        await playOrFallback(
-          spoken,
-          () =>
-            bridge.speak({
-              text,
-              voice: {
-                ...characterRef.current.voice,
-                xaiVoiceId: POPP_XAI_VOICE,
-                xaiSpeed: POPP_XAI_SPEED,
-                useSpeechTags: false,
-                offlinePitch: POPP_PITCH,
-                offlineRate: POPP_RATE,
-                offlineVoiceHints: poppVoiceHints(settingsRef.current.poppVoice),
-              },
-              preference: "offline",
-              voiceMode: "popp",
-              pinnedVoice: settingsRef.current.poppVoice,
-            }),
-          level,
-          undefined,
-          text,
-          POPP_PITCH,
-          POPP_RATE,
-        );
+        await playOrFallback(spoken, level, undefined);
       } finally {
         levelRef.current = 0;
         lineSpeakingRef.current = false;
@@ -408,6 +343,16 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       }
     };
     const openCall = async (bot: DeskBot) => {
+      if (bridge.isDesktop) {
+        const live = await bridge.callWatch();
+        if (live.state === "live") {
+          onCallRef.current = true;
+          setOnCall(true);
+          bridge.deskLog("desk transfer blocked call-live");
+          setHint("A call is already up.");
+          return;
+        }
+      }
       if (armedMuteRef.current) {
         armedMuteRef.current = false;
         void bridge.muteGrok(false);
@@ -459,6 +404,19 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       setWakeFlash(true);
       window.setTimeout(() => setWakeFlash(false), 700);
       void playEarcon();
+    };
+    handbackRef.current = (reason: string) => {
+      onCallRef.current = false;
+      setOnCall(false);
+      setHangupIn(null);
+      const home = poppBot();
+      activeBotRef.current = home;
+      setActiveBot(home);
+      bridge.deskLog(`call ended confirmed ${reason}`);
+      bridge.deskLog("handback");
+      markAwake();
+      void speakPopp("I'm back.");
+      bridge.deskLog("mic resumed");
     };
     const playEarcon = async () => {
       try {
@@ -631,31 +589,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
           voiceMode: "popp",
           pinnedVoice: settingsRef.current.poppVoice,
         });
-        const line = `Sending to ${item.botName}. ${item.text}`;
-        await playOrFallback(
-          spoken,
-          () =>
-            bridge.speak({
-              text: line,
-              voice: {
-                ...characterRef.current.voice,
-                xaiVoiceId: POPP_XAI_VOICE,
-                xaiSpeed: POPP_XAI_SPEED,
-                useSpeechTags: false,
-                offlinePitch: POPP_PITCH,
-                offlineRate: POPP_RATE,
-                offlineVoiceHints: poppVoiceHints(settingsRef.current.poppVoice),
-              },
-              preference: "offline",
-              voiceMode: "popp",
-              pinnedVoice: settingsRef.current.poppVoice,
-            }),
-          () => undefined,
-          undefined,
-          line,
-          POPP_PITCH,
-          POPP_RATE,
-        );
+        await playOrFallback(spoken, () => undefined, undefined);
       }
       const result = await bridge.deliverMessage(item.chatUrl, item.text);
       setHint(result.sent ? `Sent to ${item.botName}.` : result.message);
@@ -694,6 +628,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
         asleep: asleepRef.current,
         producingAudio: lineSpeakingRef.current || replyStartedRef.current,
         tune: wakeTuneRef.current,
+        pending: pendingTransferRef.current,
       });
       bridge.deskLog(`desk plan ${plan.type}`);
       if (plan.type === "ignore") return onCallRef.current ? "speech" : "nomatch";
@@ -703,8 +638,16 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
         void speakPopp("Yeah?");
         return "nomatch";
       }
+      if (plan.type === "confirm") {
+        markAwake();
+        pendingTransferRef.current = { id: plan.botId, name: plan.name };
+        bridge.deskLog(`desk transfer pending ${plan.botId}`);
+        void speakPopp(`Transfer you to ${plan.name}?`);
+        return "nomatch";
+      }
       if (plan.type === "transfer") {
         markAwake();
+        pendingTransferRef.current = null;
         routedBotRef.current = botById(plan.botId) ?? null;
         bridge.deskLog(`desk route intent=transfer chosen=${plan.botId}`);
         return routedBotRef.current ? "wake" : "nomatch";
@@ -802,6 +745,18 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
           void orch.submitText(question, { channel: "voice" }).then((turn) => {
             bridge.deskLog(`voice transcript ${JSON.stringify(question)}`);
             if (turn.assistantText) bridge.deskLog(`voice reply ${JSON.stringify(turn.spokenText || turn.assistantText)}`);
+            const offer = transferOfferInReply(turn.assistantText);
+            if (offer?.commit) {
+              pendingTransferRef.current = null;
+              const bot = botById(offer.id);
+              if (bot) {
+                bridge.deskLog(`desk transfer from reply chosen=${offer.id}`);
+                void switchTo(bot, turn.assistantText);
+              }
+            } else if (offer) {
+              pendingTransferRef.current = { id: offer.id, name: offer.name };
+              bridge.deskLog(`desk transfer pending ${offer.id}`);
+            }
             const used = notePhraseUse(phraseBookRef.current, turn.assistantText, Date.now());
             if (used !== phraseBookRef.current) {
               phraseBookRef.current = used;
@@ -1024,35 +979,34 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
   }, [muted, settings.micDeviceId]);
 
   useEffect(() => {
-    if (!onCall || !bridge.isDesktop) return;
+    if (!bridge.isDesktop) return;
     let watch: CallWatch = { sawLive: false, idleStreak: 0, startedAt: Date.now() };
     let stopped = false;
     const tick = async () => {
-      if (stopped || !onCallRef.current) return;
+      if (stopped) return;
       const probe = await bridge.callWatch();
-      if (stopped || !onCallRef.current) return;
-      const step = stepCallWatch(watch, probe.state, Date.now());
-      watch = step.state;
-      if (!step.ended) return;
-      onCallRef.current = false;
-      setOnCall(false);
-      setHangupIn(null);
-      const home = BOTS.find((item) => item.id === POPP_BOT_ID) ?? BOTS[0]!;
-      activeBotRef.current = home;
-      setActiveBot(home);
-      asleepRef.current = false;
-      setAsleep(false);
-      bridge.deskLog(`call ended ${step.reason}`);
-      setHint("Back with Popp Bot.");
-      void bridge.restoreWindow();
-      bridge.deskLog("desk focus self after call");
+      if (stopped) return;
+      const step = applyCallProbe(onCallRef.current, watch, probe.state, Date.now());
+      watch = step.watch;
+      if (step.event === "detected") {
+        onCallRef.current = true;
+        setOnCall(true);
+        bridge.deskLog("call detected source=hang-up");
+        return;
+      }
+      if (step.event === "ended") {
+        handbackRef.current(step.reason);
+        void bridge.restoreWindow();
+        bridge.deskLog("desk focus self after call");
+      }
     };
+    void tick();
     const timer = window.setInterval(() => void tick(), 3000);
     return () => {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [onCall, bridge]);
+  }, [bridge]);
 
   useEffect(() => {
     if (!onCall) {
@@ -1182,8 +1136,8 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       setPendingMessage(null);
       setHint("Message cancelled.");
     },
-    testVoice: (preview?: { poppVoice: string; roboticEffect: number }) => {
-      const pin = preview?.poppVoice ?? settingsRef.current.poppVoice;
+    testVoice: (preview?: { roboticEffect: number }) => {
+      const pin = settingsRef.current.poppVoice;
       const robot = preview?.roboticEffect ?? settingsRef.current.roboticEffect;
       void (async () => {
         const spoken = await bridge.speak({
@@ -1235,8 +1189,15 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
     submit: (text: string) => {
       setError(null);
       voiceChannelRef.current = false;
-      const plan = planUtterance(text, { onCall: onCallRef.current, asleep: false });
+      const plan = planUtterance(text, { onCall: onCallRef.current, asleep: false, pending: pendingTransferRef.current });
+      if (plan.type === "confirm") {
+        pendingTransferRef.current = { id: plan.botId, name: plan.name };
+        bridge.deskLog(`desk transfer pending ${plan.botId}`);
+        void speakLineRef.current(`Transfer you to ${plan.name}?`);
+        return;
+      }
       if (plan.type === "transfer") {
+        pendingTransferRef.current = null;
         const bot = botById(plan.botId);
         if (bot) {
           bridge.deskLog(`desk route intent=transfer typed chosen=${plan.botId}`);

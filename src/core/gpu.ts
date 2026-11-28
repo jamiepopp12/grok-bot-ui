@@ -19,8 +19,13 @@ export interface GpuBasicInfo {
 
 const WATCH = ["gpu_compositing", "webgl", "rasterization", "video_decode"] as const;
 
-/** Chromium asked for the high-performance GPU. Windows can still override that per app. */
+/** Chromium flags for the discrete GPU. Windows Graphics settings are left alone. */
 export const GPU_SWITCH = "force_high_performance_gpu";
+export const GPU_FLAGS = [GPU_SWITCH, "ignore-gpu-blocklist"] as const;
+
+export function applyGpuFlags(append: (flag: string) => void): void {
+  for (const flag of GPU_FLAGS) append(flag);
+}
 
 export function describeGpu(features: GpuFeatureStatus, info: GpuBasicInfo): { line: string; software: boolean; detail: string } {
   const renderer = info.auxAttributes?.glRenderer || activeDevice(info) || "unknown";

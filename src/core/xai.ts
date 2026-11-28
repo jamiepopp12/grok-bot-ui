@@ -164,6 +164,14 @@ export async function synthesizeXaiSpeech(input: {
 }
 
 /**
+ * 128 kb/s MP3 at 24 kHz uses 384-byte frames of 576 samples.
+ * 135552 bytes is 353 frames, 8.472 seconds. That size is the whole xAI body.
+ */
+export function mp3SecondsAt128k(bytes: number): number {
+  return (bytes / 384) * (576 / 24000);
+}
+
+/**
  * File transcription. Only a VAD speech clip is posted. Silence stays on this PC.
  * https://docs.x.ai/developers/model-capabilities/audio/speech-to-text
  * Streaming alternative, not used here: wss://api.x.ai/v1/stt

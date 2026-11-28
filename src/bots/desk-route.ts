@@ -158,17 +158,37 @@ function commandWords(words: string[]): string[] {
   return words.slice(i);
 }
 
-function intentRest(words: string[], prefixes: string[]): string[] | null {
-  const start = commandWords(words);
+function restAfterPrefix(words: string[], prefixes: string[], minWords: number): string[] | null {
   for (const prefix of prefixes) {
     const target = speechWords(prefix);
-    if (!target.length || start.length < target.length) continue;
-    if (phraseScore(start.slice(0, target.length), target) < 0.99) continue;
-    let rest = start.slice(target.length);
+    if (target.length < minWords || words.length < target.length) continue;
+    if (phraseScore(words.slice(0, target.length), target) < 0.99) continue;
+    let rest = words.slice(target.length);
     if (rest[0] === "a" || rest[0] === "the") rest = rest.slice(1);
     return rest;
   }
   return null;
+}
+
+function intentRest(words: string[], prefixes: string[]): string[] | null {
+  const headed = restAfterPrefix(commandWords(words), prefixes, 1);
+  if (headed) return headed;
+  for (let i = 1; i < words.length; i++) {
+    const hit = restAfterPrefix(words.slice(i), prefixes, 2);
+    if (hit && hit.length) return hit;
+  }
+  return null;
+}
+
+/** The model offered or announced a transfer. A question waits for yes. */
+export function transferOfferInReply(text: string): { id: string; name: string; commit: boolean } | null {
+  const line = text.toLowerCase();
+  const asking = /shall i|should i|want me to|do you want/.test(line);
+  const committing = /transferring you|i(?:'| a)?m transferring|i will transfer|i'll transfer/.test(line);
+  if (!asking && !committing) return null;
+  const best = rankBots(speechWords(text), bundledRoster())[0];
+  if (!best || best.score < CONFIRM_SCORE) return null;
+  return { id: best.id, name: best.name, commit: committing && !asking };
 }
 
 const SHOW_GROK = ["open chat", "show grok bot", "show grok", "open grok bot", "open grok", "show the chat", "open the chat"];

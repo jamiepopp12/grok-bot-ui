@@ -183,7 +183,7 @@ describe("Popp Bot voice", () => {
     expect(deskStatus({ micReady: true, muted: false, wakeFlash: true })).toEqual({ tone: "wake", label: "Online" });
     expect(POPP_TEST_LINE).toContain("Jamie");
     expect(poppTtsPreference(true)).toBe("xai");
-    expect(poppTtsPreference(false)).toBe("offline");
+    expect(poppTtsPreference(false)).toBe("xai");
     expect(VOICE_VOLUME_DEFAULT).toBe(2);
     expect(defaultSettings().voiceVolume).toBe(2);
     const quiet = new Float32Array(8).fill(0.2);

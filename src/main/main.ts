@@ -6,7 +6,7 @@ import { collectJsonEntries, loadRegistry } from "../core/characters";
 import { testElevenKey } from "../core/elevenlabs";
 import { synthesizeEleven } from "../core/elevenlabs";
 import { isAbortError, messageOf, redactSecrets } from "../core/errors";
-import { chooseTtsProvider } from "../core/providers";
+import { chooseTtsProvider, ttsProvidersToTry } from "../core/providers";
 import { buildSapiSsml } from "../core/sapi";
 import { poppVoiceHints, selectPoppVoice, type InstalledVoice } from "../core/popp-voice";
 import { focusTarget } from "../core/window-policy";
@@ -28,8 +28,8 @@ import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
-import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, migrateSpeech1017, shouldReplacePersona, withBye } from "./persona-migrate";
-import { describeGpu, GPU_SWITCH, type GpuBasicInfo, type GpuFeatureStatus } from "../core/gpu";
+import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, migrateSpeech1017, migrateVoice1019, shouldReplacePersona, withBye } from "./persona-migrate";
+import { applyGpuFlags, describeGpu, type GpuBasicInfo, type GpuFeatureStatus } from "../core/gpu";
 import { s16leToWav } from "../core/wav";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
 
@@ -49,7 +49,7 @@ app.setName("Grok Bot UI");
 app.setAppUserModelId("com.jamiepopp.grokui");
 // Folder name stays so an in-place upgrade keeps the saved key and settings.
 app.setPath("userData", path.join(app.getPath("appData"), "Grok UI"));
-app.commandLine.appendSwitch(GPU_SWITCH);
+applyGpuFlags((flag) => app.commandLine.appendSwitch(flag));
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -84,6 +84,9 @@ function readSettings(): Settings {
       listenForced60?: unknown;
       speechEngine1017?: unknown;
       sttBackend?: unknown;
+      voiceLocked1019?: unknown;
+      ttsProvider?: unknown;
+      poppVoice?: unknown;
       transferPhrases?: unknown;
     };
     let migrated = raw;
@@ -110,6 +113,11 @@ function readSettings(): Settings {
     const speech = migrateSpeech1017(migrated as { speechEngine1017?: unknown });
     if (speech.changed) {
       migrated = { ...migrated, sttBackend: speech.sttBackend, speechEngine1017: true };
+      changed = true;
+    }
+    const voice = migrateVoice1019(migrated as { voiceLocked1019?: unknown });
+    if (voice.changed) {
+      migrated = { ...migrated, ttsProvider: voice.ttsProvider, poppVoice: voice.poppVoice, voiceLocked1019: true };
       changed = true;
     }
     if (raw.listenSeconds === undefined) changed = true;
@@ -759,6 +767,19 @@ function voiceStatus() {
   };
 }
 
+async function readCallWatch(): Promise<{ ok: boolean; window: boolean; state: "live" | "idle" | "unknown"; names: string[] }> {
+  if (process.platform !== "win32") return { ok: false, window: false, state: "unknown", names: [] };
+  const ran = await runCapture(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "uia-call.ps1"), "-Action", "watch", "-LogFile", uiaLogPath()],
+    8000,
+  );
+  const parsed = lastJson(ran.out);
+  const names = Array.isArray(parsed?.names) ? parsed.names.filter((name): name is string => typeof name === "string") : [];
+  const state = parsed?.state === "live" || parsed?.state === "idle" ? parsed.state : "unknown";
+  return { ok: parsed?.ok === true, window: parsed?.window === true, state, names };
+}
+
 function registerIpc(): void {
   ipcMain.on("desk:log", (_event, line: string) => log(String(line ?? "").slice(0, 500)));
   ipcMain.handle("settings:get", () => readSettings());
@@ -897,21 +918,15 @@ function registerIpc(): void {
       return { ok: false, message };
     }
   });
-  ipcMain.handle("grok:callWatch", async () => {
-    if (process.platform !== "win32") return { ok: false, window: false, state: "unknown" as const, names: [] as string[] };
-    const ran = await runCapture(
-      "powershell.exe",
-      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "uia-call.ps1"), "-Action", "watch", "-LogFile", uiaLogPath()],
-      8000,
-    );
-    const parsed = lastJson(ran.out);
-    const names = Array.isArray(parsed?.names) ? parsed.names.filter((name): name is string => typeof name === "string") : [];
-    const state = parsed?.state === "live" || parsed?.state === "idle" ? parsed.state : "unknown";
-    return { ok: parsed?.ok === true, window: parsed?.window === true, state, names };
-  });
+  ipcMain.handle("grok:callWatch", async () => readCallWatch());
   ipcMain.handle("grok:summon", async (_event, url: string) => {
     const target = summonTarget(String(url ?? ""));
     if (!target.ok) return { ok: false, started: false, message: "That is not a Grok Bot chat link." };
+    const live = await readCallWatch();
+    if (live.state === "live") {
+      log("uia call skipped already-live");
+      return { ok: true, started: false, message: "A call is already up." };
+    }
     try {
       keepOverlayVisible();
       await shell.openExternal(target.url);
@@ -1098,21 +1113,15 @@ function registerIpc(): void {
       speakJobs.set(payload.id, controller);
       try {
         const status = await vault.status();
-        const chain: Array<"xai" | "elevenlabs" | "offline"> =
-          payload.preference === "offline"
-            ? ["offline"]
-            : payload.preference === "elevenlabs"
-              ? ["elevenlabs", "xai", "offline"]
-              : payload.preference === "xai"
-                ? ["xai", "offline"]
-                : ["xai", "elevenlabs", "offline"];
+        const chain = ttsProvidersToTry({ preference: payload.preference, voiceMode: payload.voiceMode });
         const chosen = chooseTtsProvider({
-          preference: payload.preference,
+          preference: payload.voiceMode === "popp" ? "xai" : payload.preference,
           hasXaiKey: status.xai,
           hasElevenKey: status.elevenlabs,
           hasElevenVoice: Boolean(payload.voice.elevenLabsVoiceId),
         });
-        log(`speak via ${chosen.provider}`);
+        log(`speak via ${payload.voiceMode === "popp" ? "xai" : chosen.provider}`);
+        if (payload.voiceMode === "popp" && !status.xai) log("speak xai skipped no key");
         for (const provider of chain) {
           if (controller.signal.aborted) throw new Error("cancelled");
           try {
