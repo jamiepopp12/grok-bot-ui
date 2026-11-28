@@ -17,6 +17,7 @@ import { SecretVault } from "./secrets";
 import { summonTarget } from "../bots/switcher";
 import { SUPREME_APP_LINK } from "../bots/supreme";
 import { halfLayout } from "../core/layout";
+import { overlayEffect } from "../core/window-policy";
 import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
@@ -152,6 +153,12 @@ function createWindow(): void {
   });
 }
 
+function keepOverlayVisible(): void {
+  const effect = overlayEffect("switch");
+  if (!win || effect.minimize || effect.move || effect.resize || effect.hide) return;
+  if (effect.alwaysOnTop) win.setAlwaysOnTop(true, "floating");
+}
+
 function restoreOverlay(): void {
   if (!win) return;
   if (win.isMinimized()) win.restore();
@@ -245,12 +252,7 @@ async function runUia(action: "discover" | "learn" | "invoke", which: "call" | "
   const learned = which === "call" ? settings.learnedCall : settings.learnedHangup;
   const names = which === "call" ? settings.callButtonNames : settings.hangupButtonNames;
   const learnedArg = Buffer.from(JSON.stringify(learned ?? {}), "utf8").toString("base64");
-  const hide = action === "invoke" && Boolean(win && !win.isMinimized());
-  if (hide && win) {
-    if (win.isFullScreen()) win.setFullScreen(false);
-    win.setAlwaysOnTop(false);
-    win.minimize();
-  }
+  if (action === "invoke") keepOverlayVisible();
   const result = await runCapture(
     "powershell.exe",
     [
@@ -272,7 +274,7 @@ async function runUia(action: "discover" | "learn" | "invoke", which: "call" | "
     ],
     action === "learn" ? 25000 : 15000,
   );
-  if (hide) restoreOverlay();
+  if (action === "invoke") keepOverlayVisible();
   const summary = result.out
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -507,11 +509,12 @@ function registerIpc(): void {
     const target = summonTarget(String(url ?? ""));
     if (!target.ok) return { ok: false, started: false, message: "That is not a Grok Bot chat link." };
     try {
+      keepOverlayVisible();
       await shell.openExternal(target.url);
       await new Promise((resolve) => setTimeout(resolve, 900));
       const ran = await runUia("invoke", "call");
       const invoked = invokeResult(ran.out);
-      restoreOverlay();
+      keepOverlayVisible();
       if (invoked.ok) return { ok: true, started: true, message: "" };
       return { ok: true, started: false, message: "Tap Call in Grok Bot." };
     } catch (error) {

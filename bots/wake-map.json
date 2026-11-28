@@ -5,7 +5,7 @@
       "name": "Supreme Leader",
       "wakePhrase": "Supreme",
       "aliases": [],
-      "wakeThreshold": 0.7,
+      "wakeThreshold": 0.84,
       "chatUrl": "grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8",
       "accent": "#3ddcff",
       "accentSecondary": "#2f6bff",
@@ -15,7 +15,628 @@
         "useSpeechTags": true,
         "offlinePitch": 1.48,
         "offlineRate": 1.12,
-        "offlineVoiceHints": ["Microsoft Aria", "Microsoft Zira", "Microsoft David"]
+        "offlineVoiceHints": [
+          "Microsoft Aria",
+          "Microsoft Zira",
+          "Microsoft David"
+        ]
+      }
+    },
+    {
+      "id": "homer",
+      "name": "Homer",
+      "wakePhrase": "Homer",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=1e382b82-463c-467a-b2e0-54dbab110077",
+      "accent": "#e85d4c",
+      "accentSecondary": "#90be6d",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "mickey",
+      "name": "Mickey",
+      "wakePhrase": "Mickey",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=0b185507-8194-413a-9e41-848761adf7e6",
+      "accent": "#f0a202",
+      "accentSecondary": "#f9844a",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "ned",
+      "name": "Ned",
+      "wakePhrase": "Ned",
+      "aliases": [
+        "Flanders"
+      ],
+      "wakeThreshold": 0.92,
+      "chatUrl": "grokbot://app/v1/agent?id=0f7269a0-77cc-4a70-ba37-53bebd4e963f",
+      "accent": "#2a9d8f",
+      "accentSecondary": "#577590",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "lionel",
+      "name": "Lionel",
+      "wakePhrase": "Lionel",
+      "aliases": [
+        "Hutz"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=11ca31ff-5319-4a85-b181-1cb94830c4c8",
+      "accent": "#c77dff",
+      "accentSecondary": "#43aa8b",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "hibbert",
+      "name": "Hibbert",
+      "wakePhrase": "Hibbert",
+      "aliases": [
+        "Doctor",
+        "Julius"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=227d6960-74ef-45dd-8df2-ce6a6709fd7a",
+      "accent": "#ff6b9d",
+      "accentSecondary": "#b5179e",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "lovejoy",
+      "name": "Lovejoy",
+      "wakePhrase": "Lovejoy",
+      "aliases": [
+        "Reverend",
+        "Timothy"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=2930163b-e83d-439f-808d-ed7f8e022a4a",
+      "accent": "#4cc9f0",
+      "accentSecondary": "#4895ef",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "smithers",
+      "name": "Smithers",
+      "wakePhrase": "Smithers",
+      "aliases": [
+        "Waylon"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=357dbe4b-6eda-4495-b56c-e100b88f6075",
+      "accent": "#f4d35e",
+      "accentSecondary": "#fb5607",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "apu",
+      "name": "Apu",
+      "wakePhrase": "Apu",
+      "aliases": [],
+      "wakeThreshold": 0.92,
+      "chatUrl": "grokbot://app/v1/agent?id=3bbb2786-60af-4893-b905-c39baa1e2932",
+      "accent": "#90be6d",
+      "accentSecondary": "#06d6a0",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "moe",
+      "name": "Moe",
+      "wakePhrase": "Moe",
+      "aliases": [],
+      "wakeThreshold": 0.92,
+      "chatUrl": "grokbot://app/v1/agent?id=4744f0f7-b788-4c84-8b9d-e7b5163e2883",
+      "accent": "#f9844a",
+      "accentSecondary": "#8338ec",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "lisa",
+      "name": "Lisa",
+      "wakePhrase": "Lisa",
+      "aliases": [],
+      "wakeThreshold": 0.92,
+      "chatUrl": "grokbot://app/v1/agent?id=52dabf84-8bcb-4528-9eac-624cad2cb2ed",
+      "accent": "#577590",
+      "accentSecondary": "#ef476f",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "frink",
+      "name": "Frink",
+      "wakePhrase": "Frink",
+      "aliases": [
+        "Professor"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=57d18542-6077-44e0-ad82-e317a00ac8f2",
+      "accent": "#43aa8b",
+      "accentSecondary": "#ffd166",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "martin",
+      "name": "Martin",
+      "wakePhrase": "Martin",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=5a729a63-9e30-406b-bc69-1eb97b5bd4f0",
+      "accent": "#b5179e",
+      "accentSecondary": "#118ab2",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "quimby",
+      "name": "Quimby",
+      "wakePhrase": "Quimby",
+      "aliases": [
+        "Mayor"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=600cfca4-339e-4d55-93aa-ef9ae26b47d9",
+      "accent": "#4895ef",
+      "accentSecondary": "#e9c46a",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "maggie",
+      "name": "Maggie",
+      "wakePhrase": "Maggie",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=64422569-a679-4476-9d4d-d91ff362157c",
+      "accent": "#fb5607",
+      "accentSecondary": "#9b5de5",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "willie",
+      "name": "Willie",
+      "wakePhrase": "Willie",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=68ed899b-a9c9-4ff1-ba9b-435bbfa1384b",
+      "accent": "#06d6a0",
+      "accentSecondary": "#f72585",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "carl",
+      "name": "Carl",
+      "wakePhrase": "Carl",
+      "aliases": [
+        "Lenny"
+      ],
+      "wakeThreshold": 0.92,
+      "chatUrl": "grokbot://app/v1/agent?id=73e0a4bc-bf9a-4d14-87f9-27b1fc8aa5c0",
+      "accent": "#8338ec",
+      "accentSecondary": "#3a86ff",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "marge",
+      "name": "Marge",
+      "wakePhrase": "Marge",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=78f97792-ef32-48c5-887b-cfcd82a6e721",
+      "accent": "#ef476f",
+      "accentSecondary": "#2ec4b6",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "betsy",
+      "name": "Betsy",
+      "wakePhrase": "Betsy",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=7ea7f30b-bfe1-4752-a375-b5c3f70d679a",
+      "accent": "#ffd166",
+      "accentSecondary": "#e76f51",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "duffman",
+      "name": "Duffman",
+      "wakePhrase": "Duffman",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=823bcf1b-9970-4fa0-8e59-4b411f52506b",
+      "accent": "#118ab2",
+      "accentSecondary": "#8ac926",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "otto",
+      "name": "Otto",
+      "wakePhrase": "Otto",
+      "aliases": [],
+      "wakeThreshold": 0.92,
+      "chatUrl": "grokbot://app/v1/agent?id=8304946d-2471-45d5-a7a8-d85852fbe973",
+      "accent": "#e9c46a",
+      "accentSecondary": "#ff9f1c",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "abe",
+      "name": "Abe",
+      "wakePhrase": "Abe",
+      "aliases": [
+        "Grampa"
+      ],
+      "wakeThreshold": 0.92,
+      "chatUrl": "grokbot://app/v1/agent?id=83bd6eda-7c3b-49a4-9ee4-7700b8069c03",
+      "accent": "#9b5de5",
+      "accentSecondary": "#1982c4",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "kirk",
+      "name": "Kirk",
+      "wakePhrase": "Kirk",
+      "aliases": [],
+      "wakeThreshold": 0.92,
+      "chatUrl": "grokbot://app/v1/agent?id=88659a56-e2cc-423b-8223-bf73e4a21760",
+      "accent": "#f72585",
+      "accentSecondary": "#e85d4c",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "skinner",
+      "name": "Skinner",
+      "wakePhrase": "Skinner",
+      "aliases": [
+        "Seymour"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=9100826f-a881-46c4-a1bf-0b46a7bda022",
+      "accent": "#3a86ff",
+      "accentSecondary": "#f0a202",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "bart",
+      "name": "Bart",
+      "wakePhrase": "Bart",
+      "aliases": [],
+      "wakeThreshold": 0.92,
+      "chatUrl": "grokbot://app/v1/agent?id=9d2ca716-08bf-414c-b32f-b37321b8d467",
+      "accent": "#2ec4b6",
+      "accentSecondary": "#2a9d8f",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "patty",
+      "name": "Patty",
+      "wakePhrase": "Patty",
+      "aliases": [
+        "Selma"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=a17caeea-2d26-4b90-a942-65d15bb2e54f",
+      "accent": "#e76f51",
+      "accentSecondary": "#c77dff",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "troy",
+      "name": "Troy",
+      "wakePhrase": "Troy",
+      "aliases": [
+        "McClure"
+      ],
+      "wakeThreshold": 0.92,
+      "chatUrl": "grokbot://app/v1/agent?id=adc8ffa2-4d54-429b-9497-b168b246a0f9",
+      "accent": "#8ac926",
+      "accentSecondary": "#ff6b9d",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "luigi",
+      "name": "Luigi",
+      "wakePhrase": "Luigi",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=b7492884-4918-436d-966b-59fecb493369",
+      "accent": "#ff9f1c",
+      "accentSecondary": "#4cc9f0",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "comic-book-guy",
+      "name": "Comic Book Guy",
+      "wakePhrase": "Comic",
+      "aliases": [
+        "Comic Book Guy",
+        "Comic Book"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=9beac483-4f43-4513-8cb2-5e61deee9f9c",
+      "accent": "#1982c4",
+      "accentSecondary": "#f4d35e",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 1.0,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
       }
     }
   ]

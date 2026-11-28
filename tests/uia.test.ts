@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultSettings } from "../src/core/settings";
 import { invokeResult, parseUiaPayload, splitButtonNames } from "../src/core/uia";
-import { hearDesk, isEndCommand } from "../src/bots/calls";
+import { hearDesk } from "../src/bots/calls";
 
 describe("call buttons", () => {
   it("splits configured names and parses a helper result", () => {
@@ -24,8 +24,8 @@ describe("call buttons", () => {
   it("treats a first name as the wake word and keeps end standalone", () => {
     expect(hearDesk("supreme", "loose").type).toBe("wake");
     expect(hearDesk("the supreme court is in session", "loose").type).toBe("none");
-    expect(isEndCommand("uh stop")).toBe(true);
-    expect(isEndCommand("stop by the store")).toBe(false);
-    expect(hearDesk("end", "loose").type).toBe("end");
+    expect(hearDesk("uh stop", "normal").type).toBe("none");
+    expect(hearDesk("can you stop that", "normal").type).toBe("none");
+    expect(hearDesk("end call", "normal").type).toBe("end");
   });
 });

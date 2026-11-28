@@ -133,6 +133,32 @@ const SUPREME_LOOSE = new Set(["dream", "dreem", "seem", "seeme"]);
 const LEADER_CLOSE = new Set(["leader", "leeder", "lider", "leadr"]);
 const LEADER_LOOSE = new Set(["lead", "leed"]);
 
+export function speechWords(input: string): string[] {
+  return collapseSplits(normalizeSpeech(input).split(" ").filter(Boolean));
+}
+
+/** Score a phrase against the start of words. Short words must be nearly exact. */
+export function phraseAt(words: string[], phrase: string): { score: number; length: number } | null {
+  const targets = speechWords(phrase);
+  if (!targets.length || words.length < targets.length) return null;
+  let sum = 0;
+  for (let i = 0; i < targets.length; i++) {
+    const score = wordScore(words[i]!, targets[i]!);
+    const minimum = targets[i]!.length <= 4 ? 0.92 : 0.84;
+    if (score === null || score < minimum) return null;
+    sum += score;
+  }
+  return { score: sum / targets.length, length: targets.length };
+}
+
+export function utteranceEqualsPhrase(transcript: string, phrase: string): boolean {
+  const fillers = new Set(["uh", "um", "er", "ah"]);
+  const words = speechWords(transcript).filter((word) => !fillers.has(word));
+  const targets = speechWords(phrase);
+  if (!words.length || words.length !== targets.length) return false;
+  return phraseAt(words, targets.join(" ")) !== null;
+}
+
 function collapseSplits(words: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < words.length; i++) {
@@ -173,7 +199,7 @@ function secondPart(word: string, sensitivity: WakeSensitivity): number {
  * and in the last three words. Loose (the default) accepts the Whisper
  * mishears Jamie actually gets. Strict stays with a close spelling.
  */
-/** First-name wake. "Supreme" stays fuzzy, and "supreme court" does not count. Other names must sit at the start, not mid-sentence. */
+/** First-name wake. The name is the first word, after one filler at most. Short names stay strict so "more" is not Moe. */
 export function matchLooseName(
   transcript: string,
   name: string,
@@ -181,25 +207,23 @@ export function matchLooseName(
 ): { matched: boolean; score: number } {
   const target = normalizeSpeech(name);
   if (!target) return { matched: false, score: 0 };
+  const words = collapseSplits(normalizeSpeech(transcript).split(" ").filter(Boolean));
+  if (!words.length) return { matched: false, score: 0 };
+  let idx = 0;
+  if (FILLERS.has(words[0]!) && words.length > 1) idx = 1;
+  const token = words[idx];
+  if (!token) return { matched: false, score: 0 };
   if (target === "supreme") {
-    const words = collapseSplits(normalizeSpeech(transcript).split(" ").filter(Boolean));
-    for (let i = 0; i < words.length && i < 3; i++) {
-      let idx = i;
-      if (FILLERS.has(words[idx]!) && idx + 1 < words.length) idx += 1;
-      if (idx > 1) continue;
-      const token = words[idx];
-      if (!token) continue;
-      const next = words[idx + 1];
-      if (next === "court" || next === "reader") continue;
-      const score = firstPart(token, sensitivity);
-      if (score > 0) return { matched: true, score };
-    }
-    return { matched: false, score: 0 };
+    const next = words[idx + 1];
+    if (next === "court" || next === "reader") return { matched: false, score: 0 };
+    const score = firstPart(token, sensitivity);
+    return score > 0 ? { matched: true, score } : { matched: false, score: 0 };
   }
-  const threshold = sensitivity === "strict" ? 0.9 : sensitivity === "normal" ? 0.8 : 0.7;
-  const scored = scoreWakePhrase(transcript, name, threshold);
-  if (!scored.matched || scored.startWord > 1) return { matched: false, score: scored.score };
-  return { matched: true, score: scored.score };
+  const scored = wordScore(token, target);
+  if (scored === null) return { matched: false, score: 0 };
+  const threshold =
+    target.length <= 4 ? 0.92 : sensitivity === "strict" ? 0.9 : sensitivity === "normal" ? 0.84 : 0.78;
+  return { matched: scored >= threshold, score: scored };
 }
 
 export function matchWake(

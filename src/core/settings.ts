@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { stripSecretFields } from "./errors";
+import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "../bots/phrases";
 import { DEFAULT_CALL_NAMES, DEFAULT_HANGUP_NAMES } from "./uia";
 import { DEFAULT_MODEL, type Settings, type WakeSensitivity } from "./types";
 
@@ -24,6 +25,8 @@ const settingsSchema = z.object({
   silenceSeconds: z.number().int().min(10).max(120).default(30),
   callButtonNames: z.string().default(DEFAULT_CALL_NAMES),
   hangupButtonNames: z.string().default(DEFAULT_HANGUP_NAMES),
+  transferPhrases: z.string().default(DEFAULT_TRANSFER_PHRASES.join("\n")),
+  hangupPhrases: z.string().default(DEFAULT_HANGUP_PHRASES.join("\n")),
   learnedCall: z
     .object({
       name: z.string().default(""),

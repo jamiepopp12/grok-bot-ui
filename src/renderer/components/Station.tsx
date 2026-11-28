@@ -13,14 +13,16 @@ import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 import { listAudioDevices } from "../audio/mic";
 import type { UpdateStatus } from "../bridge";
-import type { DeskBot } from "../../bots/map";
+import { BOTS, type DeskBot } from "../../bots/map";
 import { SUPREME_APP_LINK } from "../../bots/supreme";
+import { monogramUrl } from "../monogram";
 import { AvatarStage } from "./AvatarStage";
 import leaderAvatar from "../../../assets/characters/supreme-leader/avatar.png";
 
-const AVATARS: Record<string, string> = {
-  "supreme-leader": leaderAvatar,
-};
+function faceFor(bot: DeskBot): string {
+  if (bot.id === "supreme-leader") return leaderAvatar;
+  return monogramUrl(bot.wakePhrase || bot.name, bot.accent);
+}
 
 const STATUS: Record<Phase, string> = {
   idle: "Listening for “Supreme Leader”",
@@ -41,7 +43,8 @@ export function LiveStation({
   onSettings: (settings: Settings) => void;
 }) {
   const desk = useDesk(character, settings);
-  const face = AVATARS[desk.activeBot.id] ?? leaderAvatar;
+  const face = faceFor(desk.activeBot);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
@@ -80,6 +83,8 @@ export function LiveStation({
         exchange={desk.exchange}
         fullscreen={fullscreen}
         callLabel={desk.callLabel}
+        onSwitch={() => setPickerOpen(true)}
+        onHangUp={() => desk.hangUp()}
         hint={desk.hint}
         hangupIn={desk.hangupIn}
         showComposer={false}
@@ -111,6 +116,14 @@ export function LiveStation({
         onSettings={onSettings}
         onChanged={() => void desk.refreshSecrets()}
         onClear={desk.clear}
+      />
+      <BotPicker
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        onPick={(bot) => {
+          setPickerOpen(false);
+          desk.switchToBot(bot);
+        }}
       />
     </>
   );
@@ -182,6 +195,8 @@ function DeskView({
   exchange,
   fullscreen,
   callLabel = "Idle — say a name",
+  onSwitch,
+  onHangUp,
   hint = null,
   hangupIn = null,
   showComposer = true,
@@ -210,6 +225,8 @@ function DeskView({
   exchange: { raw: string; cleaned: string } | null;
   fullscreen: boolean;
   callLabel?: string;
+  onSwitch?: () => void;
+  onHangUp?: () => void;
   hint?: string | null;
   hangupIn?: number | null;
   showComposer?: boolean;
@@ -256,6 +273,16 @@ function DeskView({
             {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
             {muted ? "Room muted" : "Mute room"}
           </Button>
+          {onSwitch ? (
+            <Button variant="ghost" data-testid="switch-bot" onClick={onSwitch}>
+              Switch
+            </Button>
+          ) : null}
+          {onHangUp ? (
+            <Button variant="ghost" data-testid="hang-up" onClick={onHangUp}>
+              Hang up
+            </Button>
+          ) : null}
           <Button variant="ghost" data-testid="minimize" onClick={() => onWindow("minimize")}>
             Minimize
           </Button>
@@ -291,7 +318,7 @@ function DeskView({
 
       <section className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 pt-2 pb-6">
         <p className="text-[11px] tracking-[0.38em] text-white/45 uppercase">{character.tagline}</p>
-        <h1 className="font-display mt-2 text-center text-4xl leading-none text-[#f4f7fb] sm:text-6xl">{character.name}</h1>
+        <h1 className="font-display mt-2 text-center text-4xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
         <div className="mt-2 grid w-full flex-1 grid-cols-1 items-center gap-6 lg:grid-cols-[minmax(260px,440px)_minmax(0,1fr)]">
           <AvatarStage name={bot.name} src={avatarSrc} phase={phase} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} />
           <div className="glass flex h-[min(52dvh,560px)] min-h-[240px] min-w-0 flex-col overflow-hidden rounded-3xl">
@@ -616,6 +643,26 @@ function SettingsDialog({
                 onValueChange={(value) => save({ ...draft, silenceSeconds: value[0] ?? 30 })}
               />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="transfer-phrases">Transfer phrases</Label>
+              <Textarea
+                id="transfer-phrases"
+                rows={6}
+                value={draft.transferPhrases}
+                onChange={(event) => save({ ...draft, transferPhrases: event.target.value })}
+              />
+              <p className="text-sm text-white/60">One prefix per line. The bot name can follow it anywhere in the sentence.</p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="hangup-phrases">Hang-up phrases</Label>
+              <Textarea
+                id="hangup-phrases"
+                rows={5}
+                value={draft.hangupPhrases}
+                onChange={(event) => save({ ...draft, hangupPhrases: event.target.value })}
+              />
+              <p className="text-sm text-white/60">The whole sentence must be one of these. Save keeps the list.</p>
+            </div>
             <p className="text-sm text-white/70">
               The desk presses Call and Hang up in Grok Bot. If a button has a different name, type it here, or click Learn and then click that button once.
             </p>
@@ -703,7 +750,7 @@ function SettingsDialog({
             <div className="flex items-center justify-between gap-4">
               <div>
                 <p className="text-[10px] tracking-[0.22em] text-white/45 uppercase">Installed</p>
-                <p className="font-display text-2xl leading-none">{appVersion || "1.0.3"}</p>
+                <p className="font-display text-2xl leading-none">{appVersion || "1.0.4"}</p>
               </div>
               <Button
                 type="button"
@@ -774,7 +821,7 @@ function ShotChat({
     <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4" data-testid="transcript">
       {messages.length === 0 && !draft ? (
         <p className="px-2 py-8 text-center text-sm leading-6 text-white/50">
-          Say Supreme Leader, then the request. It is cleaned and placed in his Grok Bot chat.
+          Say a name, or “transfer to Homer”. “end call”, “hang up”, “end the call”, “goodbye”, or “that's all” hangs up.
         </p>
       ) : null}
       {messages.map((message, index) => (
@@ -796,6 +843,52 @@ function ShotChat({
         </article>
       ) : null}
     </div>
+  );
+}
+
+function BotPicker({
+  open,
+  onOpenChange,
+  onPick,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onPick: (bot: DeskBot) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const bots = BOTS.filter((bot) => {
+    if (!needle) return true;
+    return [bot.name, bot.wakePhrase, ...bot.aliases].some((value) => value.toLowerCase().includes(needle));
+  });
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="settings-sheet" style={{ ["--accent" as string]: "#3ddcff" }}>
+        <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">Switch</p>
+        <DialogTitle className="mt-1">Choose a bot</DialogTitle>
+        <DialogDescription>Same transfer as saying the name: hang up, open that chat, press Call.</DialogDescription>
+        <div className="mt-4 space-y-3">
+          <Input value={query} placeholder="Search" aria-label="Search bots" onChange={(event) => setQuery(event.target.value)} />
+          <div className="max-h-[50dvh] space-y-2 overflow-y-auto">
+            {bots.map((bot) => (
+              <button
+                key={bot.id}
+                type="button"
+                data-testid={`pick-${bot.id}`}
+                className="flex w-full items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-left hover:bg-white/10"
+                onClick={() => onPick(bot)}
+              >
+                <img src={faceFor(bot)} alt="" className="h-10 w-10 rounded-full object-cover" />
+                <span>
+                  <span className="block text-sm text-white">{bot.name}</span>
+                  <span className="block text-xs text-white/50">{bot.wakePhrase}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

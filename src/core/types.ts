@@ -104,6 +104,10 @@ export interface Settings {
   callButtonNames: string;
   /** Comma-separated accessible names for Hang up. */
   hangupButtonNames: string;
+  /** One transfer prefix per line. The name may follow it anywhere in the sentence. */
+  transferPhrases: string;
+  /** One hang-up phrase per line. The whole utterance must match. */
+  hangupPhrases: string;
   /** Recorded when Jamie clicks the Call button once. */
   learnedCall: { name: string; automationId: string; controlType: string; path: string[] } | null;
   /** Recorded when Jamie clicks Hang up once. */

@@ -1,6 +1,6 @@
 # Grok Bot UI
 
-A personal voice desk for Jamie Popp. It listens for **Supreme Leader**, cleans what was said, and opens that chat in the Grok Bot desktop app.
+A personal voice desk for Jamie Popp. Saying a teammate's name, or a transfer phrase, hangs up the current Grok Bot call, opens that bot's chat, and presses Call. The overlay stays in its split-screen place.
 
 This copy is for Jamie's machine. The Supreme Leader bot id and portrait are part of the app and are public in this repository. The xAI key is typed in the app and stored on the PC. It is not in this repository.
 
@@ -10,7 +10,32 @@ This copy is for Jamie's machine. The Supreme Leader bot id and portrait are par
 2. Run it. It does not need administrator rights. It installs for your user and adds **Grok Bot UI** to the desktop and the Start menu.
 3. Paste an xAI key, then sign in to Grok Bot once.
 
-Sign-in opens `grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8` in the installed Grok Bot app. A request opens the matching `grokbot://app/v1/prompt` link, which fills the composer. There is no web page for this chat, and the desk does not read the reply back, so it does not speak that reply.
+Sign-in opens `grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8` in the installed Grok Bot app. The desk does not type a prompt into the chat.
+
+## Saying a name
+
+A bare name works only as the first word: `Homer`, `Supreme`, `Comic`.
+
+These prefixes work anywhere in the sentence. The name after them can be the wake phrase or an alias:
+
+- transfer to
+- switch to
+- call
+- go to
+- get me
+- put me through to
+
+Examples: `transfer to Comic Book Guy`, `switch to Homer`, `put me through to Flanders`.
+
+A hang-up is the whole sentence, not a word in the middle of talk:
+
+- end call
+- hang up
+- end the call
+- goodbye
+- that's all
+
+`stop` and `end` by themselves do not hang up. Silence still does, after the number of seconds in Settings. Settings can edit both phrase lists. Switch opens the same transfer as the voice phrase, and Hang up is on the overlay. Neither one minimizes or moves the windows.
 
 ## Updates
 

@@ -1,0 +1,96 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { planCallChange, planPick } from "../src/bots/calls";
+import { botForTranscript } from "../src/bots/map";
+import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "../src/bots/phrases";
+import { overlayEffect } from "../src/core/window-policy";
+
+const homerUrl = "grokbot://app/v1/agent?id=1e382b82-463c-467a-b2e0-54dbab110077";
+const comicUrl = "grokbot://app/v1/agent?id=9beac483-4f43-4513-8cb2-5e61deee9f9c";
+
+describe("mid-call transfer", () => {
+  it("switches from Supreme to Homer and does not touch the windows", () => {
+    const voice = planCallChange("supreme-leader", "Homer", "normal");
+    const phrased = planCallChange("supreme-leader", "switch to Homer", "normal");
+    const picked = planPick("supreme-leader", botForTranscript("Homer", { wakeSensitivity: "normal" })!);
+    for (const plan of [voice, phrased, picked]) {
+      expect(plan.kind).toBe("switch");
+      expect(plan.hangup).toBe(true);
+      expect(plan.pressCall).toBe(true);
+      expect(plan.url).toBe(homerUrl);
+      expect(plan.botId).toBe("homer");
+      expect(plan.botName).toBe("Homer");
+      expect(plan.pill).toBe("On call with Homer");
+      expect(plan.minimizeOverlay).toBe(false);
+      expect(plan.hideOverlay).toBe(false);
+      expect(plan.moveOrResize).toBe(false);
+    }
+  });
+
+  it("accepts transfer phrases anywhere and keeps a bare name at the start", () => {
+    expect(planCallChange("supreme-leader", "transfer to Comic Book Guy").botId).toBe("comic-book-guy");
+    expect(planCallChange("supreme-leader", "please transfer to Comic Book Guy now").url).toBe(comicUrl);
+    expect(planCallChange("supreme-leader", "can you get me Ned").botId).toBe("ned");
+    expect(planCallChange("supreme-leader", "put me through to Flanders").botId).toBe("ned");
+    expect(planCallChange(null, "Homer").hangup).toBe(false);
+    expect(planCallChange("supreme-leader", "I like Homer").kind).toBe("none");
+    expect(planCallChange("supreme-leader", "hey homer what is the type").kind).toBe("none");
+  });
+
+  it("hangs up only on a whole hang-up line", () => {
+    expect(planCallChange("homer", "end call").kind).toBe("end");
+    expect(planCallChange("homer", "hang up").kind).toBe("end");
+    expect(planCallChange("homer", "end the call").kind).toBe("end");
+    expect(planCallChange("homer", "goodbye").kind).toBe("end");
+    expect(planCallChange("homer", "that's all").kind).toBe("end");
+    expect(planCallChange("homer", "can you stop that").kind).toBe("none");
+    expect(planCallChange("homer", "end").kind).toBe("none");
+    expect(planCallChange("homer", "stop").kind).toBe("none");
+    expect(planCallChange("homer", "end call").pressCall).toBe(false);
+    expect(planCallChange("homer", "end call").hangup).toBe(true);
+  });
+
+  it("does not treat common words as short names", () => {
+    const settings = { wakeSensitivity: "normal" as const };
+    for (const word of ["more", "car", "able", "auto", "call", "all"]) {
+      expect(botForTranscript(word, settings)).toBeNull();
+    }
+    expect(botForTranscript("Moe", settings)?.id).toBe("moe");
+    expect(botForTranscript("Abe", settings)?.id).toBe("abe");
+    expect(botForTranscript("Carl", settings)?.id).toBe("carl");
+    expect(botForTranscript("Otto", settings)?.id).toBe("otto");
+  });
+
+  it("keeps the published phrase lists", () => {
+    expect(DEFAULT_TRANSFER_PHRASES).toEqual(["transfer to", "switch to", "call", "go to", "get me", "put me through to"]);
+    expect(DEFAULT_HANGUP_PHRASES).toEqual(["end call", "hang up", "end the call", "goodbye", "that's all"]);
+  });
+});
+
+describe("split screen stays put", () => {
+  it("does not minimize or move the overlay for a call gesture", () => {
+    for (const gesture of ["switch", "start", "hangup", "timeout"] as const) {
+      const effect = overlayEffect(gesture);
+      expect(effect.minimize).toBe(false);
+      expect(effect.hide).toBe(false);
+      expect(effect.move).toBe(false);
+      expect(effect.resize).toBe(false);
+      expect(effect.focusOverlay).toBe(false);
+    }
+    expect(overlayEffect("manual-minimize").minimize).toBe(true);
+  });
+
+  it("the call path in main no longer minimizes or restores the overlay", () => {
+    const main = readFileSync(new URL("../src/main/main.ts", import.meta.url), "utf8");
+    const uia = main.slice(main.indexOf("async function runUia"), main.indexOf("function lastJson"));
+    const summon = main.slice(main.indexOf('ipcMain.handle("grok:summon"'), main.indexOf('ipcMain.handle("grok:hangup"'));
+    expect(uia).not.toContain("minimize(");
+    expect(uia).not.toContain("setBounds");
+    expect(uia).not.toContain("restoreOverlay");
+    expect(summon).not.toContain("minimize(");
+    expect(summon).not.toContain("restoreOverlay");
+    expect(summon).not.toContain("setBounds");
+    const desk = readFileSync(new URL("../src/renderer/useDesk.ts", import.meta.url), "utf8");
+    expect(desk).not.toContain("restoreWindow");
+  });
+});

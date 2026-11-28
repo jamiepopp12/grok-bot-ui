@@ -8,7 +8,8 @@ import { encodeInt16 } from "../core/pcm";
 import { chooseSttBackend, chooseTtsProvider } from "../core/providers";
 import { Session } from "../core/session";
 import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } from "../core/types";
-import { hangupCountdown, hearDesk, shouldHangUp, botSpeechDetectable } from "../bots/calls";
+import { hangupCountdown, hearDesk, shouldHangUp, botSpeechDetectable, defaultPhraseLists } from "../bots/calls";
+import { phraseLines } from "../bots/phrases";
 import { cleanupRequest } from "../bots/supreme";
 import { BOTS, type DeskBot } from "../bots/map";
 import { playHangupChime } from "./audio/chime";
@@ -60,6 +61,10 @@ export function useDesk(character: Character, settings: Settings) {
   const [hint, setHint] = useState<string | null>(null);
   const [hangupIn, setHangupIn] = useState<number | null>(null);
   const onCallRef = useRef(false);
+  const actionsRef = useRef<{ switchTo: (bot: DeskBot) => void; hangUp: () => void }>({
+    switchTo: () => undefined,
+    hangUp: () => undefined,
+  });
   const lastVoiceRef = useRef(0);
   const [exchange, setExchange] = useState<{ raw: string; cleaned: string } | null>(null);
 
@@ -149,14 +154,18 @@ export function useDesk(character: Character, settings: Settings) {
       }
     };
     const finishCall = async (reason: "command" | "silence") => {
-      if (!onCallRef.current && reason === "command") return;
+      if (!onCallRef.current && reason === "silence") return;
+      const wasOn = onCallRef.current;
       onCallRef.current = false;
       setOnCall(false);
       setHangupIn(null);
-      void playHangupChime();
+      if (wasOn) void playHangupChime();
       const ended = await bridge.hangupCall();
       setHint(ended.ok ? "Call ended." : "Tap Hang up in Grok Bot.");
-      void bridge.restoreWindow();
+    };
+    actionsRef.current = {
+      switchTo: (bot) => void switchTo(bot, bot.wakePhrase),
+      hangUp: () => void finishCall("command"),
     };
     const orch = new Orchestrator(
       character,
@@ -166,15 +175,22 @@ export function useDesk(character: Character, settings: Settings) {
       tts,
       settings.wakeThreshold ?? character.wakeThreshold,
     );
+    const heardNow = (transcript: string) => {
+      const lists = defaultPhraseLists();
+      return hearDesk(transcript, settingsRef.current.wakeSensitivity, {
+        transfer: phraseLines(settingsRef.current.transferPhrases, lists.transfer),
+        hangup: phraseLines(settingsRef.current.hangupPhrases, lists.hangup),
+      });
+    };
     orch.setSpotter((transcript) => {
-      const heard = hearDesk(transcript, settingsRef.current.wakeSensitivity);
-      if (heard.type === "end") return onCallRef.current ? "end" : "nomatch";
+      const heard = heardNow(transcript);
+      if (heard.type === "end") return "end";
       if (heard.type === "wake") return "wake";
       return onCallRef.current ? "speech" : "nomatch";
     });
     const stop = orch.on((event) => {
       if (event.type === "wake") {
-        const heard = hearDesk(event.transcript, settingsRef.current.wakeSensitivity);
+        const heard = heardNow(event.transcript);
         if (heard.type === "wake") void switchTo(heard.bot, event.transcript);
       } else if (event.type === "end") {
         if (onCallRef.current) void finishCall("command");
@@ -298,7 +314,6 @@ export function useDesk(character: Character, settings: Settings) {
         setOnCall(false);
         setHangupIn(null);
         void playHangupChime();
-        void bridge.restoreWindow();
         void bridge.hangupCall().then((ended) => {
           setHint(ended.ok ? "Call ended." : "Tap Hang up in Grok Bot.");
         });
@@ -331,6 +346,8 @@ export function useDesk(character: Character, settings: Settings) {
     hint,
     hangupIn,
     callLabel: onCall ? `On call with ${activeBot.name}` : "Idle — say a name",
+    switchToBot: (bot: DeskBot) => actionsRef.current.switchTo(bot),
+    hangUp: () => actionsRef.current.hangUp(),
     exchange,
     preview: !bridge.isDesktop,
     dismissError: () => setError(null),
