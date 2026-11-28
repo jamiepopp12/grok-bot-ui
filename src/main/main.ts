@@ -490,6 +490,7 @@ function ensureSidecar(): Promise<void> {
         ...process.env,
         GROK_UI_WHISPER_MODEL: process.env.GROK_UI_WHISPER_MODEL?.trim() || "small.en",
         GROK_UI_WHISPER_PROMPT: sidecarPrompt(),
+        HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
       },
     });
     sidecar = child;

@@ -10,7 +10,7 @@ import { Session } from "../core/session";
 import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } from "../core/types";
 import { hangupCountdown, hearDesk, planCallChange, shouldHangUp, botSpeechDetectable, defaultPhraseLists, fastPathFor, inCallGuard } from "../bots/calls";
 import { handoffSteps, POPP_BOT_ID, poppAddress, shouldAskPopp } from "../bots/handoff";
-import { NEAR_MISS_MS, NEAR_SCORE, addressesAsleep, isSilenceHallucination, segmentIsQuiet, segmentRms } from "../bots/popp-wake";
+import { NEAR_MISS_MS, NEAR_SCORE, addressesAsleep, isSilenceHallucination, keepWhisperSegment, segmentIsQuiet, segmentRms } from "../bots/popp-wake";
 import { stepCallWatch, type CallWatch } from "../bots/call-watch";
 import { listenConfirm, parseListenCommand, shouldSleepListen, type ListenCommand } from "../bots/listen";
 import { phraseLines } from "../bots/phrases";
@@ -128,6 +128,10 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
           const result = await bridge.transcribeSidecar(bytesToBase64(audio));
           if (result.ok) {
             bridge.deskLog(`desk timing transcribe=${Date.now() - started} via=sidecar`);
+            if (!keepWhisperSegment({ text: result.text })) {
+              bridge.deskLog(`debug drop hallucination ${JSON.stringify(result.text)}`);
+              return "";
+            }
             return result.text;
           }
           bridge.deskLog(`desk timing sidecar-failed ms=${Date.now() - started} ${result.error ?? ""}`);

@@ -19,6 +19,12 @@ import site
 import sys
 from pathlib import Path
 
+os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+
+# Match src/bots/popp-wake.ts keepWhisperSegment.
+NO_SPEECH_MAX = 0.6
+AVG_LOGPROB_MIN = -1.0
+
 
 def emit(payload: dict) -> None:
     sys.stdout.write(json.dumps(payload) + "\n")
@@ -124,7 +130,16 @@ def main() -> None:
                 condition_on_previous_text=False,
                 initial_prompt=prompt,
             )
-            text = " ".join(segment.text.strip() for segment in segments).strip()
+            kept = []
+            for segment in segments:
+                if segment.no_speech_prob > NO_SPEECH_MAX:
+                    continue
+                if segment.avg_logprob < AVG_LOGPROB_MIN:
+                    continue
+                piece = segment.text.strip()
+                if piece:
+                    kept.append(piece)
+            text = " ".join(kept).strip()
             emit({"id": req.get("id"), "ok": True, "text": text})
         except Exception as exc:  # noqa: BLE001
             emit({"id": req.get("id"), "ok": False, "error": str(exc)})

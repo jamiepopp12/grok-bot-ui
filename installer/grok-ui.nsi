@@ -60,6 +60,15 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\Uninstall.lnk"
   RMDir "$SMPROGRAMS\${APPNAME}"
+  ; Install copies files in place and does not remove $INSTDIR, so an update
+  ; leaves sidecar-venv alone. Uninstall must not delete it either.
+  IfFileExists "$INSTDIR\sidecar-venv\Scripts\python.exe" 0 grok_wipe
+    Rename "$INSTDIR\sidecar-venv" "$TEMP\GrokUI-sidecar-venv"
+  grok_wipe:
   RMDir /r "$INSTDIR"
+  IfFileExists "$TEMP\GrokUI-sidecar-venv\Scripts\python.exe" 0 grok_done
+    CreateDirectory "$INSTDIR"
+    Rename "$TEMP\GrokUI-sidecar-venv" "$INSTDIR\sidecar-venv"
+  grok_done:
   DeleteRegKey HKCU "${REGKEY}"
 SectionEnd
