@@ -219,11 +219,9 @@ export function matchLooseName(
     const score = firstPart(token, sensitivity);
     return score > 0 ? { matched: true, score } : { matched: false, score: 0 };
   }
-  const scored = wordScore(token, target);
-  if (scored === null) return { matched: false, score: 0 };
-  const threshold =
-    target.length <= 4 ? 0.92 : sensitivity === "strict" ? 0.9 : sensitivity === "normal" ? 0.84 : 0.78;
-  return { matched: scored >= threshold, score: scored };
+  const hit = phraseAt(words.slice(idx), name);
+  if (!hit) return { matched: false, score: 0 };
+  return { matched: true, score: hit.score };
 }
 
 export function matchWake(

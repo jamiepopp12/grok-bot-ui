@@ -61,6 +61,29 @@ describe("mid-call transfer", () => {
     expect(botForTranscript("Otto", settings)?.id).toBe("otto");
   });
 
+  it("keeps new short names exact and leaves plain Popp unmatched", () => {
+    const settings = { wakeSensitivity: "normal" as const };
+    expect(botForTranscript("Popp", settings)).toBeNull();
+    expect(botForTranscript("Popp Consulting", settings)?.id).toBe("popp-consulting");
+    expect(botForTranscript("Popp Industries", settings)?.id).toBe("popp-industries");
+    expect(botForTranscript("Custom Creations", settings)?.id).toBe("popp-custom");
+    expect(botForTranscript("Custom", settings)).toBeNull();
+    expect(botForTranscript("Industries", settings)?.id).toBe("popp-industries");
+    expect(botForTranscript("Day", settings)).toBeNull();
+    expect(botForTranscript("Jesus", settings)).toBeNull();
+    expect(botForTranscript("Cad", settings)).toBeNull();
+    expect(botForTranscript("BJ", settings)?.id).toBe("bj");
+    expect(botForTranscript("be", settings)).toBeNull();
+    expect(botForTranscript("Bob", settings)?.id).toBe("sideshow-bob");
+    expect(botForTranscript("job", settings)).toBeNull();
+    expect(botForTranscript("Kent", settings)?.id).toBe("kent");
+    expect(botForTranscript("Grim", settings)?.id).toBe("grim-reaper");
+    expect(botForTranscript("Edna", settings)?.id).toBe("edna");
+    expect(botForTranscript("Hoover", settings)?.id).toBe("elizabeth");
+    expect(planCallChange("supreme-leader", "transfer to Popp").kind).toBe("none");
+    expect(planCallChange("supreme-leader", "transfer to Popp Consulting").botId).toBe("popp-consulting");
+  });
+
   it("keeps the published phrase lists", () => {
     expect(DEFAULT_TRANSFER_PHRASES).toEqual(["transfer to", "switch to", "call", "go to", "get me", "put me through to"]);
     expect(DEFAULT_HANGUP_PHRASES).toEqual(["end call", "hang up", "end the call", "goodbye", "that's all"]);

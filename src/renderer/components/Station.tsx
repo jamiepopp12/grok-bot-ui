@@ -16,12 +16,12 @@ import type { UpdateStatus } from "../bridge";
 import { BOTS, type DeskBot } from "../../bots/map";
 import { SUPREME_APP_LINK } from "../../bots/supreme";
 import { monogramUrl } from "../monogram";
+import { PORTRAITS } from "../portraits";
 import { AvatarStage } from "./AvatarStage";
 import leaderAvatar from "../../../assets/characters/supreme-leader/avatar.png";
 
 function faceFor(bot: DeskBot): string {
-  if (bot.id === "supreme-leader") return leaderAvatar;
-  return monogramUrl(bot.wakePhrase || bot.name, bot.accent);
+  return PORTRAITS[bot.id] ?? monogramUrl(bot.wakePhrase || bot.name, bot.accent);
 }
 
 const STATUS: Record<Phase, string> = {
@@ -750,7 +750,7 @@ function SettingsDialog({
             <div className="flex items-center justify-between gap-4">
               <div>
                 <p className="text-[10px] tracking-[0.22em] text-white/45 uppercase">Installed</p>
-                <p className="font-display text-2xl leading-none">{appVersion || "1.0.4"}</p>
+                <p className="font-display text-2xl leading-none">{appVersion || "1.0.5"}</p>
               </div>
               <Button
                 type="button"

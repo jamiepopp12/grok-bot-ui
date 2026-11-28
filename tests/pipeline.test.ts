@@ -61,7 +61,7 @@ describe("character registry", () => {
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Supreme Leader");
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Homer");
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Comic Book Guy");
-    expect(wakeMap.bots).toHaveLength(29);
+    expect(wakeMap.bots).toHaveLength(54);
     expect(wakeMap.bots[0]?.wakePhrase).toBe("Supreme");
     expect(wakeMap.bots[0]?.chatUrl).toBe(SUPREME_APP_LINK);
     expect(existsSync(new URL("../assets/characters/supreme-leader/avatar.png", import.meta.url))).toBe(true);
