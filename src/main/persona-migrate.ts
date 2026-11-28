@@ -41,6 +41,18 @@ export function migrateListenWindow(raw: {
  * First launch of 1.0.16. Any saved listen window that is not 60 is reset once.
  * After listenForced60 is set, a slider change is left alone.
  */
+/** First launch of 1.0.17. Listening moves to Grok. The sidecar stays available but off. */
+export function migrateSpeech1017(raw: { speechEngine1017?: unknown; sttBackend?: unknown }): {
+  sttBackend: "xai";
+  speechEngine1017: true;
+  changed: boolean;
+} {
+  if (raw.speechEngine1017 === true) {
+    return { sttBackend: "xai", speechEngine1017: true, changed: false };
+  }
+  return { sttBackend: "xai", speechEngine1017: true, changed: true };
+}
+
 export function migrateRelease1016(raw: {
   listenSeconds?: unknown;
   listenForced60?: unknown;

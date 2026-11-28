@@ -47,6 +47,8 @@ export interface DeskBridge {
   }): Promise<SpeakResult>;
   cancelSpeak(): void;
   sttStatus(): Promise<{ sidecarReady: boolean; device: string; sidecarInstalled?: boolean }>;
+  transcribeXai(pcmB64: string): Promise<{ ok: boolean; text: string; error?: string }>;
+  gpuStatus(): Promise<{ line: string }>;
   getPersonality(): Promise<PhraseBook>;
   savePersonality(book: PhraseBook): Promise<PhraseBook>;
   voiceStatus(): Promise<{ speakerEnrolled: boolean; wakeTrained: boolean; wakeThreshold: number; variants: string[]; needsInstall: boolean; note: string }>;
@@ -165,6 +167,12 @@ const previewBridge: DeskBridge = {
   },
   async sttStatus() {
     return { sidecarReady: false, sidecarInstalled: false, device: "browser" };
+  },
+  async transcribeXai() {
+    return { ok: false, text: "", error: "Grok speech to text runs in the installed app." };
+  },
+  async gpuStatus() {
+    return { line: "Graphics: unknown" };
   },
   async getPersonality() {
     try {

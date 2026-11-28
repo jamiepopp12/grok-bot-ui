@@ -48,23 +48,8 @@ export function chooseSttBackend(input: {
   preference: SttPreference;
   sidecarReady: boolean;
 }): SttChoice {
-  if (input.preference === "browser") {
-    return { backend: "browser", reason: "Local Whisper in the app." };
+  if (input.preference === "sidecar" && input.sidecarReady) {
+    return { backend: "sidecar", reason: "faster-whisper sidecar is on. It is off unless you choose it." };
   }
-  if (input.preference === "sidecar") {
-    if (input.sidecarReady) {
-      return { backend: "sidecar", reason: "faster-whisper sidecar." };
-    }
-    return { backend: "browser", reason: "faster-whisper is not installed. Using local Whisper." };
-  }
-  if (input.sidecarReady) {
-    return {
-      backend: "sidecar",
-      reason: "faster-whisper is installed and will use the NVIDIA GPU when CUDA is available.",
-    };
-  }
-  return {
-    backend: "browser",
-    reason: "Local Whisper model inside the app. Install faster-whisper later for the GPU path.",
-  };
+  return { backend: "xai", reason: "Grok speech to text. The local gate only sends speech." };
 }

@@ -1,5 +1,7 @@
 # Roadmap
 
+1.0.17 switches listening and speaking to Grok. It is not published. The installer is a private CI artifact until Jamie approves it. Emotes stay on hold.
+
 Shipped through **1.0.14**. Jamie approved the speech work as **1.0.16** and skipped a separate 1.0.15 release. The comparison with Alexa, Google, Picovoice, and the Grok Bot call is in [docs/speech-best-practices.md](docs/speech-best-practices.md).
 
 ## On hold

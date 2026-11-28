@@ -2,10 +2,9 @@
  * Popp Bot's spoken voice. JARVIS-like: calm, crisp, refined male, with a
  * light sheen. This is a style, not a copy of any actor.
  *
- * When an xAI key is saved, speech uses Leo. xAI documents Leo as the
- * authoritative British male voice. Altair is more "refined" on paper, but
- * the docs do not call it male or British. Leo at a slower speed is the
- * closest butler delivery. Otherwise the first installed voice in this order:
+ * Speech uses xAI's documented default voice, eve.
+ * https://docs.x.ai/developers/model-capabilities/audio/text-to-speech
+ * Otherwise the first installed voice in this order:
  * 1. Guy Online, Christopher Online, or Ryan Online, English (United States)
  * 2. Microsoft David
  * 3. Any other en-US male voice
@@ -16,7 +15,7 @@
  * stays under -1 dBFS.
  */
 
-export const POPP_XAI_VOICE = "leo";
+export const POPP_XAI_VOICE = "eve";
 /** Slower than conversation so the British delivery stays measured. */
 export const POPP_XAI_SPEED = 0.88;
 

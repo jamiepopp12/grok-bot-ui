@@ -158,7 +158,7 @@ export function ShotStation({
       quip={quip}
       chatOpen={chatOpen}
       status={shot === "listening" ? { tone: "wake", label: "Online" } : { tone: "green", label: "Online" }}
-      bot={{ id: "popp-bot", name: "Popp Bot", wakePhrase: "Popp Bot", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "leo", xaiSpeed: 0.88, useSpeechTags: false, offlinePitch: 0.9, offlineRate: 0.92, offlineVoiceHints: [] } }}
+      bot={{ id: "popp-bot", name: "Popp Bot", wakePhrase: "Popp Bot", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "eve", xaiSpeed: 0.88, useSpeechTags: false, offlinePitch: 0.9, offlineRate: 0.92, offlineVoiceHints: [] } }}
       avatarSrc={leaderAvatar}
       exchange={
         shot === "talking"

@@ -3,6 +3,8 @@ import { contentFromChatChunk, iterateSseData, sanitizeProviderError } from "./s
 import {
   XAI_CHAT_URL,
   XAI_MODELS_URL,
+  XAI_STT_MODEL,
+  XAI_STT_URL,
   XAI_TTS_URL,
   type ApiMessage,
   type ReasoningEffort,
@@ -52,11 +54,12 @@ export function buildXaiTtsRequest(input: {
   speed: number;
 }): TtsRequest {
   const speed = Math.min(1.5, Math.max(0.7, input.speed));
+  const voice = input.voiceId.trim() || "eve";
   return {
     url: XAI_TTS_URL,
     body: {
       text: input.text,
-      voice_id: input.voiceId,
+      voice_id: voice,
       language: "en",
       speed,
       text_normalization: true,
@@ -158,4 +161,40 @@ export async function synthesizeXaiSpeech(input: {
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (!bytes.byteLength) throw new DeskError("xAI speech returned silence.", "xai-tts");
   return bytes;
+}
+
+/**
+ * File transcription. Only a VAD speech clip is posted. Silence stays on this PC.
+ * https://docs.x.ai/developers/model-capabilities/audio/speech-to-text
+ * Streaming alternative, not used here: wss://api.x.ai/v1/stt
+ */
+export async function transcribeXaiSpeech(input: {
+  apiKey: string;
+  wav: Uint8Array;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}): Promise<string> {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const form = new FormData();
+  form.append("model", XAI_STT_MODEL);
+  form.append("language", "en");
+  form.append("keyterm", "Popp Bot");
+  form.append("keyterm", "Comic Book Guy");
+  form.append("keyterm", "Frink");
+  form.append("file", new Blob([input.wav.buffer as ArrayBuffer]), "turn.wav");
+  let response: Response;
+  try {
+    response = await fetchImpl(XAI_STT_URL, {
+      method: "POST",
+      signal: input.signal,
+      headers: { Authorization: `Bearer ${input.apiKey}` },
+      body: form,
+    });
+  } catch (error) {
+    if (isAbortError(error) || input.signal?.aborted) throw new CancelledError();
+    throw new DeskError("Could not reach xAI speech to text.", "network");
+  }
+  if (!response.ok) throw new DeskError(await readError(response), "xai-stt");
+  const payload = (await response.json()) as { text?: string };
+  return (payload.text ?? "").trim();
 }

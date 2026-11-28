@@ -76,8 +76,8 @@ describe("character registry", () => {
     expect(desk.silenceSeconds).toBe(30);
     expect(desk.micDeviceId).toBe("");
     expect(desk.speakerDeviceId).toBe("");
-    expect(desk.sttBackend).toBe("auto");
-    expect(character.voice.xaiVoiceId).toBe("leo");
+    expect(desk.sttBackend).toBe("xai");
+    expect(character.voice.xaiVoiceId).toBe("eve");
     expect(character.accent).toBe("#3ddcff");
     expect(character.personaPrompt).toMatch(/Jamie Popp/);
     expect(character.personaPrompt).toMatch(/never hateful/i);
@@ -257,10 +257,11 @@ describe("providers", () => {
     ).toBe("offline");
   });
 
-  it("uses faster-whisper when the sidecar is installed", () => {
-    expect(chooseSttBackend({ preference: "auto", sidecarReady: true }).backend).toBe("sidecar");
-    expect(chooseSttBackend({ preference: "auto", sidecarReady: false }).backend).toBe("browser");
-    expect(chooseSttBackend({ preference: "sidecar", sidecarReady: false }).backend).toBe("browser");
+  it("uses Grok speech to text unless the sidecar is explicitly selected", () => {
+    expect(chooseSttBackend({ preference: "auto", sidecarReady: true }).backend).toBe("xai");
+    expect(chooseSttBackend({ preference: "xai", sidecarReady: true }).backend).toBe("xai");
+    expect(chooseSttBackend({ preference: "sidecar", sidecarReady: true }).backend).toBe("sidecar");
+    expect(chooseSttBackend({ preference: "sidecar", sidecarReady: false }).backend).toBe("xai");
   });
 });
 

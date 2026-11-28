@@ -167,7 +167,7 @@ describe("Popp Bot voice", () => {
 
   it("prefers a calm US male voice and skips the British pack", () => {
     expect(POPP_VOICE_CHAIN[0]).toMatch(/Guy/);
-    expect(POPP_XAI_VOICE).toBe("leo");
+    expect(POPP_XAI_VOICE).toBe("eve");
     expect(POPP_XAI_SPEED).toBeLessThanOrEqual(0.9);
     expect(POPP_RATE).toBeLessThan(1);
     expect(POPP_PITCH).toBeLessThan(1);
