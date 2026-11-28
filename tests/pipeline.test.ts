@@ -77,7 +77,7 @@ describe("character registry", () => {
     expect(desk.micDeviceId).toBe("");
     expect(desk.speakerDeviceId).toBe("");
     expect(desk.sttBackend).toBe("auto");
-    expect(character.voice.xaiVoiceId).toBe("rex");
+    expect(character.voice.xaiVoiceId).toBe("leo");
     expect(character.accent).toBe("#3ddcff");
     expect(character.personaPrompt).toMatch(/Jamie Popp/);
     expect(character.personaPrompt).toMatch(/never hateful/i);

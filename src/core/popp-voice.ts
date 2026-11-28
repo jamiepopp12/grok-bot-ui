@@ -2,8 +2,10 @@
  * Popp Bot's spoken voice. JARVIS-like: calm, crisp, refined male, with a
  * light sheen. This is a style, not a copy of any actor.
  *
- * When an xAI key is saved, speech uses the Rex voice. Otherwise the first
- * installed voice in this order:
+ * When an xAI key is saved, speech uses Leo. xAI documents Leo as the
+ * authoritative British male voice. Altair is more "refined" on paper, but
+ * the docs do not call it male or British. Leo at a slower speed is the
+ * closest butler delivery. Otherwise the first installed voice in this order:
  * 1. Guy Online, Christopher Online, or Ryan Online, English (United States)
  * 2. Microsoft David
  * 3. Any other en-US male voice
@@ -14,8 +16,9 @@
  * stays under -1 dBFS.
  */
 
-export const POPP_XAI_VOICE = "rex";
-export const POPP_XAI_SPEED = 0.96;
+export const POPP_XAI_VOICE = "leo";
+/** Slower than conversation so the British delivery stays measured. */
+export const POPP_XAI_SPEED = 0.88;
 
 export const POPP_VOICE_CHAIN = [
   "Microsoft Guy Online (Natural) - English (United States)",
@@ -25,11 +28,11 @@ export const POPP_VOICE_CHAIN = [
 ] as const;
 
 /** A touch under conversational speed, so the line stays measured. */
-export const POPP_RATE = 0.96;
+export const POPP_RATE = 0.92;
 /** Slightly below the engine default. Refined, not a cartoon drop. */
-export const POPP_PITCH = 0.94;
-/** Wet mix for the sheen. Light enough to stay clean. */
-export const POPP_ROBOT_DEFAULT = 0.06;
+export const POPP_PITCH = 0.9;
+/** Wet mix for a short room. Not a vocoder. */
+export const POPP_ROBOT_DEFAULT = 0.16;
 export const POPP_ROBOT_MAX = 0.3;
 /** Peak limiter. -1 dBFS. */
 export const POPP_LIMIT = 10 ** (-1 / 20);
@@ -118,38 +121,28 @@ export function poppTtsPreference(hasXaiKey: boolean): "xai" | "offline" {
 }
 
 /**
- * A light metallic sheen. Short ring, a very small delay, then a -1 dBFS
- * limiter so the line cannot clip. `amount` 0 leaves the samples unchanged.
+ * A short room, not a vocoder. Four quiet delays, then a -1 dBFS limiter.
+ * `amount` 0 leaves the samples unchanged.
  */
 export function applyRoboticEffect(input: Float32Array, sampleRate: number, amount: number): Float32Array {
   const mix = Math.max(0, Math.min(POPP_ROBOT_MAX, amount));
   if (mix <= 0.0001 || input.length === 0 || sampleRate <= 0) return input;
   const out = new Float32Array(input.length);
-  const ringHz = 36;
-  const delaySamples = Math.max(1, Math.round(sampleRate * 0.006));
-  const delay = new Float32Array(delaySamples);
-  let cursor = 0;
-  const hpCoeff = Math.exp((-2 * Math.PI * 160) / sampleRate);
-  const lpCoeff = Math.exp((-2 * Math.PI * 3800) / sampleRate);
-  let hp = 0;
-  let previous = 0;
-  let lp = 0;
-  const ringMix = Math.min(0.08, 0.03 + (mix / POPP_ROBOT_MAX) * 0.05);
+  const taps = [0.013, 0.021, 0.029, 0.037].map((seconds, index) => ({
+    at: 0,
+    gain: [0.34, 0.22, 0.14, 0.08][index] ?? 0.1,
+    buf: new Float32Array(Math.max(1, Math.round(sampleRate * seconds))),
+  }));
   for (let i = 0; i < input.length; i++) {
     const dry = input[i] ?? 0;
-    const high = hpCoeff * (hp + dry - previous);
-    hp = high;
-    previous = dry;
-    lp = lp + (1 - lpCoeff) * (high - lp);
-    const carrier = Math.sin((2 * Math.PI * ringHz * i) / sampleRate);
-    const ringed = lp * (1 - ringMix) + lp * carrier * ringMix;
-    const echo = delay[cursor] ?? 0;
-    const metallic = ringed * 0.94 + echo * 0.08;
-    delay[cursor] = ringed * 0.35;
-    cursor = (cursor + 1) % delaySamples;
-    const blended = dry * (1 - mix) + metallic * mix;
-    const abs = Math.abs(blended);
-    out[i] = abs < 0.7 ? blended : Math.sign(blended) * (0.7 + (abs - 0.7) * 0.25);
+    let wet = 0;
+    for (const delay of taps) {
+      const echo = delay.buf[delay.at] ?? 0;
+      wet += echo * delay.gain;
+      delay.buf[delay.at] = dry + echo * 0.2;
+      delay.at = (delay.at + 1) % delay.buf.length;
+    }
+    out[i] = dry * (1 - mix * 0.22) + wet * mix;
   }
   let peak = 0;
   for (const sample of out) peak = Math.max(peak, Math.abs(sample));
@@ -158,4 +151,11 @@ export function applyRoboticEffect(input: Float32Array, sampleRate: number, amou
     for (let i = 0; i < out.length; i++) out[i] = (out[i] ?? 0) * gain;
   }
   return out;
+}
+
+/** "default" is not a real output device. Empty means the system speakers. */
+export function playbackSink(deviceId: string | undefined): string {
+  const id = (deviceId ?? "").trim();
+  if (!id || id === "default" || id === "communications") return "";
+  return id;
 }

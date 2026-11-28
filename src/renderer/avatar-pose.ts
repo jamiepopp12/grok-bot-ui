@@ -1,14 +1,34 @@
 import type { Phase } from "../core/types";
 
-export type AvatarPose = "idle" | "listen" | "speak";
+export type AvatarPose = "idle" | "listen" | "speak" | "think" | "laugh" | "wander";
 
 /** Listening is a CSS cue on the idle frame: a small tilt, a glowing antenna, and a faint ring. */
 export const LISTEN_TILT_DEG = -3;
+/** Quiet time before the idle hop. Long enough that it is not constant. */
+export const IDLE_WANDER_AFTER_MS = 20000;
+export const WANDER_MS = 2800;
+export const LAUGH_MS = 2200;
 
-export function avatarPose(input: { onCall: boolean; phase: Phase; lineSpeaking: boolean }): AvatarPose {
+const JOKE = /\b(ha(ha)+|he(he)+|lol|lmao|rofl)\b|\[(laugh|laughs|laughing|chuckle|joke)\]|\b(just kidding|that(?:'s| is) a joke|i(?:'m| am) joking)\b/i;
+
+/** A reply that is clearly a joke. Ordinary answers stay plain. */
+export function replyIsJoke(text: string): boolean {
+  return JOKE.test(text);
+}
+
+export function avatarPose(input: {
+  onCall: boolean;
+  phase: Phase;
+  lineSpeaking: boolean;
+  laughing?: boolean;
+  wandering?: boolean;
+}): AvatarPose {
   if (input.onCall) return "idle";
   if (input.lineSpeaking || input.phase === "speaking") return "speak";
   if (input.phase === "listening" || input.phase === "transcribing") return "listen";
+  if (input.phase === "thinking") return "think";
+  if (input.laughing) return "laugh";
+  if (input.wandering) return "wander";
   return "idle";
 }
 

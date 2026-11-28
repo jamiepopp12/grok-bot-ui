@@ -56,26 +56,29 @@ const CHATTER = new Set([
 ]);
 
 const POPP_ADDRESSES = ["grok bot bot", "popp bot", "pop bot", "poppbot", "popbot", "grok bot"];
-const POPP_GREETING = new Set(["hey", "hi", "yo", "ok", "okay"]);
 
 /**
- * Popp Bot's own name, with one optional greeting in front:
- * Hey, Hi, Yo, OK, or Okay. "Hey Homer" is not handled here.
+ * The name has to begin in the first three words. A greeting in front is fine:
+ * hello, hey, hi, hiya, yo, ok, okay. Punctuation is already stripped.
+ * "Hello PopBot." wakes. "Why can't you talk?" does not.
  *
- * Bare "Popp" is intentionally not a wake word. It is one short token, and
- * the fuzzy matcher will also accept "pop" and similar one-edit words, which
- * fires on ordinary speech. "Popp Bot" (and the short forms above) is the
- * shortest phrase that stays specific.
+ * Bare "Popp" is not a wake word. It is one short token, and the matcher
+ * would also accept "pop".
+ * "Hey Homer" is not handled here.
  */
+const NAME_WINDOW = 3;
+
 export function poppAddress(transcript: string): { matched: boolean; remainder: string } {
-  let words = speechWords(transcript);
+  const words = speechWords(transcript);
   if (!words.length) return { matched: false, remainder: "" };
-  if (POPP_GREETING.has(words[0] ?? "")) words = words.slice(1);
-  if (!words.length) return { matched: false, remainder: "" };
-  for (const name of POPP_ADDRESSES) {
-    const hit = phraseAt(words, name);
-    if (!hit) continue;
-    return { matched: true, remainder: words.slice(hit.length).join(" ") };
+  const limit = Math.min(words.length, NAME_WINDOW);
+  for (let start = 0; start < limit; start++) {
+    const slice = words.slice(start);
+    for (const name of POPP_ADDRESSES) {
+      const hit = phraseAt(slice, name);
+      if (!hit) continue;
+      return { matched: true, remainder: slice.slice(hit.length).join(" ") };
+    }
   }
   return { matched: false, remainder: "" };
 }

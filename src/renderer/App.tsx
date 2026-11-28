@@ -13,7 +13,7 @@ const bundled = parseCharacter(leaderJson, "popp-bot.json");
 export function App() {
   const params = new URLSearchParams(window.location.search);
   const shot = params.get("shot");
-  if (shot === "idle" || shot === "listening" || shot === "talking") {
+  if (shot === "idle" || shot === "listening" || shot === "talking" || shot === "thinking") {
     return <ShotStation character={bundled} shot={shot} chatOpen={params.get("chat") !== "closed"} />;
   }
   return <Boot />;

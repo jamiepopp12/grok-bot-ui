@@ -14,21 +14,12 @@ import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { AvatarStage } from "./AvatarStage";
 import { SettingsDialog } from "./SettingsDialog";
-import { micLabel, micViz } from "../mic-state";
+import { deskStatus, type StatusTone } from "../status-light";
 import leaderAvatar from "../../../assets/characters/supreme-leader/avatar.jpg";
 
 function faceFor(bot: DeskBot): string {
   return PORTRAITS[bot.id] ?? monogramUrl(bot.wakePhrase || bot.name, bot.accent);
 }
-
-const STATUS: Record<Phase, string> = {
-  idle: "Listening for “Popp Bot”",
-  listening: "Listening",
-  transcribing: "Taking that down",
-  thinking: "Considering",
-  speaking: "Speaking",
-  muted: "Room muted",
-};
 
 export function LiveStation({
   character,
@@ -78,31 +69,15 @@ export function LiveStation({
         error={desk.error}
         modelLabel={desk.modelLabel}
         preview={desk.preview}
-        sttNote={desk.sttNote}
-        voiceNote={desk.hasKey ? desk.voiceNote : "xAI speech uses the saved key"}
         bot={desk.activeBot}
         avatarSrc={face}
         exchange={desk.exchange}
         fullscreen={fullscreen}
-        callLabel={desk.callLabel}
-        statusHint={desk.statusHint}
+        status={deskStatus({ micReady: desk.micReady, muted: desk.muted, wakeFlash: desk.wakeFlash })}
         onSwitch={() => setPickerOpen(true)}
-        onHangUp={() => desk.hangUp()}
-        onMessage={() => desk.armMessage()}
-        messageArmed={desk.pttArmed}
         onCall={desk.onCall}
         lineSpeaking={desk.lineSpeaking}
-        micState={micViz({
-          micReady: desk.micReady,
-          muted: desk.muted,
-          onCall: desk.onCall,
-          phase: desk.phase,
-          level: desk.inputLevel,
-          wakeFlash: desk.wakeFlash,
-          asleep: desk.asleep,
-          keepListening: desk.keepListening,
-        })}
-        inputLevel={desk.inputLevel}
+        laughing={desk.laughing}
         hint={desk.hint}
         hangupIn={desk.hangupIn}
         chatOpen={settings.chatOpen}
@@ -153,11 +128,11 @@ export function ShotStation({
   chatOpen = true,
 }: {
   character: Character;
-  shot: "idle" | "listening" | "talking";
+  shot: "idle" | "listening" | "talking" | "thinking";
   chatOpen?: boolean;
 }) {
   const levelRef = { current: shot === "talking" ? 0.72 : shot === "listening" ? 0.4 : 0.12 };
-  const phase: Phase = shot === "talking" ? "speaking" : shot === "listening" ? "listening" : "idle";
+  const phase: Phase = shot === "talking" ? "speaking" : shot === "listening" ? "listening" : shot === "thinking" ? "thinking" : "idle";
   const messages: ChatLine[] =
     shot === "talking"
       ? [
@@ -180,17 +155,12 @@ export function ShotStation({
       error={null}
       modelLabel={null}
       preview={false}
-      caption={shot === "listening" ? "what's still open today" : undefined}
-      sttNote="Local wake spotter"
       onCall={false}
       lineSpeaking={shot === "talking"}
-      micState={shot === "listening" ? "capturing" : shot === "talking" ? "live" : "live"}
-      inputLevel={levelRef.current}
-      voiceNote="xAI Rex, or a calm offline voice"
       chatOpen={chatOpen}
-      bot={{ id: "popp-bot", name: "Popp Bot", wakePhrase: "Popp Bot", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "rex", xaiSpeed: 0.96, useSpeechTags: false, offlinePitch: 0.94, offlineRate: 0.96, offlineVoiceHints: [] } }}
+      status={shot === "listening" ? { tone: "wake", label: "Online" } : { tone: "green", label: "Online" }}
+      bot={{ id: "popp-bot", name: "Popp Bot", wakePhrase: "Popp Bot", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "leo", xaiSpeed: 0.88, useSpeechTags: false, offlinePitch: 0.9, offlineRate: 0.92, offlineVoiceHints: [] } }}
       avatarSrc={leaderAvatar}
-      callLabel={shot === "listening" ? "Listening" : shot === "talking" ? "Speaking" : "Idle"}
       exchange={
         shot === "talking"
           ? { raw: "uh what's still open today", cleaned: "What's still open today?" }
@@ -219,23 +189,15 @@ function DeskView({
   error,
   modelLabel,
   preview,
-  caption,
-  sttNote,
-  voiceNote,
   bot,
   avatarSrc,
   exchange,
   fullscreen,
-  callLabel = "Idle",
-  statusHint = 'Say "Hey Popp Bot"',
+  status = { tone: "green" as const, label: "Online" },
   onSwitch,
-  onHangUp,
-  onMessage,
-  messageArmed = false,
   onCall = false,
   lineSpeaking = false,
-  micState = "live" as const,
-  inputLevel = 0,
+  laughing = false,
   hint = null,
   hangupIn = null,
   chatOpen = true,
@@ -256,23 +218,15 @@ function DeskView({
   error: string | null;
   modelLabel: string | null;
   preview: boolean;
-  caption?: string;
-  sttNote: string;
-  voiceNote: string;
   bot: DeskBot;
   avatarSrc: string;
   exchange: { raw: string; cleaned: string } | null;
   fullscreen: boolean;
-  callLabel?: string;
-  statusHint?: string;
+  status?: { tone: StatusTone; label: string };
   onSwitch?: () => void;
-  onHangUp?: () => void;
-  onMessage?: () => void;
-  messageArmed?: boolean;
   onCall?: boolean;
   lineSpeaking?: boolean;
-  micState?: "off" | "muted" | "live" | "jamie" | "capturing" | "wake" | "passive" | "asleep" | "keeping";
-  inputLevel?: number;
+  laughing?: boolean;
   hint?: string | null;
   hangupIn?: number | null;
   chatOpen?: boolean;
@@ -309,54 +263,39 @@ function DeskView({
         <div className="brand-block">
           <p className="text-[11px] tracking-[0.28em] text-[var(--accent)] uppercase">Grok Bot UI</p>
           <p className="mt-1 text-xs text-white/55">Personal station</p>
-          <p className="call-state" data-testid="call-state">
-            {callLabel}
-          </p>
-          <p className="status-hint" data-testid="status-hint">
-            {statusHint}
+          <p className="status-light" data-testid="status-light" data-tone={status.tone}>
+            <i />
+            {status.label}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant={muted ? "danger" : "ghost"}
-            size="lg"
-            className="px-3 sm:px-6"
-            onClick={onToggleMute}
-            aria-pressed={muted}
-            data-testid="mute"
-          >
-            {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
-            {muted ? "Room muted" : "Mute room"}
-          </Button>
-          {onSwitch ? (
-            <Button variant="ghost" data-testid="switch-bot" onClick={onSwitch}>
-              Switch
+        <div className="flex items-start gap-3">
+          <div className="flex items-center gap-2">
+            <Button variant={muted ? "danger" : "ghost"} size="sm" className="desk-pill" onClick={onToggleMute} aria-pressed={muted} data-testid="mute">
+              {muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              {muted ? "Room muted" : "Mute room"}
             </Button>
-          ) : null}
-          {onHangUp ? (
-            <Button variant="ghost" data-testid="hang-up" onClick={onHangUp}>
-              Hang up
-            </Button>
-          ) : null}
-          {onMessage ? (
-            <Button variant="ghost" data-testid="message-bot" aria-pressed={messageArmed} onClick={onMessage}>
-              {messageArmed ? "Listening" : "Message"}
-            </Button>
-          ) : null}
-          <Button variant="ghost" data-testid="minimize" onClick={() => onWindow("minimize")}>
-            Minimize
-          </Button>
-          <Button variant="ghost" size="icon" onClick={onOpenSettings} aria-label="Settings">
-            <SettingsIcon className="h-5 w-5" />
-          </Button>
-          {fullscreen ? (
-            <Button variant="quiet" size="sm" className="hidden sm:inline-flex" onClick={() => onWindow("fullscreen")}>
-              Window
-            </Button>
-          ) : null}
-          <Button variant="quiet" size="icon" onClick={() => onWindow("close")} aria-label="Close Grok Bot UI">
-            <X className="h-4 w-4" />
-          </Button>
+            {onSwitch ? (
+              <Button variant="ghost" size="sm" className="desk-pill" data-testid="switch-bot" onClick={onSwitch}>
+                Switch
+              </Button>
+            ) : null}
+          </div>
+          <div className="window-stack">
+            <div className="window-controls">
+              <button type="button" className="window-btn" data-testid="minimize" aria-label="Minimize" onClick={() => onWindow("minimize")}>
+                –
+              </button>
+              <button type="button" className="window-btn" data-testid="maximize" aria-label={fullscreen ? "Restore" : "Maximize"} onClick={() => onWindow("fullscreen")}>
+                {fullscreen ? "❐" : "□"}
+              </button>
+              <button type="button" className="window-btn window-close" data-testid="close-window" aria-label="Close" onClick={() => onWindow("close")}>
+                ×
+              </button>
+            </div>
+            <button type="button" className="window-btn window-gear" data-testid="settings" aria-label="Settings" onClick={onOpenSettings}>
+              <SettingsIcon className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -372,20 +311,9 @@ function DeskView({
       ) : null}
 
       <section className="desk-stage relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col items-center px-4 pt-2 pb-6">
-        <p className="text-[11px] tracking-[0.32em] text-white/45 uppercase">{character.tagline}</p>
-        <h1 className="font-display mt-3 text-center text-5xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
+        <h1 className="font-display mt-6 text-center text-5xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
         <div className="mt-8 flex w-full flex-col items-center">
-          <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} showName={false} />
-          <div className="mic-viz mic-viz-centered" data-testid="mic-viz" data-state={micState}>
-            <span>{micLabel(micState, onCall ? bot.name : "")}</span>
-            {micState === "jamie" || micState === "live" ? (
-              <span className="mic-bars" aria-hidden>
-                {[0, 1, 2, 3, 4].map((bar) => (
-                  <span key={bar} style={{ height: `${Math.max(3, Math.min(16, 4 + inputLevel * 18 * ((bar + 1) / 5)))}px` }} />
-                ))}
-              </span>
-            ) : null}
-          </div>
+          <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} laughing={laughing} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} showName={false} />
           {chatVisible ? (
             <div className="reply-panel glass mt-6 flex w-full max-w-xl flex-col overflow-hidden rounded-3xl" data-testid="chat-panel">
               <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
@@ -459,10 +387,6 @@ function DeskView({
             </div>
           )}
         </div>
-        <p className="min-h-7 text-lg text-white/80" aria-live="polite" data-testid="status">
-          {STATUS[phase]}
-        </p>
-        {caption ? <p className="mt-1 text-white/55 italic">“{caption}”</p> : null}
         {modelLabel ? (
           <div className="mt-3 w-full max-w-md">
             <div className="h-1 overflow-hidden rounded-full bg-white/10">
@@ -472,9 +396,6 @@ function DeskView({
           </div>
         ) : null}
 
-        <p className="mt-4 text-center text-[11px] tracking-wide text-white/35">
-          {voiceNote} · {sttNote}
-        </p>
       </section>
 
       {error ? (
