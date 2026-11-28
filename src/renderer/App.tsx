@@ -4,11 +4,11 @@ import { parseCharacter } from "../core/characters";
 import { activeCharacter } from "../core/characters";
 import { parseSettings } from "../core/settings";
 import type { Character, Settings } from "../core/types";
-import leaderJson from "../../public/characters/supreme-leader.json";
+import leaderJson from "../../public/characters/popp-bot.json";
 import { Onboarding } from "./components/Onboarding";
 import { LiveStation, ShotStation } from "./components/Station";
 
-const bundled = parseCharacter(leaderJson, "supreme-leader.json");
+const bundled = parseCharacter(leaderJson, "popp-bot.json");
 
 export function App() {
   const shot = new URLSearchParams(window.location.search).get("shot");

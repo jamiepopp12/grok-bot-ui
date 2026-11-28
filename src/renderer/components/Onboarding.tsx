@@ -82,7 +82,7 @@ export function Onboarding({
             <div className="space-y-4">
               <h2 className="font-display text-3xl">xAI key</h2>
               <p className="text-sm leading-relaxed text-white/60">
-                Used for speech cleanup and the spoken voice. Supreme Leader does the thinking inside Grok Bot. Create a key at{" "}
+                Used for Popp bot's answers and speech cleanup. Create a key at{" "}
                 <a className="text-[var(--accent)] underline" href="https://console.x.ai/team/default/api-keys" target="_blank" rel="noreferrer">
                   console.x.ai
                 </a>

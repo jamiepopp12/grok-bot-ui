@@ -10,10 +10,10 @@ const comicUrl = "grokbot://app/v1/agent?id=9beac483-4f43-4513-8cb2-5e61deee9f9c
 
 describe("mid-call transfer", () => {
   it("switches from Supreme to Homer and does not touch the windows", () => {
-    const voice = planCallChange("supreme-leader", "Homer", "normal");
+    expect(planCallChange("supreme-leader", "Homer", "normal").kind).toBe("none");
     const phrased = planCallChange("supreme-leader", "switch to Homer", "normal");
     const picked = planPick("supreme-leader", botForTranscript("Homer", { wakeSensitivity: "normal" })!);
-    for (const plan of [voice, phrased, picked]) {
+    for (const plan of [phrased, picked]) {
       expect(plan.kind).toBe("switch");
       expect(plan.hangup).toBe(true);
       expect(plan.pressCall).toBe(true);
@@ -30,7 +30,8 @@ describe("mid-call transfer", () => {
   it("accepts transfer phrases anywhere and keeps a bare name at the start", () => {
     expect(planCallChange("supreme-leader", "transfer to Comic Book Guy").botId).toBe("comic-book-guy");
     expect(planCallChange("supreme-leader", "please transfer to Comic Book Guy now").url).toBe(comicUrl);
-    expect(planCallChange("supreme-leader", "can you get me Ned").botId).toBe("ned");
+    expect(planCallChange("supreme-leader", "can you get me Ned").kind).toBe("none");
+    expect(planCallChange(null, "get me Ned").botId).toBe("ned");
     expect(planCallChange("supreme-leader", "put me through to Flanders").botId).toBe("ned");
     expect(planCallChange(null, "Homer").hangup).toBe(false);
     expect(planCallChange("supreme-leader", "I like Homer").kind).toBe("none");
@@ -38,11 +39,16 @@ describe("mid-call transfer", () => {
   });
 
   it("hangs up only on a whole hang-up line", () => {
-    expect(planCallChange("homer", "end call").kind).toBe("end");
-    expect(planCallChange("homer", "hang up").kind).toBe("end");
-    expect(planCallChange("homer", "end the call").kind).toBe("end");
-    expect(planCallChange("homer", "goodbye").kind).toBe("end");
-    expect(planCallChange("homer", "that's all").kind).toBe("end");
+    expect(planCallChange("homer", "end call").kind).toBe("return-to-popp");
+    expect(planCallChange("homer", "hang up").kind).toBe("return-to-popp");
+    expect(planCallChange("homer", "end the call").kind).toBe("return-to-popp");
+    expect(planCallChange("homer", "bye").kind).toBe("return-to-popp");
+    expect(planCallChange("homer", "goodbye").kind).toBe("return-to-popp");
+    expect(planCallChange("homer", "that's all").kind).toBe("return-to-popp");
+    expect(planCallChange("homer", "end call").pill).toBe("With Popp bot");
+    expect(planCallChange(null, "goodbye").kind).toBe("none");
+    expect(planCallChange("homer", "bye for now Homer").kind).toBe("none");
+    expect(planCallChange("homer", "say goodbye to grandma").kind).toBe("none");
     expect(planCallChange("homer", "can you stop that").kind).toBe("none");
     expect(planCallChange("homer", "end").kind).toBe("none");
     expect(planCallChange("homer", "stop").kind).toBe("none");
@@ -94,7 +100,7 @@ describe("mid-call transfer", () => {
       "get me",
       "put me through to",
     ]);
-    expect(DEFAULT_HANGUP_PHRASES).toEqual(["end call", "hang up", "end the call", "goodbye", "that's all"]);
+    expect(DEFAULT_HANGUP_PHRASES).toEqual(["end call", "hang up", "end the call", "bye", "goodbye", "that's all"]);
   });
 });
 

@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { fastPathFor, hearDesk } from "../src/bots/calls";
+import { fastPathFor, hearDesk, planCallChange } from "../src/bots/calls";
+import { HANDBACK_LINE, TRANSFER_ANNOUNCEMENT, WELCOME_BACK_LINE, handoffSteps, shouldAskPopp } from "../src/bots/handoff";
+import { avatarPose, flapIntervalMs, mouthShape, wavesActive } from "../src/renderer/avatar-pose";
+import { micViz } from "../src/renderer/mic-state";
+import { backupFileName, shouldReplacePersona } from "../src/main/persona-migrate";
+import { formatCheckedAt } from "../src/core/update-gate";
 import { maySpeakConfirmation, parseDictate, queueOrSend, speakRepliesEnabled } from "../src/bots/dictate";
 import { botForTranscript } from "../src/bots/map";
 import { SUPREME_AGENT_ID } from "../src/bots/supreme";
@@ -24,7 +29,13 @@ const POPP = "56454737-f1fe-4eeb-846f-de573520f8e8";
 describe("Popp bot wake", () => {
   it("sends Popp bot lines only to the default agent and leaves bare Popp alone", () => {
     expect(SUPREME_AGENT_ID).toBe(POPP);
-    for (const line of ["Popp bot", "pop bot", "Pop bot", "Popbot", "poppbot", "Grok bot", "Grok bot bot", "Supreme Leader"]) {
+    for (const line of ["Popp bot", "pop bot", "Pop bot", "Popbot", "poppbot", "Grok bot", "Grok bot bot"]) {
+      const bot = botForTranscript(line, settings);
+      expect(bot?.id, line).toBe("popp-bot");
+      expect(bot?.chatUrl, line).toBe("");
+      expect(hearDesk(line).type, line).toBe("back");
+    }
+    for (const line of ["Supreme Leader", "transfer me to the supreme leader", "supreme leeder"]) {
       const bot = botForTranscript(line, settings);
       expect(bot?.id, line).toBe("supreme-leader");
       expect(bot?.chatUrl, line).toContain(POPP);
@@ -35,10 +46,7 @@ describe("Popp bot wake", () => {
     expect(botForTranscript("Popp Consulting", settings)?.id).toBe("popp-consulting");
     expect(botForTranscript("Popp Industries", settings)?.id).toBe("popp-industries");
     expect(botForTranscript("Popp Custom Creations", settings)?.id).toBe("popp-custom");
-    expect(hearDesk("Popp bot consulting").bot && hearDesk("Popp bot consulting").type).toBe("wake");
-    if (hearDesk("Popp bot consulting").type === "wake") {
-      expect(hearDesk("Popp bot consulting").type === "wake" && hearDesk("transfer to Popp Consulting").type).toBe("wake");
-    }
+    expect(hearDesk("Popp bot consulting").type).toBe("back");
     expect(hearDesk("transfer to Popp Consulting")).toMatchObject({ type: "wake", bot: { id: "popp-consulting" } });
     expect(hearDesk("transfer to Popp").type).toBe("none");
   });
@@ -49,7 +57,7 @@ describe("Popp bot wake", () => {
     expect(jpg[1]).toBe(0xd8);
     expect(jpg.length).toBeGreaterThan(20000);
     const portraits = readFileSync(new URL("../src/renderer/portraits.ts", import.meta.url), "utf8");
-    expect(portraits).toContain("supreme-leader/avatar.jpg");
+    expect(portraits).toContain("popp-bot/idle.png");
     const station = readFileSync(new URL("../src/renderer/components/Station.tsx", import.meta.url), "utf8");
     expect(station).toContain("supreme-leader/avatar.jpg");
     const main = readFileSync(new URL("../src/main/main.ts", import.meta.url), "utf8");
@@ -82,7 +90,9 @@ describe("fast transfer path", () => {
     expect(fastPathFor("transfer")).toMatchObject({ action: "arm", hangup: false });
     expect(fastPathFor("hello")).toMatchObject({ action: "none" });
     expect(fastPathFor("")).toMatchObject({ action: "none" });
-    expect(fastPathFor("end call")).toMatchObject({ action: "commit", hangup: true, botId: "" });
+    expect(fastPathFor("end call", "loose", undefined, { onCall: true })).toMatchObject({ action: "commit", botId: "popp-bot" });
+    expect(fastPathFor("good", "loose", undefined, { onCall: true }).action).toBe("none");
+    expect(fastPathFor("end call", "loose", undefined, { onCall: false }).action).toBe("none");
   });
 });
 
@@ -92,7 +102,7 @@ describe("dictation", () => {
     expect(homer?.bot.id).toBe("homer");
     expect(homer?.body).toBe("turn on the lamp");
     expect(parseDictate("tell Homer the door is open")?.bot.id).toBe("homer");
-    expect(parseDictate("message Popp bot status please")?.bot.id).toBe("supreme-leader");
+    expect(parseDictate("message Popp bot status please")?.bot.id).toBe("popp-bot");
     expect(parseDictate("message Popp the invoice")).toBeNull();
     const item = { botId: "homer", botName: "Homer", chatUrl: "grokbot://app/v1/agent?id=x", text: "hi" };
     expect(queueOrSend(true, item, []).send).toBeNull();
@@ -160,5 +170,61 @@ describe("Popp bot voice", () => {
     for (const sample of wet) peak = Math.max(peak, Math.abs(sample));
     expect(peak).toBeLessThanOrEqual(POPP_LIMIT + 1e-4);
     expect(peak).toBeGreaterThan(0.05);
+  });
+});
+
+describe("transfer announcements", () => {
+  it("announces before a call and hands back in order", () => {
+    expect(handoffSteps("transfer", { onCall: false, targetName: "Supreme Leader", targetId: "supreme-leader" })).toEqual([
+      { type: "speak-local", text: TRANSFER_ANNOUNCEMENT("Supreme Leader") },
+      { type: "start-call", botId: "supreme-leader" },
+    ]);
+    expect(TRANSFER_ANNOUNCEMENT("Supreme Leader")).toBe("Hang on, transferring you to Supreme Leader.");
+    const back = handoffSteps("return", { onCall: true, targetName: "Popp bot", targetId: "popp-bot" });
+    expect(back.map((step) => step.type)).toEqual(["speak-on-call", "hangup", "speak-local"]);
+    expect(back[0]).toMatchObject({ text: HANDBACK_LINE });
+    expect(back[2]).toMatchObject({ text: WELCOME_BACK_LINE });
+    expect(HANDBACK_LINE).toBe("Transferring you back to Popp bot now, thanks.");
+    expect(WELCOME_BACK_LINE).toBe("You're back with Popp bot.");
+    expect(planCallChange("popp-bot", "transfer me to the supreme leader").kind).toBe("switch");
+    expect(planCallChange("homer", "end the call").kind).toBe("return-to-popp");
+    expect(shouldAskPopp("what time is it")).toBe(true);
+    expect(shouldAskPopp("well")).toBe(false);
+  });
+});
+
+describe("avatar and mic states", () => {
+  it("maps poses, mouth frames, waves, and mic states", () => {
+    expect(avatarPose({ onCall: false, phase: "idle", lineSpeaking: false })).toBe("idle");
+    expect(avatarPose({ onCall: false, phase: "listening", lineSpeaking: false })).toBe("listen");
+    expect(avatarPose({ onCall: false, phase: "speaking", lineSpeaking: false })).toBe("speak");
+    expect(avatarPose({ onCall: true, phase: "speaking", lineSpeaking: true })).toBe("idle");
+    expect(["closed", "mid", "open", "mid"].map((_, step) => mouthShape(step, "speak", false))).toEqual([
+      "closed",
+      "mid",
+      "open",
+      "mid",
+    ]);
+    expect(mouthShape(2, "idle", false)).toBe("closed");
+    expect(mouthShape(0, "speak", true)).toBe("open");
+    expect(wavesActive("speak", false)).toBe(true);
+    expect(wavesActive("speak", true)).toBe(false);
+    expect(wavesActive("idle", false)).toBe(false);
+    expect(flapIntervalMs(0)).toBe(120);
+    expect(flapIntervalMs(1)).toBeLessThan(120);
+    const base = { micReady: true, muted: false, onCall: false, phase: "idle" as const, level: 0, wakeFlash: false };
+    expect(micViz(base)).toBe("live");
+    expect(micViz({ ...base, muted: true })).toBe("muted");
+    expect(micViz({ ...base, micReady: false })).toBe("off");
+    expect(micViz({ ...base, level: 0.4 })).toBe("jamie");
+    expect(micViz({ ...base, phase: "listening" })).toBe("capturing");
+    expect(micViz({ ...base, wakeFlash: true })).toBe("wake");
+    expect(micViz({ ...base, onCall: true, level: 0.9, wakeFlash: true })).toBe("passive");
+    expect(micViz({ ...base, asleep: true })).toBe("asleep");
+    expect(micViz({ ...base, keepListening: true })).toBe("keeping");
+    expect(shouldReplacePersona('{"personaPrompt":"You are Supreme Leader"}')).toBe(true);
+    expect(shouldReplacePersona('{"personaPrompt":"You are Popp bot"}')).toBe(false);
+    expect(backupFileName("2026-11-28T00:00:00.000Z", "supreme-leader")).toBe("supreme-leader-2026-11-28T00-00-00-000Z.json");
+    expect(formatCheckedAt("")).toBe("Not yet");
   });
 });

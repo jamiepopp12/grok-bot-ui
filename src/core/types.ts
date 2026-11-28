@@ -98,8 +98,10 @@ export interface Settings {
   compactMode: boolean;
   /** Which half of the work area the overlay keeps. Off leaves the full-screen desk. */
   halfSide: "left" | "right" | "off";
-  /** Hang up the overlay call after this many quiet seconds. 10 to 120. */
+  /** Hang up a Grok Bot call after this many quiet seconds. 10 to 120. Not Popp bot's listen window. */
   silenceSeconds: number;
+  /** Popp bot returns to the wake word after this many quiet seconds. 0 means the listen timeout is off. */
+  listenSeconds: number;
   /** Comma-separated accessible names for the voice-call button. */
   callButtonNames: string;
   /** Comma-separated accessible names for Hang up. */

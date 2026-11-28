@@ -8,13 +8,14 @@ import { encodeInt16 } from "../core/pcm";
 import { chooseSttBackend, chooseTtsProvider } from "../core/providers";
 import { Session } from "../core/session";
 import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } from "../core/types";
-import { hangupCountdown, hearDesk, shouldHangUp, botSpeechDetectable, defaultPhraseLists, fastPathFor, inCallGuard } from "../bots/calls";
+import { hangupCountdown, hearDesk, planCallChange, shouldHangUp, botSpeechDetectable, defaultPhraseLists, fastPathFor, inCallGuard } from "../bots/calls";
+import { handoffSteps, POPP_BOT_ID, shouldAskPopp } from "../bots/handoff";
+import { listenConfirm, parseListenCommand, shouldSleepListen, type ListenCommand } from "../bots/listen";
 import { phraseLines } from "../bots/phrases";
 import { cleanupRequest } from "../bots/supreme";
 import { BOTS, type DeskBot } from "../bots/map";
 import { maySpeakConfirmation, parseDictate, queueOrSend, speakRepliesEnabled, type OutboundMessage } from "../bots/dictate";
 import { POPP_PITCH, POPP_RATE, POPP_TEST_LINE, poppVoiceHints } from "../core/popp-voice";
-import { playHangupChime } from "./audio/chime";
 import { WhisperClient } from "./stt/whisperClient";
 
 function bytesToBase64(pcm: Float32Array): string {
@@ -34,7 +35,7 @@ function base64ToBytes(value: string): Uint8Array {
   return bytes;
 }
 
-export function useDesk(character: Character, settings: Settings) {
+export function useDesk(character: Character, settings: Settings, onSettings?: (settings: Settings) => void) {
   const bridge = getBridge();
   const levelRef = useRef(0);
   const settingsRef = useRef(settings);
@@ -80,6 +81,17 @@ export function useDesk(character: Character, settings: Settings) {
   const pendingDictateRef = useRef<{ bot: DeskBot; body: string } | null>(null);
   const [pendingMessage, setPendingMessage] = useState<{ botName: string; text: string; cleaning: boolean } | null>(null);
   const [pttArmed, setPttArmed] = useState(false);
+  const [lineSpeaking, setLineSpeaking] = useState(false);
+  const lineSpeakingRef = useRef(false);
+  const [inputLevel, setInputLevel] = useState(0);
+  const [wakeFlash, setWakeFlash] = useState(false);
+  const [micReady, setMicReady] = useState(true);
+  const [asleep, setAsleep] = useState(true);
+  const [keepListening, setKeepListening] = useState(false);
+  const asleepRef = useRef(true);
+  const keepListeningRef = useRef(false);
+  const lastPoppAt = useRef(Date.now());
+  const pendingListenRef = useRef<ListenCommand | null>(null);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -102,9 +114,32 @@ export function useDesk(character: Character, settings: Settings) {
     };
     transcribeRef.current = (pcm) => stt.transcribe(pcm, 16000);
     const llm = {
-      streamReply(_apiMessages: ApiMessage[], _signal?: AbortSignal) {
+      streamReply(apiMessages: ApiMessage[], signal?: AbortSignal) {
         return (async function* botReply() {
-          throw new Error("This desk switches live calls. It does not type into Grok Bot.");
+          const queue: string[] = [];
+          let done = false;
+          let failed: unknown = null;
+          const pending = bridge.streamChat(
+            { messages: apiMessages, model: settingsRef.current.model, reasoningEffort: settingsRef.current.reasoningEffort },
+            (token) => {
+              queue.push(token);
+            },
+          );
+          pending.then(
+            () => {
+              done = true;
+            },
+            (error: unknown) => {
+              failed = error;
+              done = true;
+            },
+          );
+          while (!done || queue.length) {
+            if (signal?.aborted) throw new CancelledError();
+            if (queue.length) yield queue.shift() ?? "";
+            else await new Promise((resolve) => setTimeout(resolve, 16));
+          }
+          if (failed) throw failed instanceof Error ? failed : new Error("Grok did not answer.");
         })();
       },
     };
@@ -113,7 +148,7 @@ export function useDesk(character: Character, settings: Settings) {
       async speak(text, opts) {
         const current = characterRef.current;
         const botVoice = activeBotRef.current.voice;
-        const popp = activeBotRef.current.id === "supreme-leader";
+        const popp = activeBotRef.current.id === POPP_BOT_ID || !onCallRef.current;
         const preference = popp ? "offline" : settingsRef.current.ttsProvider === "auto" ? current.voice.provider : settingsRef.current.ttsProvider;
         const abort = () => bridge.cancelSpeak();
         opts?.signal?.addEventListener("abort", abort);
@@ -148,15 +183,55 @@ export function useDesk(character: Character, settings: Settings) {
         await speakBrowser(text, botVoice.offlinePitch, botVoice.offlineRate, level, opts?.signal);
       },
     };
-    const switchTo = async (bot: DeskBot, transcript: string) => {
+    const poppBot = () => BOTS.find((item) => item.id === POPP_BOT_ID) ?? BOTS[0]!;
+    const flashWake = () => {
+      setWakeFlash(true);
+      window.setTimeout(() => setWakeFlash(false), 700);
+    };
+    const speakPopp = async (text: string) => {
+      guardUntilRef.current = Date.now() + 8000;
+      lineSpeakingRef.current = true;
+      setLineSpeaking(true);
+      try {
+        const spoken = await bridge.speak({
+          text,
+          voice: {
+            ...characterRef.current.voice,
+            offlinePitch: POPP_PITCH,
+            offlineRate: POPP_RATE,
+            offlineVoiceHints: poppVoiceHints(settingsRef.current.poppVoice),
+          },
+          preference: "offline",
+          voiceMode: "popp",
+          pinnedVoice: settingsRef.current.poppVoice,
+        });
+        if (spoken.audioBase64) {
+          await playPcmBytes(
+            base64ToBytes(spoken.audioBase64),
+            (level) => {
+              levelRef.current = level;
+            },
+            undefined,
+            settingsRef.current.speakerDeviceId,
+            settingsRef.current.roboticEffect,
+          );
+        } else {
+          await speakBrowser(text, POPP_PITCH, POPP_RATE, (level) => {
+            levelRef.current = level;
+          });
+        }
+      } finally {
+        levelRef.current = 0;
+        lineSpeakingRef.current = false;
+        setLineSpeaking(false);
+        lastPoppAt.current = Date.now();
+        guardUntilRef.current = Date.now() + 1200;
+      }
+    };
+    const openCall = async (bot: DeskBot) => {
       if (armedMuteRef.current) {
         armedMuteRef.current = false;
         void bridge.muteGrok(false);
-      }
-      let missed = "";
-      if (onCallRef.current) {
-        const ended = await bridge.hangupCall();
-        if (!ended.ok) missed = "Tap Hang up in Grok Bot. ";
       }
       activeBotRef.current = bot;
       setActiveBot(bot);
@@ -166,28 +241,65 @@ export function useDesk(character: Character, settings: Settings) {
       setHangupIn(null);
       const opened = await bridge.summonBot(bot.chatUrl);
       guardUntilRef.current = Date.now() + 2500;
-      setHint(opened.started ? `On call with ${bot.name}.` : `${missed}${opened.message || "Tap Call in Grok Bot."}`);
-      if (settingsRef.current.polishTranscripts && hasKeyRef.current && bridge.isDesktop) {
-        void bridge
-          .streamChat(
-            { messages: cleanupRequest(transcript), model: settingsRef.current.model, reasoningEffort: "low" },
-            () => undefined,
-          )
-          .catch(() => undefined);
+      setHint(opened.started ? `On call with ${bot.name}.` : opened.message || "Tap Call in Grok Bot.");
+    };
+    const runHandoff = async (action: "transfer" | "return", bot: DeskBot) => {
+      const steps = handoffSteps(action, { onCall: onCallRef.current, targetName: bot.name, targetId: bot.id });
+      for (const step of steps) {
+        if (step.type === "speak-on-call" || step.type === "speak-local") await speakPopp(step.text);
+        else if (step.type === "hangup") {
+          onCallRef.current = false;
+          setOnCall(false);
+          setHangupIn(null);
+          const ended = await bridge.hangupCall();
+          const home = poppBot();
+          activeBotRef.current = home;
+          setActiveBot(home);
+          if (!ended.ok) setHint("Tap Hang up in Grok Bot.");
+        } else if (step.type === "start-call") await openCall(bot);
       }
+      if (action === "return") {
+        const next = queueRef.current.shift();
+        if (next && !onCallRef.current) void offerDictate(next);
+      }
+    };
+    const switchTo = async (bot: DeskBot, _transcript: string) => {
+      flashWake();
+      if (bot.id === POPP_BOT_ID) {
+        if (onCallRef.current) await runHandoff("return", poppBot());
+        return;
+      }
+      await runHandoff("transfer", bot);
+    };
+    const markAwake = () => {
+      asleepRef.current = false;
+      setAsleep(false);
+      lastPoppAt.current = Date.now();
     };
     const finishCall = async (reason: "command" | "silence") => {
       if (!onCallRef.current && reason === "silence") return;
-      const wasOn = onCallRef.current;
-      onCallRef.current = false;
-      setOnCall(false);
-      setHangupIn(null);
-      if (wasOn) void playHangupChime();
-      guardUntilRef.current = Date.now() + 1500;
-      const ended = await bridge.hangupCall();
-      setHint(ended.ok ? "Call ended." : "Tap Hang up in Grok Bot.");
-      const next = queueRef.current.shift();
-      if (next && !onCallRef.current) void offerDictate(next);
+      if (!onCallRef.current) return;
+      await runHandoff("return", poppBot());
+      markAwake();
+    };
+    const applyListen = async (command: ListenCommand) => {
+      if (command.type === "keep") {
+        keepListeningRef.current = true;
+        setKeepListening(true);
+        markAwake();
+      } else if (command.type === "sleep") {
+        keepListeningRef.current = false;
+        setKeepListening(false);
+        asleepRef.current = true;
+        setAsleep(true);
+      } else {
+        const next = { ...settingsRef.current, listenSeconds: command.seconds };
+        settingsRef.current = next;
+        onSettings?.(next);
+        await bridge.saveSettings(next);
+        markAwake();
+      }
+      await speakPopp(listenConfirm(command));
     };
     actionsRef.current = {
       switchTo: (bot) => void switchTo(bot, bot.wakePhrase),
@@ -198,10 +310,15 @@ export function useDesk(character: Character, settings: Settings) {
       const lists = defaultPhraseLists();
       void transcribeRef.current(pcm)
         .then(async (text) => {
-          const plan = fastPathFor(text, settingsRef.current.wakeSensitivity, {
-            transfer: phraseLines(settingsRef.current.transferPhrases, lists.transfer),
-            hangup: phraseLines(settingsRef.current.hangupPhrases, lists.hangup),
-          });
+          const plan = fastPathFor(
+            text,
+            settingsRef.current.wakeSensitivity,
+            {
+              transfer: phraseLines(settingsRef.current.transferPhrases, lists.transfer),
+              hangup: phraseLines(settingsRef.current.hangupPhrases, lists.hangup),
+            },
+            { onCall: onCallRef.current },
+          );
           if (plan.action === "arm" && !armedMuteRef.current) {
             armedMuteRef.current = true;
             await bridge.muteGrok(true);
@@ -215,6 +332,10 @@ export function useDesk(character: Character, settings: Settings) {
           if (plan.botId) {
             if (fastHandledRef.current) return;
             fastHandledRef.current = true;
+            if (plan.botId === POPP_BOT_ID) {
+              if (onCallRef.current) await finishCall("command");
+              return;
+            }
             const bot = BOTS.find((item) => item.id === plan.botId);
             if (bot) await switchTo(bot, text);
             return;
@@ -314,6 +435,29 @@ export function useDesk(character: Character, settings: Settings) {
       if (inCallGuard(Math.max(0, guardUntilRef.current - 2500), Date.now())) {
         return onCallRef.current ? "speech" : "nomatch";
       }
+      if (onCallRef.current) {
+        const lists = defaultPhraseLists();
+        const plan = planCallChange(activeBotRef.current.id, transcript, settingsRef.current.wakeSensitivity, {
+          transfer: phraseLines(settingsRef.current.transferPhrases, lists.transfer),
+          hangup: phraseLines(settingsRef.current.hangupPhrases, lists.hangup),
+        });
+        if (plan.kind === "return-to-popp") return "end";
+        if (plan.kind === "switch") return "wake";
+        return "speech";
+      }
+      const command = parseListenCommand(transcript);
+      if (command) {
+        pendingListenRef.current = command;
+        return "listen";
+      }
+      if (asleepRef.current) {
+        const heard = heardNow(transcript);
+        if (heard.type === "back") {
+          markAwake();
+          return shouldAskPopp(transcript) ? "talk" : "nomatch";
+        }
+        return "nomatch";
+      }
       if (pttRef.current) {
         pttRef.current = false;
         setPttArmed(false);
@@ -343,8 +487,11 @@ export function useDesk(character: Character, settings: Settings) {
         armedMuteRef.current = false;
         void bridge.muteGrok(false);
       }
+      if (heard.type === "return-to-popp") return "nomatch";
+      if (heard.type === "back") return shouldAskPopp(transcript) ? "talk" : "nomatch";
       if (heard.type === "end") return "end";
       if (heard.type === "wake") return "wake";
+      if (!onCallRef.current && shouldAskPopp(transcript)) return "talk";
       return onCallRef.current ? "speech" : "nomatch";
     });
     const stop = orch.on((event) => {
@@ -357,6 +504,13 @@ export function useDesk(character: Character, settings: Settings) {
         if (pending) {
           offerDictate({ botId: pending.bot.id, botName: pending.bot.name, chatUrl: pending.bot.chatUrl, text: pending.body });
         }
+      } else if (event.type === "listen") {
+        const command = pendingListenRef.current;
+        pendingListenRef.current = null;
+        if (command && !onCallRef.current) void applyListen(command);
+      } else if (event.type === "talk") {
+        lastPoppAt.current = Date.now();
+        if (!onCallRef.current) void orch.submitText(event.transcript);
       } else if (event.type === "end") {
         if (onCallRef.current) void finishCall("command");
       } else if (event.type === "speech") {
@@ -435,8 +589,8 @@ export function useDesk(character: Character, settings: Settings) {
     void mic
       .start(settings.micDeviceId, {
         onLevel: (level) => {
-          if (orchRef.current?.phase === "speaking") return;
-          levelRef.current = level;
+          setInputLevel(level);
+          if (orchRef.current?.phase === "speaking" || lineSpeakingRef.current) return;
           if (onCallRef.current && level > 0.12) lastVoiceRef.current = Date.now();
         },
         onStart: () => {
@@ -459,6 +613,7 @@ export function useDesk(character: Character, settings: Settings) {
               ? `Microphone unavailable. ${micError.message}`
               : "Microphone unavailable. Check Windows privacy settings.",
           );
+          setMicReady(false);
         }
       });
     return () => {
@@ -476,19 +631,27 @@ export function useDesk(character: Character, settings: Settings) {
       const timeout = settingsRef.current.silenceSeconds;
       const speaking = botSpeechDetectable();
       if (shouldHangUp(lastVoiceRef.current, Date.now(), timeout, speaking)) {
-        onCallRef.current = false;
-        setOnCall(false);
-        setHangupIn(null);
-        void playHangupChime();
-        void bridge.hangupCall().then((ended) => {
-          setHint(ended.ok ? "Call ended." : "Tap Hang up in Grok Bot.");
-        });
+        actionsRef.current.hangUp();
         return;
       }
       setHangupIn(hangupCountdown(lastVoiceRef.current, Date.now(), timeout, speaking));
     }, 250);
     return () => window.clearInterval(timer);
   }, [onCall, bridge]);
+
+  useEffect(() => {
+    if (onCall || asleep) return;
+    const timer = window.setInterval(() => {
+      const speaking = lineSpeakingRef.current || orchRef.current?.phase === "speaking";
+      if (shouldSleepListen(lastPoppAt.current, Date.now(), settingsRef.current.listenSeconds, speaking, keepListeningRef.current)) {
+        asleepRef.current = true;
+        setAsleep(true);
+        keepListeningRef.current = false;
+        setKeepListening(false);
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [onCall, asleep]);
 
   useEffect(() => {
     const idle = phase === "idle" || phase === "listening" || phase === "muted";
@@ -519,6 +682,12 @@ export function useDesk(character: Character, settings: Settings) {
     callLabel: onCall ? `On call with ${activeBot.name}` : "Idle — say a name",
     switchToBot: (bot: DeskBot) => actionsRef.current.switchTo(bot),
     hangUp: () => actionsRef.current.hangUp(),
+    lineSpeaking,
+    inputLevel,
+    wakeFlash,
+    micReady,
+    asleep,
+    keepListening,
     pendingMessage,
     pttArmed,
     armMessage: () => {

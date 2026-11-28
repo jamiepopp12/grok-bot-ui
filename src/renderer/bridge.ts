@@ -6,7 +6,7 @@ import { parseSettings } from "../core/settings";
 import { NEW_BOT_TEMPLATE } from "../core/template";
 import type { ApiMessage, Character, ReasoningEffort, Settings, TtsPreference, VoiceSettings } from "../core/types";
 import { testXaiKey } from "../core/xai";
-import leaderJson from "../../public/characters/supreme-leader.json";
+import leaderJson from "../../public/characters/popp-bot.json";
 
 export interface SpeakResult {
   audioBase64?: string;
@@ -76,6 +76,7 @@ export interface UpdateStatus {
   currentVersion: string;
   version: string;
   message: string;
+  checkedAt: string;
 }
 
 interface DesktopApi extends DeskBridge {
@@ -89,10 +90,11 @@ declare global {
 }
 
 const SETTINGS_KEY = "supreme-leader-desk-settings";
+let previewCheckedAt = "";
 const previewSecrets = new Map<string, string>();
 
 function bundledCharacters(): CharacterPayload {
-  return { characters: [parseCharacter(leaderJson, "supreme-leader.json")], errors: [] };
+  return { characters: [parseCharacter(leaderJson, "popp-bot.json")], errors: [] };
 }
 
 const previewBridge: DeskBridge = {
@@ -125,10 +127,10 @@ const previewBridge: DeskBridge = {
   testEleven: (key) => testElevenKey(key),
   async listCharacters() {
     try {
-      const response = await fetch("./characters/supreme-leader.json");
+      const response = await fetch("./characters/popp-bot.json");
       if (!response.ok) return bundledCharacters();
       return {
-        characters: [parseCharacter(await response.json(), "supreme-leader.json")],
+        characters: [parseCharacter(await response.json(), "popp-bot.json")],
         errors: [],
       };
     } catch {
@@ -223,9 +225,11 @@ const previewBridge: DeskBridge = {
       currentVersion: packageJson.version,
       version: "",
       message: "Updates run in the installed app.",
+      checkedAt: previewCheckedAt,
     };
   },
   async checkForUpdates() {
+    previewCheckedAt = new Date().toISOString();
     return this.updateStatus();
   },
   async installUpdate() {
