@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fastPathFor, hearDesk, planCallChange } from "../src/bots/calls";
 import { HANDBACK_LINE, TRANSFER_ANNOUNCEMENT, WELCOME_BACK_LINE, asleepWake, handoffSteps, shouldAskPopp } from "../src/bots/handoff";
-import { addressesAsleep, isSilenceHallucination, scorePoppWake } from "../src/bots/popp-wake";
+import { addressesAsleep, isRepeatedHallucination, isSilenceHallucination, scorePoppWake, wantsPoppBack } from "../src/bots/popp-wake";
+import { interpretCallButtons, stepCallWatch } from "../src/bots/call-watch";
 import { quipFromExchange, readQuip } from "../src/bots/quips";
 import { damp, poseTargets, resolveFigurePose, secondaryMotion } from "../src/renderer/figure-motion";
 import { avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, replyIsJoke, showThumbsUp, wavesActive } from "../src/renderer/avatar-pose";
@@ -258,6 +259,20 @@ describe("living figure", () => {
     expect(quipFromExchange("general knowledge", "Ok")).toBe("salute");
     expect(quipFromExchange("the plan", "Legendary. [quip:salute]")).toBe("salute");
     expect(quipFromExchange("pull my finger", "That's what she said.")).toBe("laugh");
+    for (const line of ["Hello pop-a-bot.", "hot pot, are you there?", "top spot. Hello.", "popabot", "hello pop"]) {
+      expect(scorePoppWake(line).matched, line).toBe(true);
+    }
+    expect(isSilenceHallucination("pop, pop, pop, pop")).toBe(true);
+    expect(isRepeatedHallucination(["pop", "pop", "pop"])).toBe(true);
+    expect(scorePoppWake("pop, pop, pop").matched).toBe(false);
+    expect(wantsPoppBack("transfer back to Popp Bot")).toBe(true);
+    expect(wantsPoppBack("roof so that sucks Hello PopBot")).toBe(true);
+    expect(planCallChange("supreme-leader", "Popp Bot").kind).toBe("return-to-popp");
+    expect(interpretCallButtons(["End voice chat"])).toBe("live");
+    expect(interpretCallButtons(["Start voice chat"])).toBe("idle");
+    const begun = { sawLive: true, idleStreak: 1, startedAt: 0 };
+    expect(stepCallWatch(begun, "idle", 1000).ended).toBe(true);
+    expect(stepCallWatch({ sawLive: false, idleStreak: 0, startedAt: 0 }, "unknown", 30_000).ended).toBe(false);
   });
 });
 
@@ -287,7 +302,7 @@ describe("Popp Bot wake while asleep", () => {
     expect(asleepWake("So you can hear me right now.")).toBe("ignore");
     expect(asleepWake("hey homer what is the type")).toBe("ignore");
     expect(asleepWake("Popp")).toBe("ignore");
-    expect(asleepWake("hey popp")).toBe("ignore");
+    expect(asleepWake("hey popp")).toBe("wake");
     expect(asleepWake("pop")).toBe("ignore");
     expect(asleepWake("hello")).toBe("ignore");
     expect(asleepWake("")).toBe("ignore");

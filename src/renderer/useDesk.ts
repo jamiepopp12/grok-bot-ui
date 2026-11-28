@@ -11,6 +11,7 @@ import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } f
 import { hangupCountdown, hearDesk, planCallChange, shouldHangUp, botSpeechDetectable, defaultPhraseLists, fastPathFor, inCallGuard } from "../bots/calls";
 import { handoffSteps, POPP_BOT_ID, poppAddress, shouldAskPopp } from "../bots/handoff";
 import { NEAR_MISS_MS, NEAR_SCORE, addressesAsleep, isSilenceHallucination, segmentIsQuiet, segmentRms } from "../bots/popp-wake";
+import { stepCallWatch, type CallWatch } from "../bots/call-watch";
 import { listenConfirm, parseListenCommand, shouldSleepListen, type ListenCommand } from "../bots/listen";
 import { phraseLines } from "../bots/phrases";
 import { cleanupRequest } from "../bots/supreme";
@@ -770,6 +771,35 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
       void mic.stop();
     };
   }, [muted, settings.micDeviceId]);
+
+  useEffect(() => {
+    if (!onCall || !bridge.isDesktop) return;
+    let watch: CallWatch = { sawLive: false, idleStreak: 0, startedAt: Date.now() };
+    let stopped = false;
+    const tick = async () => {
+      if (stopped || !onCallRef.current) return;
+      const probe = await bridge.callWatch();
+      if (stopped || !onCallRef.current) return;
+      const step = stepCallWatch(watch, probe.state, Date.now());
+      watch = step.state;
+      if (!step.ended) return;
+      onCallRef.current = false;
+      setOnCall(false);
+      setHangupIn(null);
+      const home = BOTS.find((item) => item.id === POPP_BOT_ID) ?? BOTS[0]!;
+      activeBotRef.current = home;
+      setActiveBot(home);
+      asleepRef.current = false;
+      setAsleep(false);
+      bridge.deskLog(`call ended ${step.reason}`);
+      setHint("Back with Popp Bot.");
+    };
+    const timer = window.setInterval(() => void tick(), 3000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [onCall, bridge]);
 
   useEffect(() => {
     if (!onCall) {

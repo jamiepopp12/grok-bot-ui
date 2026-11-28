@@ -295,7 +295,17 @@ function DeskView({
             >
               {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
             </button>
-            <Button variant="ghost" size="sm" className="desk-pill" data-testid="open-grok" onClick={() => void getBridge().openGrokBot()}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="desk-pill"
+              data-testid="open-grok"
+              onClick={() => {
+                const bridge = getBridge();
+                bridge.deskLog("open grok bot clicked");
+                void bridge.openGrokBot();
+              }}
+            >
               Open Grok Bot
             </Button>
           </div>

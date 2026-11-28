@@ -17,7 +17,6 @@ import type { ApiMessage, ReasoningEffort, SecretName, Settings, TtsPreference, 
 import { streamXaiChat, synthesizeXaiSpeech, testXaiKey } from "../core/xai";
 import { SecretVault } from "./secrets";
 import { summonTarget } from "../bots/switcher";
-import { SUPREME_APP_LINK } from "../bots/supreme";
 import { halfLayout } from "../core/layout";
 import { overlayEffect } from "../core/window-policy";
 import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
@@ -652,13 +651,41 @@ function registerIpc(): void {
     return window.isFullScreen();
   });
   ipcMain.handle("grok:open", async () => {
-    try {
-      await shell.openExternal(SUPREME_APP_LINK);
-      restoreOverlay();
-      return { ok: true, message: "Opened Grok Bot." };
-    } catch (error) {
-      return { ok: false, message: messageOf(error) };
+    log("open grok bot clicked");
+    if (process.platform === "win32") {
+      const focused = await runCapture(
+        "powershell.exe",
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "focus-grok.ps1")],
+        8000,
+      );
+      const parsed = lastJson(focused.out);
+      if (parsed?.focused === true) {
+        log("open grok bot focused");
+        return { ok: true, message: "Grok Bot is in front." };
+      }
+      log("open grok bot no window, launching");
     }
+    try {
+      await shell.openExternal("grokbot://");
+      log("open grok bot launch requested");
+      return { ok: true, message: "Launching Grok Bot." };
+    } catch (error) {
+      const message = messageOf(error);
+      log(`open grok bot launch failed ${message}`);
+      return { ok: false, message };
+    }
+  });
+  ipcMain.handle("grok:callWatch", async () => {
+    if (process.platform !== "win32") return { ok: false, window: false, state: "unknown" as const, names: [] as string[] };
+    const ran = await runCapture(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "uia-call.ps1"), "-Action", "watch", "-LogFile", uiaLogPath()],
+      8000,
+    );
+    const parsed = lastJson(ran.out);
+    const names = Array.isArray(parsed?.names) ? parsed.names.filter((name): name is string => typeof name === "string") : [];
+    const state = parsed?.state === "live" || parsed?.state === "idle" ? parsed.state : "unknown";
+    return { ok: parsed?.ok === true, window: parsed?.window === true, state, names };
   });
   ipcMain.handle("grok:summon", async (_event, url: string) => {
     const target = summonTarget(String(url ?? ""));

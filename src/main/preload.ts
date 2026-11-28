@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld("desk", {
   setLaunchAtStartup: (on: boolean) => ipcRenderer.invoke("startup:set", on),
   windowControl: (action: "minimize" | "close" | "fullscreen") => ipcRenderer.invoke("window:control", action),
   openGrokBot: () => ipcRenderer.invoke("grok:open"),
+  callWatch: () => ipcRenderer.invoke("grok:callWatch"),
   summonBot: (url: string) => ipcRenderer.invoke("grok:summon", url),
   hangupCall: () => ipcRenderer.invoke("grok:hangup"),
   muteGrok: (on: boolean) => ipcRenderer.invoke("grok:mute", on),
