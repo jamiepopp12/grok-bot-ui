@@ -9,6 +9,7 @@ import { isAbortError, messageOf, redactSecrets } from "../core/errors";
 import { chooseTtsProvider } from "../core/providers";
 import { buildSapiSsml } from "../core/sapi";
 import { poppVoiceHints, selectPoppVoice, type InstalledVoice } from "../core/popp-voice";
+import { focusTarget } from "../core/window-policy";
 import { defaultSettings, parseSettings } from "../core/settings";
 import { applyVoicePerformance } from "../core/speech";
 import { NEW_BOT_TEMPLATE } from "../core/template";
@@ -166,8 +167,7 @@ function createWindow(): void {
   });
   win.once("ready-to-show", () => {
     const settings = readSettings();
-    if (settings.halfSide === "left" || settings.halfSide === "right") applyHalf(settings.halfSide);
-    else if (settings.compactMode) applyCompact(true);
+    if (settings.compactMode) applyCompact(true);
     else {
       win?.show();
       win?.setFullScreen(true);
@@ -193,6 +193,28 @@ function restoreOverlay(): void {
   if (win.isMinimized()) win.restore();
   if (!win.isVisible()) win.show();
   win.show();
+}
+
+async function focusGrokWindow(): Promise<void> {
+  if (process.platform !== "win32") {
+    log("focus grok skipped platform");
+    return;
+  }
+  const result = await runCapture(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "focus-grok.ps1")],
+    8000,
+  );
+  const parsed = lastJson(result.out);
+  log(`focus grok focused=${parsed?.focused === true}`);
+}
+
+function focusOwnWindow(): void {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+  log("focus grok bot ui");
 }
 
 function applyHalf(side: "left" | "right") {
@@ -574,11 +596,7 @@ function registerIpc(): void {
     const previous = readSettings();
     const settings = writeSettings(value);
     if (previous.botDeskEnabled && !settings.botDeskEnabled) await wipeBotDesk(appDeskPaths());
-    if (settings.halfSide !== previous.halfSide) {
-      if (settings.halfSide === "left" || settings.halfSide === "right") await placeGrokBeside(settings.halfSide);
-    } else if (settings.compactMode !== previous.compactMode) {
-      applyCompact(settings.compactMode);
-    }
+    if (settings.compactMode !== previous.compactMode) applyCompact(settings.compactMode);
     return settings;
   });
   ipcMain.handle("updates:status", () => currentUpdateStatus());
@@ -652,6 +670,7 @@ function registerIpc(): void {
       const ran = await runUia("invoke", "call");
       const invoked = invokeResult(ran.out);
       keepOverlayVisible();
+      if (focusTarget(true) === "grok") await focusGrokWindow();
       if (invoked.ok) return { ok: true, started: true, message: "" };
       return { ok: true, started: false, message: "Tap Call in Grok Bot." };
     } catch (error) {
@@ -661,6 +680,7 @@ function registerIpc(): void {
   ipcMain.handle("grok:hangup", async () => {
     const ran = await runUia("invoke", "hangup");
     const invoked = invokeResult(ran.out);
+    if (focusTarget(false) === "self") focusOwnWindow();
     return { ok: invoked.ok, method: invoked.method };
   });
   ipcMain.handle("grok:mute", async (_event, on: boolean) => {
@@ -876,7 +896,7 @@ function registerIpc(): void {
                 payload.text,
                 payload.voice.offlinePitch,
                 payload.voice.offlineRate,
-                mode === "popp" ? "en-GB" : "en-US",
+                "en-US",
               );
               const bytes = await speakSapi(ssml, payload.voice.offlineVoiceHints ?? [], mode, payload.pinnedVoice ?? "");
               return { audioBase64: bytes.toString("base64"), mime: "audio/wav", provider: "offline" };

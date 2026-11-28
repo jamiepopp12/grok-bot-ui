@@ -96,8 +96,10 @@ export interface Settings {
   mirrorChat: boolean;
   /** Small always-on-top window so the Grok Bot chat can sit beside the overlay. */
   compactMode: boolean;
-  /** Which half of the work area the overlay keeps. Off leaves the full-screen desk. */
+  /** Kept so older settings files still load. The half-screen control is gone. */
   halfSide: "left" | "right" | "off";
+  /** The chat under the avatar. Jamie can hide it; the choice is saved. */
+  chatOpen: boolean;
   /** Hang up a Grok Bot call after this many quiet seconds. 10 to 120. Not Popp Bot's listen window. */
   silenceSeconds: number;
   /** Popp Bot returns to the wake word after this many quiet seconds. 0 means the listen timeout is off. */
@@ -114,9 +116,9 @@ export interface Settings {
   learnedCall: { name: string; automationId: string; controlType: string; path: string[] } | null;
   /** Recorded when Jamie clicks Hang up once. */
   learnedHangup: { name: string; automationId: string; controlType: string; path: string[] } | null;
-  /** Empty uses the British Popp Bot voice list. A name pins one installed voice. */
+  /** Empty uses the calm US male list. A name pins one installed voice. */
   poppVoice: string;
-  /** Wet mix for the Popp Bot robotic chain. 0 is dry. 0.12 is subtle. */
+  /** Wet mix for the light sheen. 0 is dry. */
   roboticEffect: number;
   /** Speak "Sending to…" with local SAPI when no call is up. */
   speakConfirmations: boolean;

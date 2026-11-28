@@ -62,7 +62,8 @@ export function AvatarStage({
         step = 0;
         elapsed = 0;
       }
-      const shape = mouthShape(step, current, reduced);
+      const holdOpen = new URLSearchParams(window.location.search).get("shot") === "talking";
+      const shape = holdOpen && current === "speak" ? "open" : mouthShape(step, current, reduced || hidden);
       node.dataset.pose = current;
       node.dataset.mouth = shape;
       node.style.setProperty("--amp", level.toFixed(3));
@@ -115,7 +116,7 @@ export function AvatarStage({
         <div className="popp-tilt">
           <img src={idleFrame} alt="" className="avatar-face" />
           <img ref={midMouth} src={mouthMid} alt="" className="avatar-mouth" data-mouth="mid" />
-          <img ref={openMouth} src={mouthOpenFrame} alt="" className="avatar-mouth" data-mouth="open" />
+          <img ref={openMouth} src={mouthOpenFrame} alt="" className="avatar-mouth" data-mouth="open" style={{ opacity: pose === "speak" ? "1" : "0" }} />
           <span className={`antenna-glow${cue.antenna ? " on" : ""}`} />
         </div>
         <span className={`listen-ring${cue.ring ? " on" : ""}`} />

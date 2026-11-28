@@ -34,7 +34,7 @@ select {
   --accent-2: #2f6bff;
   position: relative;
   min-height: 100dvh;
-  overflow: hidden;
+  overflow: auto;
   background:
     radial-gradient(920px 520px at 50% 12%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 68%),
     radial-gradient(640px 420px at 8% 100%, color-mix(in srgb, var(--accent-2) 18%, transparent), transparent 70%),
@@ -120,8 +120,8 @@ select {
 }
 
 .popp-avatar {
-  width: min(68vw, 280px);
-  height: min(68vw, 280px);
+  width: min(46vw, 220px);
+  height: min(46vw, 220px);
 }
 
 .popp-avatar .popp-tilt,
@@ -329,14 +329,14 @@ select {
 .antenna-glow {
   position: absolute;
   left: 50%;
-  top: 8%;
-  width: 10px;
-  height: 10px;
-  margin-left: -5px;
+  top: 15%;
+  width: 16px;
+  height: 22px;
+  margin-left: -8px;
   border-radius: 999px;
-  background: #f6c453;
+  background: radial-gradient(circle at 50% 30%, #fff6d0 0%, #f6c453 42%, transparent 72%);
   opacity: 0;
-  box-shadow: 0 0 10px 4px rgba(246, 196, 83, 0.85);
+  box-shadow: 0 0 18px 8px rgba(246, 196, 83, 0.9);
   pointer-events: none;
 }
 
@@ -362,7 +362,7 @@ select {
 
 .sound-wave {
   position: absolute;
-  inset: -4%;
+  inset: -6%;
   border-radius: 999px;
   border: 2px solid color-mix(in srgb, var(--accent) 80%, white);
   opacity: 0;
@@ -371,6 +371,10 @@ select {
 
 .pose-speak .sound-wave {
   animation: wave-out 1.15s ease-out infinite;
+}
+
+.pose-speak .wave-1 {
+  opacity: 0.55;
 }
 
 .pose-speak .wave-2 {
@@ -426,7 +430,7 @@ html.is-hidden .popp-avatar .listen-ring {
 }
 
 .reply-panel [data-testid="transcript"] {
-  max-height: min(28dvh, 240px);
+  max-height: min(18dvh, 140px);
 }
 
 .mic-viz[data-state="wake"] {
@@ -515,6 +519,6 @@ html.is-hidden .popp-avatar .listen-ring {
 }
 
 @keyframes wave-out {
-  0% { opacity: 0.55; transform: scale(0.92); }
-  100% { opacity: 0; transform: scale(calc(1.18 + var(--amp) * 0.12)); }
+  0% { opacity: 0.7; transform: scale(0.9); }
+  100% { opacity: 0; transform: scale(calc(1.28 + var(--amp) * 0.16)); }
 }

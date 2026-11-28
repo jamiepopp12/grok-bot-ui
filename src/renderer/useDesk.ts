@@ -15,7 +15,7 @@ import { phraseLines } from "../bots/phrases";
 import { cleanupRequest } from "../bots/supreme";
 import { BOTS, type DeskBot } from "../bots/map";
 import { maySpeakConfirmation, parseDictate, queueOrSend, speakRepliesEnabled, type OutboundMessage } from "../bots/dictate";
-import { POPP_PITCH, POPP_RATE, POPP_TEST_LINE, poppVoiceHints } from "../core/popp-voice";
+import { POPP_PITCH, POPP_RATE, POPP_TEST_LINE, POPP_XAI_SPEED, POPP_XAI_VOICE, poppTtsPreference, poppVoiceHints } from "../core/popp-voice";
 import { WhisperClient } from "./stt/whisperClient";
 
 function bytesToBase64(pcm: Float32Array): string {
@@ -150,7 +150,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
         const current = characterRef.current;
         const botVoice = activeBotRef.current.voice;
         const popp = activeBotRef.current.id === POPP_BOT_ID || !onCallRef.current;
-        const preference = popp ? "offline" : settingsRef.current.ttsProvider === "auto" ? current.voice.provider : settingsRef.current.ttsProvider;
+        const preference = popp ? poppTtsPreference(hasKeyRef.current) : settingsRef.current.ttsProvider === "auto" ? current.voice.provider : settingsRef.current.ttsProvider;
         const abort = () => bridge.cancelSpeak();
         opts?.signal?.addEventListener("abort", abort);
         const result = await bridge.speak({
@@ -158,9 +158,9 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
           voice: {
             ...current.voice,
             provider: preference,
-            xaiVoiceId: botVoice.xaiVoiceId,
-            xaiSpeed: botVoice.xaiSpeed,
-            useSpeechTags: botVoice.useSpeechTags,
+            xaiVoiceId: popp ? POPP_XAI_VOICE : botVoice.xaiVoiceId,
+            xaiSpeed: popp ? POPP_XAI_SPEED : botVoice.xaiSpeed,
+            useSpeechTags: popp ? false : botVoice.useSpeechTags,
             offlinePitch: popp ? POPP_PITCH : botVoice.offlinePitch,
             offlineRate: popp ? POPP_RATE : botVoice.offlineRate,
             offlineVoiceHints: popp ? poppVoiceHints(settingsRef.current.poppVoice) : botVoice.offlineVoiceHints,
@@ -198,11 +198,14 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
           text,
           voice: {
             ...characterRef.current.voice,
+            xaiVoiceId: POPP_XAI_VOICE,
+            xaiSpeed: POPP_XAI_SPEED,
+            useSpeechTags: false,
             offlinePitch: POPP_PITCH,
             offlineRate: POPP_RATE,
             offlineVoiceHints: poppVoiceHints(settingsRef.current.poppVoice),
           },
-          preference: "offline",
+          preference: poppTtsPreference(hasKeyRef.current),
           voiceMode: "popp",
           pinnedVoice: settingsRef.current.poppVoice,
         });
@@ -415,11 +418,14 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
           text: `Sending to ${item.botName}. ${item.text}`,
           voice: {
             ...characterRef.current.voice,
+            xaiVoiceId: POPP_XAI_VOICE,
+            xaiSpeed: POPP_XAI_SPEED,
+            useSpeechTags: false,
             offlinePitch: POPP_PITCH,
             offlineRate: POPP_RATE,
             offlineVoiceHints: poppVoiceHints(settingsRef.current.poppVoice),
           },
-          preference: "offline",
+          preference: poppTtsPreference(hasKeyRef.current),
           voiceMode: "popp",
           pinnedVoice: settingsRef.current.poppVoice,
         });
@@ -722,11 +728,14 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
           text: POPP_TEST_LINE,
           voice: {
             ...characterRef.current.voice,
+            xaiVoiceId: POPP_XAI_VOICE,
+            xaiSpeed: POPP_XAI_SPEED,
+            useSpeechTags: false,
             offlinePitch: POPP_PITCH,
             offlineRate: POPP_RATE,
             offlineVoiceHints: poppVoiceHints(pin),
           },
-          preference: "offline",
+          preference: poppTtsPreference(hasKeyRef.current),
           voiceMode: "popp",
           pinnedVoice: pin,
         });

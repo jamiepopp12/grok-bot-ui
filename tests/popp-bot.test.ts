@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fastPathFor, hearDesk, planCallChange } from "../src/bots/calls";
 import { HANDBACK_LINE, TRANSFER_ANNOUNCEMENT, WELCOME_BACK_LINE, asleepWake, handoffSteps, shouldAskPopp } from "../src/bots/handoff";
-import { avatarPose, flapIntervalMs, mouthShape, wavesActive } from "../src/renderer/avatar-pose";
+import { avatarPose, flapIntervalMs, listenCue, mouthShape, wavesActive } from "../src/renderer/avatar-pose";
+import { focusTarget } from "../src/core/window-policy";
 import { micViz } from "../src/renderer/mic-state";
 import { backupFileName, shouldReplacePersona } from "../src/main/persona-migrate";
 import { formatCheckedAt } from "../src/core/update-gate";
@@ -17,7 +18,10 @@ import {
   POPP_ROBOT_DEFAULT,
   POPP_TEST_LINE,
   POPP_VOICE_CHAIN,
+  POPP_XAI_SPEED,
+  POPP_XAI_VOICE,
   applyRoboticEffect,
+  poppTtsPreference,
   selectPoppVoice,
   type InstalledVoice,
 } from "../src/core/popp-voice";
@@ -60,6 +64,10 @@ describe("Popp Bot wake", () => {
     expect(portraits).toContain("popp-bot/idle.png");
     const station = readFileSync(new URL("../src/renderer/components/Station.tsx", import.meta.url), "utf8");
     expect(station).toContain("supreme-leader/avatar.jpg");
+    expect(station).not.toContain("Half screen");
+    expect(station).toContain("Show chat");
+    expect(station).toContain("Open Grok Bot");
+    expect(defaultSettings().chatOpen).toBe(true);
     const main = readFileSync(new URL("../src/main/main.ts", import.meta.url), "utf8");
     expect(main).toContain('path.join(app.getAppPath(), "build", "icon.png")');
   });
@@ -127,37 +135,44 @@ describe("silent updates", () => {
 });
 
 describe("Popp Bot voice", () => {
-  const ryan: InstalledVoice = {
+  const guy: InstalledVoice = {
+    name: "Microsoft Guy Online (Natural) - English (United States)",
+    culture: "en-US",
+    engine: "winrt",
+  };
+  const christopher: InstalledVoice = {
+    name: "Microsoft Christopher Online (Natural) - English (United States)",
+    culture: "en-US",
+    engine: "winrt",
+  };
+  const ryanUk: InstalledVoice = {
     name: "Microsoft Ryan Online (Natural) - English (United Kingdom)",
     culture: "en-GB",
     engine: "winrt",
   };
-  const thomas: InstalledVoice = {
-    name: "Microsoft Thomas Online (Natural) - English (United Kingdom)",
-    culture: "en-GB",
-    engine: "winrt",
-  };
-  const george: InstalledVoice = { name: "Microsoft George - English (United Kingdom)", culture: "en-GB", engine: "sapi" };
   const hazel: InstalledVoice = { name: "Microsoft Hazel", culture: "en-GB", engine: "sapi" };
-  const david: InstalledVoice = { name: "Microsoft David", culture: "en-US", engine: "sapi" };
+  const david: InstalledVoice = { name: "Microsoft David Desktop - English (United States)", culture: "en-US", engine: "sapi" };
   const susan: InstalledVoice = { name: "Microsoft Susan - English (United Kingdom)", culture: "en-GB", engine: "sapi" };
+  const mark: InstalledVoice = { name: "Microsoft Mark - English (United States)", culture: "en-US", engine: "sapi" };
 
-  it("walks the preference list, then any en-GB voice, then the default", () => {
-    expect(POPP_VOICE_CHAIN[0]).toMatch(/Ryan/);
-    expect(POPP_RATE).toBe(1.05);
-    expect(POPP_PITCH).toBe(0.9);
-    expect(POPP_ROBOT_DEFAULT).toBeGreaterThanOrEqual(0.1);
-    expect(POPP_ROBOT_DEFAULT).toBeLessThanOrEqual(0.15);
-    expect(POPP_TEST_LINE).toContain("Good morning, Jamie");
-    expect(selectPoppVoice([david, ryan]).name).toBe(ryan.name);
-    expect(selectPoppVoice([thomas]).matched).toBe("Microsoft Thomas Online (Natural)");
-    expect(selectPoppVoice([george, david]).name).toBe(george.name);
-    expect(selectPoppVoice([hazel, david]).name).toBe(hazel.name);
-    expect(selectPoppVoice([susan, david])).toMatchObject({ via: "en-gb", name: susan.name });
-    expect(selectPoppVoice([david])).toMatchObject({ via: "default", name: "" });
+  it("prefers a calm US male voice and skips the British pack", () => {
+    expect(POPP_VOICE_CHAIN[0]).toMatch(/Guy/);
+    expect(POPP_XAI_VOICE).toBe("rex");
+    expect(POPP_XAI_SPEED).toBeLessThan(1);
+    expect(POPP_RATE).toBeLessThan(1);
+    expect(POPP_PITCH).toBeLessThan(1);
+    expect(POPP_ROBOT_DEFAULT).toBeGreaterThan(0);
+    expect(POPP_ROBOT_DEFAULT).toBeLessThanOrEqual(0.08);
+    expect(POPP_TEST_LINE).toContain("Jamie");
+    expect(poppTtsPreference(true)).toBe("xai");
+    expect(poppTtsPreference(false)).toBe("offline");
+    expect(selectPoppVoice([david, guy]).name).toBe(guy.name);
+    expect(selectPoppVoice([christopher, david]).name).toBe(christopher.name);
+    expect(selectPoppVoice([david, ryanUk, hazel, susan]).name).toBe(david.name);
+    expect(selectPoppVoice([mark])).toMatchObject({ via: "male", name: mark.name });
+    expect(selectPoppVoice([hazel, susan])).toMatchObject({ via: "default", name: "" });
     expect(selectPoppVoice([], "Microsoft Hazel")).toMatchObject({ via: "default" });
-    expect(selectPoppVoice([hazel, ryan], hazel.name)).toMatchObject({ via: "pinned", name: hazel.name });
-    expect(selectPoppVoice([ryan], "missing voice").name).toBe(ryan.name);
+    expect(selectPoppVoice([david, guy], david.name)).toMatchObject({ via: "pinned", name: david.name });
   });
 
   it("keeps the robotic chain under -1 dBFS", () => {
@@ -175,11 +190,25 @@ describe("Popp Bot voice", () => {
 
 describe("Popp Bot wake while asleep", () => {
   it("accepts Hey Popp Bot and the short forms, and ignores other talk", () => {
-    for (const line of ["Popp Bot", "Popp bot", "Pop Bot", "PopBot", "Hey Popp Bot", "Hey PopBot", "hey pop bot"]) {
+    for (const line of [
+      "Popp Bot",
+      "Popp bot",
+      "Pop Bot",
+      "PopBot",
+      "Hey Popp Bot",
+      "Hey PopBot",
+      "hey pop bot",
+      "OK Popp Bot",
+      "Hi Popp Bot",
+      "Yo Popp Bot",
+    ]) {
       expect(asleepWake(line), line).toBe("wake");
     }
     expect(asleepWake("Hey Popp Bot what time is it")).toBe("talk");
     expect(asleepWake("hey homer what is the type")).toBe("ignore");
+    expect(asleepWake("Popp")).toBe("ignore");
+    expect(asleepWake("hey popp")).toBe("ignore");
+    expect(asleepWake("pop")).toBe("ignore");
     expect(asleepWake("hello")).toBe("ignore");
     expect(asleepWake("")).toBe("ignore");
   });
@@ -219,6 +248,8 @@ describe("avatar and mic states", () => {
     ]);
     expect(mouthShape(2, "idle", false)).toBe("closed");
     expect(mouthShape(0, "speak", true)).toBe("open");
+    expect(listenCue("listen", false).antenna).toBe(true);
+    expect(listenCue("speak", false).antenna).toBe(false);
     expect(wavesActive("speak", false)).toBe(true);
     expect(wavesActive("speak", true)).toBe(false);
     expect(wavesActive("idle", false)).toBe(false);

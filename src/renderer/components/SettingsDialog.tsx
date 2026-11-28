@@ -104,7 +104,7 @@ export function SettingsDialog({
           <Panel eyebrow="Voice" title="How Popp Bot sounds">
             <Field label="Windows voice" htmlFor="popp-voice">
               <select id="popp-voice" className="field" value={draft.poppVoice} onChange={(event) => void apply({ ...draft, poppVoice: event.target.value })}>
-                <option value="">Auto · Ryan, Thomas, George, Hazel, then en-GB</option>
+                <option value="">Auto · Guy, Christopher, Ryan, then David</option>
                 {POPP_VOICE_CHAIN.map((name) => (
                   <option key={name} value={name}>{name}</option>
                 ))}
@@ -125,7 +125,7 @@ export function SettingsDialog({
             </Field>
             <div>
               <div className="setting-row">
-                <Label htmlFor="robot">Robotic effect</Label>
+                <Label htmlFor="robot">Voice sheen</Label>
                 <span className="text-sm text-white/70">{draft.roboticEffect < 0.04 ? "Off" : draft.roboticEffect < 0.2 ? "Subtle" : "Stronger"}</span>
               </div>
               <Slider
@@ -254,13 +254,7 @@ export function SettingsDialog({
           </Panel>
 
           <Panel eyebrow="This PC" title="Window and updates">
-            <Field label="Half screen" htmlFor="half-side" hint="Moves this window now. Grok Bot moves only if its window title matches.">
-              <select id="half-side" className="field" value={draft.halfSide} onChange={(event) => void apply({ ...draft, halfSide: event.target.value as Settings["halfSide"], compactMode: false })}>
-                <option value="off">Full screen</option>
-                <option value="left">This window on the left</option>
-                <option value="right">This window on the right</option>
-              </select>
-            </Field>
+            <p className="setting-hint">A live call brings Grok Bot forward. Popp Bot brings this window forward. Nothing is resized.</p>
             <Row label="Launch when Windows starts">
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>

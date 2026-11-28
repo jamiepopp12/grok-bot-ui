@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { planCallChange, planPick } from "../src/bots/calls";
 import { botForTranscript } from "../src/bots/map";
 import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "../src/bots/phrases";
-import { overlayEffect } from "../src/core/window-policy";
+import { focusTarget, overlayEffect } from "../src/core/window-policy";
 
 const homerUrl = "grokbot://app/v1/agent?id=1e382b82-463c-467a-b2e0-54dbab110077";
 const comicUrl = "grokbot://app/v1/agent?id=9beac483-4f43-4513-8cb2-5e61deee9f9c";
@@ -115,6 +115,8 @@ describe("split screen stays put", () => {
       expect(effect.focusOverlay).toBe(false);
     }
     expect(overlayEffect("manual-minimize").minimize).toBe(true);
+    expect(focusTarget(true)).toBe("grok");
+    expect(focusTarget(false)).toBe("self");
   });
 
   it("the call path in main no longer minimizes or restores the overlay", () => {

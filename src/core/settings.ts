@@ -29,6 +29,7 @@ const settingsSchema = z.object({
   hangupButtonNames: z.string().default(DEFAULT_HANGUP_NAMES),
   transferPhrases: z.string().default(DEFAULT_TRANSFER_PHRASES.join("\n")),
   hangupPhrases: z.string().default(DEFAULT_HANGUP_PHRASES.join("\n")),
+  chatOpen: z.boolean().default(true),
   learnedCall: z
     .object({
       name: z.string().default(""),

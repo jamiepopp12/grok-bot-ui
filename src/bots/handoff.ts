@@ -56,11 +56,16 @@ const CHATTER = new Set([
 ]);
 
 const POPP_ADDRESSES = ["grok bot bot", "popp bot", "pop bot", "poppbot", "popbot", "grok bot"];
-const POPP_GREETING = new Set(["hey", "hi", "ok", "okay"]);
+const POPP_GREETING = new Set(["hey", "hi", "yo", "ok", "okay"]);
 
 /**
- * Popp Bot's own name, with an optional Hey/Hi/OK in front.
- * "Hey Homer" is not handled here, so other bots stay strict.
+ * Popp Bot's own name, with one optional greeting in front:
+ * Hey, Hi, Yo, OK, or Okay. "Hey Homer" is not handled here.
+ *
+ * Bare "Popp" is intentionally not a wake word. It is one short token, and
+ * the fuzzy matcher will also accept "pop" and similar one-edit words, which
+ * fires on ordinary speech. "Popp Bot" (and the short forms above) is the
+ * shortest phrase that stays specific.
  */
 export function poppAddress(transcript: string): { matched: boolean; remainder: string } {
   let words = speechWords(transcript);
