@@ -118,9 +118,9 @@ export function poppVoiceHints(pinned = ""): string[] {
   });
 }
 
-/** xAI Rex when a key is saved. Otherwise the offline male voice. */
-export function poppTtsPreference(hasXaiKey: boolean): "xai" | "offline" {
-  return hasXaiKey ? "xai" : "offline";
+/** Popp Bot always speaks with xAI. A missing key is reported there. It does not fall back to Windows. */
+export function poppTtsPreference(_hasXaiKey = true): "xai" {
+  return "xai";
 }
 
 /**

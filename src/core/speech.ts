@@ -24,6 +24,22 @@ export function stripMarkup(text: string): string {
     .trim();
 }
 
+/**
+ * Words that can be spoken before the reply is finished.
+ * A closed sentence wins. Otherwise the first clause, once it is long enough to say.
+ */
+export function earlySpeech(text: string): string {
+  const clean = stripMarkup(text);
+  if (!clean) return "";
+  const finished = completeSentences(clean, false);
+  if (finished[0]) return finished[0];
+  const comma = clean.indexOf(",");
+  if (comma >= 16) return clean.slice(0, comma).trim();
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 8) return words.slice(0, 8).join(" ");
+  return "";
+}
+
 /** Sentences finished so far. The last one is held back until `final` if it has no closing punctuation. */
 export function completeSentences(text: string, final: boolean): string[] {
   const clean = stripMarkup(text);

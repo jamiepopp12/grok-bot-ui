@@ -87,6 +87,8 @@ export interface Settings {
   sttBackend: SttPreference;
   /** True after 1.0.17 backed up settings and switched listening to Grok. */
   speechEngine1017: boolean;
+  /** True after 1.0.19 cleared a saved Windows voice and locked speech to xAI. */
+  voiceLocked1019: boolean;
   wakeThreshold: number | null;
   /** Strict, Normal, or Loose. Loose is the out-of-the-box setting. */
   wakeSensitivity: WakeSensitivity;

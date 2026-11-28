@@ -16,6 +16,7 @@ export type TurnPlan =
   | { type: "ack" }
   | { type: "talk"; text: string }
   | { type: "transfer"; botId: string; name: string }
+  | { type: "confirm"; botId: string; name: string }
   | { type: "sleep" }
   | { type: "keep" }
   | { type: "phrase"; command: PhraseCommand }
@@ -23,7 +24,13 @@ export type TurnPlan =
 
 export function planUtterance(
   transcript: string,
-  ctx: { onCall: boolean; asleep: boolean; producingAudio?: boolean; tune?: WakeTune },
+  ctx: {
+    onCall: boolean;
+    asleep: boolean;
+    producingAudio?: boolean;
+    tune?: WakeTune;
+    pending?: { id: string; name: string } | null;
+  },
 ): TurnPlan {
   if (ctx.onCall && ctx.producingAudio) return { type: "ignore" };
   if (ctx.onCall) {
@@ -39,7 +46,8 @@ export function planUtterance(
   if (dictated) return { type: "dictate", botId: dictated.bot.id, botName: dictated.bot.name, text: dictated.body };
   const addressed = poppAddress(transcript, ctx.tune);
   const transferSource = addressed.matched && addressed.remainder ? addressed.remainder : transcript;
-  const transfer = transferHit(transferSource) ?? (addressed.matched ? transferHit(transcript) : null);
+  const transfer =
+    transferHit(transferSource, ctx.pending) ?? (addressed.matched ? transferHit(transcript, ctx.pending) : null);
   if (transfer) return transfer;
   if (addressed.matched && !addressed.remainder) return { type: "ack" };
   if (addressed.matched && addressed.remainder) return { type: "talk", text: addressed.remainder };
@@ -47,10 +55,16 @@ export function planUtterance(
   return { type: "ignore" };
 }
 
-function transferHit(transcript: string): { type: "transfer"; botId: string; name: string } | null {
-  const decision = decideTransfer(transcript);
-  if (decision.kind !== "transfer") return null;
-  return { type: "transfer", botId: decision.botId, name: decision.name };
+function transferHit(
+  transcript: string,
+  pending?: { id: string; name: string } | null,
+): { type: "transfer"; botId: string; name: string } | { type: "confirm"; botId: string; name: string } | null {
+  const decision = decideTransfer(transcript, { pending });
+  if (decision.kind === "transfer" || decision.kind === "yes") {
+    return { type: "transfer", botId: decision.botId, name: decision.name };
+  }
+  if (decision.kind === "confirm") return { type: "confirm", botId: decision.botId, name: decision.name };
+  return null;
 }
 
 /** Local wait after a transcript before the model or a transfer. The 1.0.16 path waited on a speaker check. */

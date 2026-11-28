@@ -12,8 +12,10 @@ export const NEAR_MISS_MS = 12_000;
 
 const POP_WORDS = new Set(["pop", "popp", "pa", "hop", "top", "hot", "pup"]);
 const GREETINGS = new Set(["hello", "hey", "hi", "hiya"]);
+/** These only count as the name when a greeting sits immediately in front. */
+const WEAK_HEADS = new Set(["hot", "top", "hop", "pa", "pup"]);
 const MID_FILLER = new Set(["a", "the", "uh", "um"]);
-const BOT_WORDS = new Set(["bot", "bott", "but", "pot", "on", "flop", "flap", "bop", "boat", "bought"]);
+const BOT_WORDS = new Set(["bot", "bott", "on", "flop", "flap", "bop", "boat", "bought"]);
 
 const HALLUCINATIONS = new Set([
   "you",
@@ -76,6 +78,8 @@ function botLike(word: string, head: string): number {
     return head === "pop" || head === "popp" || head === "top" || head === "hot" || head === "hop" ? 0.9 : 0;
   }
   if (word === "bot") return 1;
+  // "but" and "pot" are ordinary words. They are not "bot" except for the exact spellings above.
+  if (word === "but" || word === "pot") return 0;
   // "bought" is six letters. Whisper and Grok both turn "bot" into it after "pop".
   if (word === "bought") return head === "pop" || head === "popp" ? 0.9 : 0;
   if (BOT_WORDS.has(word)) return 0.9;
@@ -89,7 +93,7 @@ function botLike(word: string, head: string): number {
 /** "popbot" and "popflop" are one token after Whisper drops the space. */
 function gluedPair(word: string): { score: number } | null {
   if (word === "ohbot" || word === "obot") return { score: 0.86 };
-  for (const head of ["popp", "pop", "hot", "hop", "top", "pa"]) {
+  for (const head of ["popp", "pop"]) {
     if (!word.startsWith(head) || word.length <= head.length + 1) continue;
     const tail = word.slice(head.length);
     const second = botLike(tail, head);
@@ -125,8 +129,11 @@ function variantHit(words: string[], variants: string[]): WakeScore | null {
   return null;
 }
 
+/** The name has to start in one of the first four words. Later "Popp Bot" is the model's own voice. */
+const WAKE_START = 4;
+
 /** Spellings Grok's transcriber has produced for the wake phrase. Checked before the fuzzy score. */
-const WAKE_SPELLINGS: string[][] = [
+export const WAKE_SPELLINGS: string[][] = [
   ["hey", "popp", "bot"],
   ["hello", "popp", "bot"],
   ["hey", "pop", "bot"],
@@ -143,7 +150,7 @@ const WAKE_SPELLINGS: string[][] = [
 ];
 
 function spellingHit(words: string[]): WakeScore | null {
-  const start = Math.min(words.length, 4);
+  const start = Math.min(words.length, WAKE_START);
   for (let i = 0; i < start; i++) {
     for (const target of WAKE_SPELLINGS) {
       if (i + target.length > words.length) continue;
@@ -167,7 +174,7 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: W
   const learned = variantHit(words, tune?.variants ?? []);
   if (learned) return learned;
   const threshold = tune?.threshold ?? WAKE_SCORE;
-  const limit = Math.min(words.length, Math.max(1, window));
+  const limit = Math.min(words.length, Math.max(1, window), WAKE_START);
   let bestScore = 0;
   let bestEnd = 0;
   for (let i = 0; i < limit; i++) {
@@ -178,14 +185,6 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: W
       bestEnd = next.end;
     }
     const head = words[i] ?? "";
-    if (GREETINGS.has(head) && i + 1 < words.length && i + 1 < limit + 1) {
-      const named = popLike(words[i + 1] ?? "");
-      if (named >= 0.84) {
-        const next = keep(bestScore, bestEnd, 0.86, i + 2);
-        bestScore = next.score;
-        bestEnd = next.end;
-      }
-    }
     if ((head === "oh" || head === "o") && i + 1 < words.length) {
       const second = botLike(words[i + 1] ?? "", "pop");
       if (second >= 0.9) {
@@ -195,9 +194,12 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: W
       }
     }
     if ((head === "up" || head === "papa" || head === "poppa" || head === "pappa") && (words[i + 1] === "bot" || words[i + 1] === "bott")) {
-      const next = keep(bestScore, bestEnd, 0.88, i + 2);
-      bestScore = next.score;
-      bestEnd = next.end;
+      const greeted = head !== "up" || GREETINGS.has(words[i - 1] ?? "");
+      if (greeted) {
+        const next = keep(bestScore, bestEnd, 0.88, i + 2);
+        bestScore = next.score;
+        bestEnd = next.end;
+      }
     }
     if ((head === "pop" || head === "popp") && words[i + 1] === head) {
       const next = keep(bestScore, bestEnd, 0.86, i + 2);
@@ -205,6 +207,7 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: W
       bestEnd = next.end;
     }
     if (i + 1 >= words.length) continue;
+    if (WEAK_HEADS.has(head) && !GREETINGS.has(words[i - 1] ?? "")) continue;
     const first = popLike(head);
     if (first <= 0) continue;
     let secondIndex = i + 1;
@@ -228,20 +231,34 @@ export interface WakeStats {
   hit: number;
   miss: number;
   other: number;
+  unmatched?: number;
 }
 
-/** A miss is a near wake that did not match. Ordinary speech is other, not a miss. */
-export function recordWakeStat(stats: WakeStats, score: number, matched: boolean): void {
+/** A miss is a near wake that did not match. Ordinary speech is other, not a miss. While asleep, a non-match is unmatched. */
+export function recordWakeStat(stats: WakeStats, score: number, matched: boolean, asleep = false): void {
   stats.heard += 1;
-  if (matched) stats.hit += 1;
-  else if (score >= NEAR_SCORE) stats.miss += 1;
+  if (matched) {
+    stats.hit += 1;
+    return;
+  }
+  if (asleep) {
+    stats.unmatched = (stats.unmatched ?? 0) + 1;
+    return;
+  }
+  if (score >= NEAR_SCORE) stats.miss += 1;
   else stats.other += 1;
 }
 
-export function wakeStatsLine(stats: { heard: number; hit: number; miss: number; other?: number }): string {
+/** Desk log for a line heard while asleep that was not a wake. */
+export function unmatchedWakeLog(text: string): string {
+  const clipped = text.replace(/\s+/g, " ").trim().slice(0, 80);
+  return `desk wake unmatched ${JSON.stringify(clipped)}`;
+}
+
+export function wakeStatsLine(stats: { heard: number; hit: number; miss: number; other?: number; unmatched?: number }): string {
   const attempts = stats.hit + stats.miss;
   const rate = attempts ? stats.hit / attempts : 0;
-  return `desk wake-stats heard=${stats.heard} attempts=${attempts} hit=${stats.hit} miss=${stats.miss} other=${stats.other ?? 0} rate=${rate.toFixed(2)}`;
+  return `desk wake-stats heard=${stats.heard} attempts=${attempts} hit=${stats.hit} miss=${stats.miss} other=${stats.other ?? 0} unmatched=${stats.unmatched ?? 0} rate=${rate.toFixed(2)}`;
 }
 
 /** Same cutoffs as the faster-whisper sidecar. Silence often comes back as "You". */

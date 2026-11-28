@@ -3,7 +3,7 @@ import { CancelledError, isAbortError, messageOf } from "./errors";
 import { matchWake, type WakeSensitivity } from "./fuzzy";
 import { Session } from "./session";
 import { readQuip, quipFromExchange } from "../bots/quips";
-import { completeSentences, prepareSpokenText, userWantsLongForm } from "./speech";
+import { completeSentences, earlySpeech, prepareSpokenText, stripMarkup, userWantsLongForm } from "./speech";
 import type { Character, LlmClient, Phase, SpeechToText, TextToSpeech } from "./types";
 
 export type SpotKind = "wake" | "end" | "speech" | "nomatch" | "dictate" | "talk" | "listen" | "phrase";
@@ -241,7 +241,7 @@ export class Orchestrator {
     this.emit({ type: "draft", text: "" });
     this.setPhase("thinking");
     let assistant = "";
-    let sent = 0;
+    let voiced = "";
     let chain = Promise.resolve();
     const asked = userWantsLongForm(text);
     const maxSentences = this.character.maxSpokenSentences;
@@ -273,11 +273,31 @@ export class Orchestrator {
       });
     };
     const queueReady = (final: boolean) => {
-      const ready = completeSentences(assistant, final);
+      const clean = stripMarkup(assistant);
+      if (!voiced) {
+        const early = earlySpeech(clean) || (final ? (completeSentences(clean, true)[0] ?? "") : "");
+        if (early) {
+          speakPiece(early);
+          voiced = early;
+        }
+        if (!final && !completeSentences(clean, false).length) return;
+      }
+      const ready = completeSentences(clean, final);
       const cap = asked ? ready.length : Math.min(ready.length, maxSentences);
-      while (sent < cap) {
-        speakPiece(ready[sent] ?? "");
-        sent += 1;
+      for (let i = 0; i < cap; i++) {
+        const sentence = (ready[i] ?? "").trim();
+        if (!sentence) continue;
+        if (voiced === sentence || voiced.startsWith(sentence)) continue;
+        if (sentence.startsWith(voiced)) {
+          const rest = sentence.slice(voiced.length).trim().replace(/^[,.\s]+/, "");
+          voiced = sentence;
+          if (rest) speakPiece(rest);
+          continue;
+        }
+        if (!voiced.includes(sentence)) {
+          speakPiece(sentence);
+          voiced = `${voiced} ${sentence}`.trim();
+        }
       }
     };
     try {

@@ -9,10 +9,12 @@ const settingsSchema = z.object({
   onboardingComplete: z.boolean().default(false),
   model: z.string().min(1).default(DEFAULT_MODEL),
   reasoningEffort: z.enum(["low", "medium", "high", "xhigh"]).default("low"),
-  ttsProvider: z.enum(["auto", "xai", "elevenlabs", "offline"]).default("auto"),
+  ttsProvider: z.enum(["auto", "xai", "elevenlabs", "offline"]).default("xai"),
   sttBackend: z.enum(["auto", "xai", "sidecar", "browser"]).default("xai"),
   /** Set on the first launch of 1.0.17, after the speech settings backup. */
   speechEngine1017: z.boolean().default(false),
+  /** Set on the first launch of 1.0.19, when speaking was locked to xAI eve. */
+  voiceLocked1019: z.boolean().default(false),
   wakeThreshold: z.number().min(0.6).max(0.99).nullable().default(null),
   wakeSensitivity: z.enum(["strict", "normal", "loose"]).default("loose" satisfies WakeSensitivity),
   micDeviceId: z.string().default(""),

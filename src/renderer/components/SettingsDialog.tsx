@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { Character, Settings } from "../../core/types";
-import { POPP_VOICE_CHAIN } from "../../core/popp-voice";
 import { formatCheckedAt } from "../../core/update-gate";
 import { getBridge, type UpdateStatus } from "../bridge";
 import { listAudioDevices } from "../audio/mic";
@@ -17,7 +16,6 @@ import poppAvatar from "../../../assets/characters/popp-bot/parts/head.png";
 export function SettingsDialog({
   open,
   onOpenChange,
-  character,
   settings,
   onSettings,
   onChanged,
@@ -33,13 +31,12 @@ export function SettingsDialog({
   onSettings: (settings: Settings) => void;
   onChanged: () => void;
   onClear: () => void;
-  onTestVoice: (preview: { poppVoice: string; roboticEffect: number }) => void;
+  onTestVoice: (preview: { roboticEffect: number }) => void;
   onTrainVoice?: () => void;
   keepListening?: boolean;
 }) {
   const bridge = getBridge();
   const [xai, setXai] = useState("");
-  const [eleven, setEleven] = useState("");
   const [note, setNote] = useState("");
   const [phrases, setPhrases] = useState<string[]>([]);
   const [phraseDraft, setPhraseDraft] = useState("");
@@ -49,7 +46,6 @@ export function SettingsDialog({
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
   const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
   const [draft, setDraft] = useState(settings);
-  const [voices, setVoices] = useState<{ name: string }[]>([]);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [graphics, setGraphics] = useState("Graphics: checking");
   const draftRef = useRef(draft);
@@ -61,7 +57,6 @@ export function SettingsDialog({
     setToast("");
     void bridge.updateStatus().then(setUpdate);
     void bridge.gpuStatus().then((status) => setGraphics(status.line));
-    void bridge.listVoices().then((rows) => setVoices(rows.map((row) => ({ name: row.name }))));
     void bridge.getPersonality().then((book) => setPhrases(book.phrases.map((phrase) => phrase.text)));
     void bridge.voiceStatus().then((status) => setVoiceTrainNote(status.needsInstall ? status.note : "Speaker check is on."));
     void listAudioDevices()
@@ -106,32 +101,10 @@ export function SettingsDialog({
             <div>
               <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Assistant</p>
               <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Popp Bot</h3>
-              <p className="setting-hint">Local Grok voice. Supreme Leader is a transfer, not this assistant.</p>
             </div>
           </section>
 
           <Panel eyebrow="Voice" title="How Popp Bot sounds">
-            <Field label="Windows voice" htmlFor="popp-voice">
-              <select id="popp-voice" className="field" value={draft.poppVoice} onChange={(event) => void apply({ ...draft, poppVoice: event.target.value })}>
-                <option value="">Auto · Guy, Christopher, Ryan, then David. Cloud voice is Leo.</option>
-                {POPP_VOICE_CHAIN.map((name) => (
-                  <option key={name} value={name}>{name}</option>
-                ))}
-                {voices
-                  .filter((voice) => !POPP_VOICE_CHAIN.some((name) => voice.name.startsWith(name) || name.startsWith(voice.name)))
-                  .map((voice) => (
-                    <option key={voice.name} value={voice.name}>{voice.name}</option>
-                  ))}
-              </select>
-            </Field>
-            <Field label="Spoken with" htmlFor="voice-provider">
-              <select id="voice-provider" className="field" value={draft.ttsProvider} onChange={(event) => void apply({ ...draft, ttsProvider: event.target.value as Settings["ttsProvider"] })}>
-                <option value="offline">Offline Windows voice</option>
-                <option value="auto">Automatic: xAI, then ElevenLabs, then offline</option>
-                <option value="xai">xAI speech ({character.voice.xaiVoiceId})</option>
-                <option value="elevenlabs">ElevenLabs designed voice</option>
-              </select>
-            </Field>
             <div>
               <div className="setting-row">
                 <Label htmlFor="robot">Voice sheen</Label>
@@ -173,7 +146,7 @@ export function SettingsDialog({
                 onValueCommit={() => void apply(draftRef.current)}
               />
             </div>
-            <Button type="button" variant="ghost" onClick={() => onTestVoice({ poppVoice: draft.poppVoice, roboticEffect: draft.roboticEffect })}>
+            <Button type="button" variant="ghost" onClick={() => onTestVoice({ roboticEffect: draft.roboticEffect })}>
               Test voice
             </Button>
           </Panel>
@@ -335,7 +308,7 @@ export function SettingsDialog({
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>
             <div className="update-readout" data-testid="update-status">
-              <p>Version {update?.currentVersion || "1.0.18"}</p>
+              <p>Version {update?.currentVersion || "1.0.21"}</p>
               <p data-testid="graphics-line">{graphics}</p>
               <p>Last check {formatCheckedAt(update?.checkedAt ?? "")}</p>
               <p>{update?.message || "Idle until the installed app checks."}</p>
@@ -359,9 +332,6 @@ export function SettingsDialog({
           <Panel eyebrow="Keys" title="xAI">
             <Field label="xAI API key" htmlFor="xai-key">
               <Input id="xai-key" type="password" autoComplete="off" value={xai} placeholder="Paste a new key to replace the saved one" onChange={(event) => setXai(event.target.value)} />
-            </Field>
-            <Field label="ElevenLabs key, optional" htmlFor="eleven-key">
-              <Input id="eleven-key" type="password" autoComplete="off" value={eleven} placeholder="Only if you designed a voice there" onChange={(event) => setEleven(event.target.value)} />
             </Field>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="ghost" onClick={() => void storeKeys()}>Test and store key</Button>
@@ -390,13 +360,6 @@ export function SettingsDialog({
       if (!checked.ok) return;
       await bridge.saveSecret("xai", xai.trim());
       setXai("");
-    }
-    if (eleven.trim()) {
-      const checked = await bridge.testEleven(eleven.trim());
-      setNote(checked.message);
-      if (!checked.ok) return;
-      await bridge.saveSecret("elevenlabs", eleven.trim());
-      setEleven("");
     }
     onChanged();
     setNote((current) => current || "Key stored on this PC.");

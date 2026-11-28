@@ -53,6 +53,19 @@ export function migrateSpeech1017(raw: { speechEngine1017?: unknown; sttBackend?
   return { sttBackend: "xai", speechEngine1017: true, changed: true };
 }
 
+/** First launch of 1.0.19. Speaking is xAI eve. A saved Windows voice name is cleared. */
+export function migrateVoice1019(raw: { voiceLocked1019?: unknown }): {
+  ttsProvider: "xai";
+  poppVoice: "";
+  voiceLocked1019: true;
+  changed: boolean;
+} {
+  if (raw.voiceLocked1019 === true) {
+    return { ttsProvider: "xai", poppVoice: "", voiceLocked1019: true, changed: false };
+  }
+  return { ttsProvider: "xai", poppVoice: "", voiceLocked1019: true, changed: true };
+}
+
 export function migrateRelease1016(raw: {
   listenSeconds?: unknown;
   listenForced60?: unknown;

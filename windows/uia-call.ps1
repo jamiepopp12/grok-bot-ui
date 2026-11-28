@@ -7,7 +7,8 @@ param(
   [string]$Which = "call",
   [string]$Names = "",
   [string]$Learned = "",
-  [string]$LogFile = ""
+  [string]$LogFile = "",
+  [switch]$Follow
 )
 $ErrorActionPreference = "Stop"
 
@@ -117,6 +118,62 @@ function Find-ByPath($root, $segments) {
   return $cursor
 }
 
+function New-ButtonNameCondition([string[]]$labels) {
+  $button = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button
+  )
+  $prop = [System.Windows.Automation.AutomationElement]::NameProperty
+  $flag = [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase
+  $names = New-Object System.Collections.Generic.List[System.Windows.Automation.Condition]
+  foreach ($label in $labels) {
+    $names.Add((New-Object System.Windows.Automation.PropertyCondition($prop, $label, $flag))) | Out-Null
+  }
+  $nameCond = $names[0]
+  if ($names.Count -gt 1) {
+    $nameCond = [System.Windows.Automation.OrCondition]::new($names.ToArray())
+  }
+  return [System.Windows.Automation.AndCondition]::new($button, $nameCond)
+}
+
+function Find-ButtonByName($root, [string[]]$labels) {
+  return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-ButtonNameCondition $labels))
+}
+
+function Read-CallProbe($root) {
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $state = "unknown"
+  $found = @()
+  try {
+    $live = Find-ButtonByName $root @("Hang up", "End voice chat", "End call", "Leave call")
+    if ($live) {
+      $state = "live"
+      try { $found = @([string]$live.Current.Name) } catch { $found = @("Hang up") }
+    } else {
+      $idle = Find-ButtonByName $root @("Start voice chat")
+      if ($idle) {
+        $state = "idle"
+        try { $found = @([string]$idle.Current.Name) } catch { $found = @("Start voice chat") }
+      }
+    }
+  } catch {
+    $state = "unknown"
+  }
+  $sw.Stop()
+  return @{ state = $state; names = @($found); ms = [int]$sw.ElapsedMilliseconds }
+}
+
+function Write-CallProbe($probe, [bool]$window) {
+  Write-UiaLog "watch state=$($probe.state) ms=$($probe.ms)"
+  Write-Output (@{
+    ok = $true
+    window = $window
+    state = $probe.state
+    names = @($probe.names)
+    ms = $probe.ms
+  } | ConvertTo-Json -Compress -Depth 3)
+}
+
 function Find-ByNames($root, [string[]]$wanted) {
   $button = [System.Windows.Automation.ControlType]::Button
   $cond = New-Object System.Windows.Automation.PropertyCondition(
@@ -166,6 +223,20 @@ function Invoke-Element($el, [string]$via) {
 }
 
 Write-UiaLog "action=$Action which=$Which"
+if ($Action -eq "watch") {
+  while ($true) {
+    $windowNow = Get-GrokWindow
+    if (-not $windowNow) {
+      Write-UiaLog "no Grok window"
+      Write-CallProbe @{ state = "unknown"; names = @(); ms = 0 } $false
+    } else {
+      Write-UiaLog "window='$($windowNow.Current.Name)'"
+      Write-CallProbe (Read-CallProbe $windowNow) $true
+    }
+    if (-not $Follow) { exit 0 }
+    Start-Sleep -Milliseconds 2000
+  }
+}
 $window = Get-GrokWindow
 if (-not $window) {
   Write-UiaLog "no Grok window"
@@ -173,33 +244,6 @@ if (-not $window) {
   exit 0
 }
 Write-UiaLog "window='$($window.Current.Name)'"
-
-if ($Action -eq "watch") {
-  $button = [System.Windows.Automation.ControlType]::Button
-  $cond = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-    $button
-  )
-  $names = New-Object System.Collections.Generic.List[string]
-  foreach ($el in @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond))) {
-    $label = ""
-    try { $label = [string]$el.Current.Name } catch { continue }
-    if ($label) { $names.Add($label) }
-    if ($names.Count -ge 80) { break }
-  }
-  $state = "unknown"
-  foreach ($label in $names) {
-    if ($label -match "end voice chat|hang up|end call|leave call") { $state = "live"; break }
-  }
-  if ($state -eq "unknown") {
-    foreach ($label in $names) {
-      if ($label -match "start voice chat") { $state = "idle"; break }
-    }
-  }
-  Write-UiaLog "watch state=$state buttons=$($names.Count)"
-  Write-Output (@{ ok = $true; window = $true; state = $state; names = @($names) } | ConvertTo-Json -Compress -Depth 3)
-  exit 0
-}
 
 if ($Action -eq "discover") {
   $button = [System.Windows.Automation.ControlType]::Button
