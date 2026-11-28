@@ -2,7 +2,7 @@ import { z } from "zod";
 import { stripSecretFields } from "./errors";
 import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "../bots/phrases";
 import { DEFAULT_CALL_NAMES, DEFAULT_HANGUP_NAMES } from "./uia";
-import { POPP_ROBOT_DEFAULT } from "./popp-voice";
+import { POPP_ROBOT_DEFAULT, VOICE_VOLUME_DEFAULT, VOICE_VOLUME_MAX, VOICE_VOLUME_MIN } from "./popp-voice";
 import { DEFAULT_MODEL, type Settings, type WakeSensitivity } from "./types";
 
 const settingsSchema = z.object({
@@ -50,6 +50,7 @@ const settingsSchema = z.object({
     .default(null),
   poppVoice: z.string().default(""),
   roboticEffect: z.number().min(0).max(0.3).default(POPP_ROBOT_DEFAULT),
+  voiceVolume: z.number().min(VOICE_VOLUME_MIN).max(VOICE_VOLUME_MAX).default(VOICE_VOLUME_DEFAULT),
   speakConfirmations: z.boolean().default(true),
   learnedComposer: z
     .object({

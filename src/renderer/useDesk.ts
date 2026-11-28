@@ -10,6 +10,7 @@ import { Session } from "../core/session";
 import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } from "../core/types";
 import { hangupCountdown, hearDesk, planCallChange, shouldHangUp, botSpeechDetectable, defaultPhraseLists, fastPathFor, inCallGuard } from "../bots/calls";
 import { handoffSteps, POPP_BOT_ID, poppAddress, shouldAskPopp } from "../bots/handoff";
+import { NEAR_MISS_MS, NEAR_SCORE, addressesAsleep, isSilenceHallucination, segmentIsQuiet, segmentRms } from "../bots/popp-wake";
 import { listenConfirm, parseListenCommand, shouldSleepListen, type ListenCommand } from "../bots/listen";
 import { phraseLines } from "../bots/phrases";
 import { cleanupRequest } from "../bots/supreme";
@@ -86,6 +87,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
   const [laughing, setLaughing] = useState(false);
   const [successCheer, setSuccessCheer] = useState(false);
   const laughPlayed = useRef("");
+  const nearMissAt = useRef(0);
   const cheerPlayed = useRef("");
   const lineSpeakingRef = useRef(false);
   const [inputLevel, setInputLevel] = useState(0);
@@ -156,7 +158,15 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
     ) => {
       const sink = playbackSink(settingsRef.current.speakerDeviceId);
       bridge.deskLog(`playback start bytes=${bytes.byteLength} sink=${sink || "system-default"}`);
-      await playPcmBytes(bytes, level, signal, sink, settingsRef.current.roboticEffect, (line) => bridge.deskLog(line));
+      await playPcmBytes(
+        bytes,
+        level,
+        signal,
+        sink,
+        settingsRef.current.roboticEffect,
+        (line) => bridge.deskLog(line),
+        settingsRef.current.voiceVolume,
+      );
     };
     const playOrFallback = async (
       spoken: { audioBase64?: string; provider?: string; error?: string },
@@ -529,9 +539,24 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
       if (next) offerDictate(next);
     };
     orch.setSpotter((transcript) => {
+      const addressed = poppAddress(transcript);
       bridge.deskLog(
-        `debug wake segment ${JSON.stringify(transcript)} asleep=${asleepRef.current} onCall=${onCallRef.current}`,
+        `debug wake segment ${JSON.stringify(transcript)} asleep=${asleepRef.current} onCall=${onCallRef.current} score=${addressed.score.toFixed(2)}`,
       );
+      if (isSilenceHallucination(transcript)) {
+        bridge.deskLog(`debug drop hallucination ${JSON.stringify(transcript)}`);
+        return "nomatch";
+      }
+      if (!addressed.matched && addressed.score >= NEAR_SCORE) nearMissAt.current = Date.now();
+      if (
+        asleepRef.current &&
+        !addressed.matched &&
+        addressesAsleep(transcript) &&
+        nearMissAt.current > 0 &&
+        Date.now() - nearMissAt.current < NEAR_MISS_MS
+      ) {
+        bridge.deskLog(`near-miss ${JSON.stringify(transcript)} score=${addressed.score.toFixed(2)}`);
+      }
       if (inCallGuard(Math.max(0, guardUntilRef.current - 2500), Date.now())) {
         return onCallRef.current ? "speech" : "nomatch";
       }
@@ -550,7 +575,6 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
         pendingListenRef.current = command;
         return "listen";
       }
-      const addressed = poppAddress(transcript);
       if (!onCallRef.current && addressed.matched) {
         markAwake();
         if (!addressed.remainder) return "nomatch";
@@ -707,6 +731,10 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
         onSegment: (pcm) => {
           const orch = orchRef.current;
           if (!orch || !acceptRef.current) return;
+          if (segmentIsQuiet(pcm)) {
+            bridge.deskLog(`debug drop quiet rms=${segmentRms(pcm).toFixed(3)}`);
+            return;
+          }
           const run = orch.phase === "listening" ? orch.onCommandSegment(pcm, 16000) : orch.onWakeSegment(pcm, 16000);
           void run.catch((segmentError: unknown) => {
             setError(segmentError instanceof Error ? segmentError.message : "The microphone hit a snag.");
@@ -869,6 +897,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
               playbackSink(settingsRef.current.speakerDeviceId),
               robot,
               (line) => bridge.deskLog(line),
+              settingsRef.current.voiceVolume,
             );
           } catch (error) {
             bridge.deskLog(`playback failed ${error instanceof Error ? error.message : "unknown"}`);

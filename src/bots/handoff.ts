@@ -1,4 +1,5 @@
-import { phraseAt, speechWords } from "../core/fuzzy";
+import { speechWords } from "../core/fuzzy";
+import { isSilenceHallucination, scorePoppWake } from "./popp-wake";
 
 /** The desk's own assistant. It has no Grok Bot agent link. */
 export const POPP_BOT_ID = "popp-bot";
@@ -55,32 +56,23 @@ const CHATTER = new Set([
   "you",
 ]);
 
-const POPP_ADDRESSES = ["grok bot bot", "popp bot", "pop bot", "poppbot", "popbot", "grok bot"];
-
 /**
- * The name has to begin in the first three words. A greeting in front is fine:
- * hello, hey, hi, hiya, yo, ok, okay. Punctuation is already stripped.
- * "Hello PopBot." wakes. "Why can't you talk?" does not.
- *
- * Bare "Popp" is not a wake word. It is one short token, and the matcher
- * would also accept "pop".
- * "Hey Homer" is not handled here.
+ * Popp Bot's name, including the way Whisper mangles it ("pop flop", "pop on").
+ * A greeting can sit in front. Bare "Popp" is not enough. "Hey Homer" is not handled here.
  */
-const NAME_WINDOW = 3;
-
-export function poppAddress(transcript: string): { matched: boolean; remainder: string } {
-  const words = speechWords(transcript);
-  if (!words.length) return { matched: false, remainder: "" };
-  const limit = Math.min(words.length, NAME_WINDOW);
-  for (let start = 0; start < limit; start++) {
-    const slice = words.slice(start);
-    for (const name of POPP_ADDRESSES) {
-      const hit = phraseAt(slice, name);
-      if (!hit) continue;
-      return { matched: true, remainder: slice.slice(hit.length).join(" ") };
+export function poppAddress(transcript: string): { matched: boolean; remainder: string; score: number } {
+  if (isSilenceHallucination(transcript)) return { matched: false, remainder: "", score: 0 };
+  const scored = scorePoppWake(transcript);
+  if (!scored.matched) {
+    const words = speechWords(transcript);
+    const grok = words.findIndex((word, index) => word === "grok" && words[index + 1] === "bot");
+    if (grok >= 0 && grok < 5) {
+      const end = words[grok + 2] === "bot" ? grok + 3 : grok + 2;
+      return { matched: true, remainder: words.slice(end).join(" "), score: 1 };
     }
+    return { matched: false, remainder: "", score: scored.score };
   }
-  return { matched: false, remainder: "" };
+  return scored;
 }
 
 /** While asleep, only an address to Popp Bot counts. A bare name wakes; a remainder is the question. */

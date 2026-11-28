@@ -120,8 +120,35 @@ select {
 }
 
 .popp-avatar {
-  width: min(46vw, 220px);
-  height: min(46vw, 220px);
+  width: min(62vw, 300px);
+  height: min(62vw, 300px);
+}
+
+.desk-title {
+  margin-top: 0.15rem;
+}
+
+.avatar-anchor {
+  flex: 1;
+  justify-content: center;
+  padding-bottom: 8vh;
+}
+
+.mic-toggle {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f7fb;
+}
+
+.mic-toggle.is-muted {
+  border-color: transparent;
+  background: #d13438;
+  color: white;
 }
 
 .popp-avatar .popp-tilt,

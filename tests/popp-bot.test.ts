@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fastPathFor, hearDesk, planCallChange } from "../src/bots/calls";
 import { HANDBACK_LINE, TRANSFER_ANNOUNCEMENT, WELCOME_BACK_LINE, asleepWake, handoffSteps, shouldAskPopp } from "../src/bots/handoff";
+import { addressesAsleep, isSilenceHallucination, scorePoppWake } from "../src/bots/popp-wake";
 import { avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, replyIsJoke, showThumbsUp, wavesActive } from "../src/renderer/avatar-pose";
 import { focusTarget } from "../src/core/window-policy";
 import { deskStatus } from "../src/renderer/status-light";
@@ -21,6 +22,8 @@ import {
   POPP_VOICE_CHAIN,
   POPP_XAI_SPEED,
   POPP_XAI_VOICE,
+  VOICE_VOLUME_DEFAULT,
+  applyPlaybackGain,
   applyRoboticEffect,
   playbackSink,
   poppTtsPreference,
@@ -69,6 +72,8 @@ describe("Popp Bot wake", () => {
     expect(station).not.toContain("Half screen");
     expect(station).toContain("Show chat");
     expect(station).toContain("Open Grok Bot");
+    expect(station).toContain("Mute (Ctrl+Shift+M)");
+    expect(station).not.toContain("switch-bot");
     expect(defaultSettings().chatOpen).toBe(true);
     const main = readFileSync(new URL("../src/main/main.ts", import.meta.url), "utf8");
     expect(main).toContain('path.join(app.getAppPath(), "build", "icon.png")');
@@ -176,6 +181,15 @@ describe("Popp Bot voice", () => {
     expect(POPP_TEST_LINE).toContain("Jamie");
     expect(poppTtsPreference(true)).toBe("xai");
     expect(poppTtsPreference(false)).toBe("offline");
+    expect(VOICE_VOLUME_DEFAULT).toBe(2);
+    expect(defaultSettings().voiceVolume).toBe(2);
+    const quiet = new Float32Array(8).fill(0.2);
+    const boosted = applyPlaybackGain(quiet, 2);
+    expect(boosted[0]).toBeCloseTo(0.4, 5);
+    const hot = new Float32Array(8).fill(0.95);
+    let peak = 0;
+    for (const sample of applyPlaybackGain(hot, 2)) peak = Math.max(peak, Math.abs(sample));
+    expect(peak).toBeLessThanOrEqual(POPP_LIMIT + 1e-4);
     expect(selectPoppVoice([david, guy]).name).toBe(guy.name);
     expect(selectPoppVoice([christopher, david]).name).toBe(christopher.name);
     expect(selectPoppVoice([david, ryanUk, hazel, susan]).name).toBe(david.name);
@@ -195,6 +209,26 @@ describe("Popp Bot voice", () => {
     for (const sample of wet) peak = Math.max(peak, Math.abs(sample));
     expect(peak).toBeLessThanOrEqual(POPP_LIMIT + 1e-4);
     expect(peak).toBeGreaterThan(0.05);
+  });
+});
+
+describe("mangled Popp Bot wake", () => {
+  it("wakes on the laptop transcripts and ignores silence", () => {
+    expect(asleepWake("a pop-flop, are you alive?")).not.toBe("ignore");
+    expect(asleepWake("You pop on, you can hear me.")).not.toBe("ignore");
+    expect(scorePoppWake("a pop-flop, are you alive?").matched).toBe(true);
+    expect(scorePoppWake("You pop on, you can hear me.").matched).toBe(true);
+    for (const line of ["pop bot", "pop-bot", "popp bot", "pop flop", "pop on", "pop pot", "pop but", "pa bot", "hop bot", "top bot", "PopBot"]) {
+      expect(scorePoppWake(line).matched, line).toBe(true);
+    }
+    for (const line of ["So you can hear me.", "Why aren't you talking?", "Why is your volume so low?", "Thank you.", "You", "Yeah", "Hahaha!", "hey homer", "hop on the bus"]) {
+      expect(asleepWake(line), line).toBe("ignore");
+    }
+    expect(isSilenceHallucination("Thank you.")).toBe(true);
+    expect(isSilenceHallucination("You")).toBe(true);
+    expect(isSilenceHallucination("thanks for watching")).toBe(true);
+    expect(addressesAsleep("Why aren't you talking?")).toBe(true);
+    expect(addressesAsleep("a pop-flop, are you alive?")).toBe(true);
   });
 });
 

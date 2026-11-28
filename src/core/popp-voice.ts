@@ -36,6 +36,10 @@ export const POPP_ROBOT_DEFAULT = 0.16;
 export const POPP_ROBOT_MAX = 0.3;
 /** Peak limiter. -1 dBFS. */
 export const POPP_LIMIT = 10 ** (-1 / 20);
+/** About +6 dB over the 1.0.9 playback level. Jamie turns Windows down if it is hot. */
+export const VOICE_VOLUME_DEFAULT = 2;
+export const VOICE_VOLUME_MIN = 0.5;
+export const VOICE_VOLUME_MAX = 3;
 export const POPP_TEST_LINE = "Good evening, Jamie. All systems are online.";
 
 export interface InstalledVoice {
@@ -150,6 +154,26 @@ export function applyRoboticEffect(input: Float32Array, sampleRate: number, amou
     const gain = POPP_LIMIT / peak;
     for (let i = 0; i < out.length; i++) out[i] = (out[i] ?? 0) * gain;
   }
+  return out;
+}
+
+/** Soft ceiling at -1 dBFS. Quiet samples pass through unchanged. */
+export function shapeSample(sample: number): number {
+  const abs = Math.abs(sample);
+  const knee = POPP_LIMIT * 0.9;
+  if (abs <= knee) return sample;
+  const over = (abs - knee) / Math.max(0.0001, 1 - knee);
+  return Math.sign(sample) * Math.min(POPP_LIMIT, knee + (POPP_LIMIT - knee) * Math.tanh(over));
+}
+
+/**
+ * Linear gain, then the ceiling. A gain of 2 is about +6 dB.
+ * Samples that stay under the knee are only scaled, not compressed.
+ */
+export function applyPlaybackGain(input: Float32Array, gain: number): Float32Array {
+  const g = Math.min(VOICE_VOLUME_MAX, Math.max(VOICE_VOLUME_MIN, gain));
+  const out = new Float32Array(input.length);
+  for (let i = 0; i < input.length; i++) out[i] = shapeSample((input[i] ?? 0) * g);
   return out;
 }
 

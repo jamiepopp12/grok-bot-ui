@@ -54,7 +54,7 @@ def main() -> None:
                 language="en",
                 vad_filter=True,
                 beam_size=1,
-                initial_prompt="Supreme Leader",
+                initial_prompt="Popp Bot",
             )
             text = " ".join(segment.text.strip() for segment in segments).strip()
             emit({"id": req.get("id"), "ok": True, "text": text})

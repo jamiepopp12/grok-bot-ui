@@ -5,11 +5,9 @@ import type { Character, ChatLine, Phase, Settings } from "../../core/types";
 import { getBridge } from "../bridge";
 import { useDesk } from "../useDesk";
 import { Button } from "./ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
-import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 import type { UpdateStatus } from "../bridge";
-import { BOTS, type DeskBot } from "../../bots/map";
+import type { DeskBot } from "../../bots/map";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { AvatarStage } from "./AvatarStage";
@@ -32,7 +30,6 @@ export function LiveStation({
 }) {
   const desk = useDesk(character, settings, onSettings);
   const face = faceFor(desk.activeBot);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
@@ -74,7 +71,6 @@ export function LiveStation({
         exchange={desk.exchange}
         fullscreen={fullscreen}
         status={deskStatus({ micReady: desk.micReady, muted: desk.muted, wakeFlash: desk.wakeFlash })}
-        onSwitch={() => setPickerOpen(true)}
         onCall={desk.onCall}
         lineSpeaking={desk.lineSpeaking}
         laughing={desk.laughing}
@@ -111,14 +107,6 @@ export function LiveStation({
         onClear={desk.clear}
         onTestVoice={(preview) => desk.testVoice(preview)}
         keepListening={desk.keepListening}
-      />
-      <BotPicker
-        open={pickerOpen}
-        onOpenChange={setPickerOpen}
-        onPick={(bot) => {
-          setPickerOpen(false);
-          desk.switchToBot(bot);
-        }}
       />
     </>
   );
@@ -196,7 +184,6 @@ function DeskView({
   exchange,
   fullscreen,
   status = { tone: "green" as const, label: "Online" },
-  onSwitch,
   onCall = false,
   lineSpeaking = false,
   laughing = false,
@@ -227,7 +214,6 @@ function DeskView({
   exchange: { raw: string; cleaned: string } | null;
   fullscreen: boolean;
   status?: { tone: StatusTone; label: string };
-  onSwitch?: () => void;
   onCall?: boolean;
   lineSpeaking?: boolean;
   laughing?: boolean;
@@ -251,6 +237,16 @@ function DeskView({
     setChatVisible(open);
     onChatOpen?.(open);
   };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "m") {
+        event.preventDefault();
+        onToggleMute();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onToggleMute]);
   const busy = phase === "thinking" || phase === "speaking" || phase === "transcribing";
   const send = () => {
     const value = text.trim();
@@ -276,15 +272,20 @@ function DeskView({
         </div>
         <div className="flex items-start gap-3">
           <div className="flex items-center gap-2">
-            <Button variant={muted ? "danger" : "ghost"} size="sm" className="desk-pill" onClick={onToggleMute} aria-pressed={muted} data-testid="mute">
-              {muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-              {muted ? "Room muted" : "Mute room"}
+            <button
+              type="button"
+              className={`mic-toggle${muted ? " is-muted" : ""}`}
+              onClick={onToggleMute}
+              aria-pressed={muted}
+              aria-label={muted ? "Unmute" : "Mute"}
+              title={muted ? "Unmute (Ctrl+Shift+M)" : "Mute (Ctrl+Shift+M)"}
+              data-testid="mute"
+            >
+              {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+            </button>
+            <Button variant="ghost" size="sm" className="desk-pill" data-testid="open-grok" onClick={() => void getBridge().openGrokBot()}>
+              Open Grok Bot
             </Button>
-            {onSwitch ? (
-              <Button variant="ghost" size="sm" className="desk-pill" data-testid="switch-bot" onClick={onSwitch}>
-                Switch
-              </Button>
-            ) : null}
           </div>
           <div className="window-stack">
             <div className="window-controls">
@@ -316,22 +317,22 @@ function DeskView({
         </div>
       ) : null}
 
-      <section className="desk-stage relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col items-center px-4 pt-2 pb-6">
-        <h1 className="font-display mt-6 text-center text-5xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
-        <div className="mt-8 flex w-full flex-col items-center">
+      <section className="desk-stage relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col items-center px-4 pb-8">
+        <h1 className="desk-title font-display text-center text-5xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
+        <div className="avatar-anchor flex w-full flex-col items-center">
           <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} laughing={laughing} wake={wake} success={success} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} showName={false} />
+          <div className="mt-6 flex justify-center">
+            <Button type="button" variant="ghost" className="desk-pill" data-testid="show-chat" onClick={() => setChat(!chatVisible)}>
+              {chatVisible ? "Hide chat" : "Show chat"}
+            </Button>
+          </div>
           {chatVisible ? (
             <div className="reply-panel glass mt-6 flex w-full max-w-xl flex-col overflow-hidden rounded-3xl" data-testid="chat-panel">
               <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
                 <p className="text-[10px] tracking-[0.22em] text-white/55 uppercase">Chat</p>
-                <div className="flex items-center gap-2">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => void getBridge().openGrokBot()}>
-                    Open Grok Bot
-                  </Button>
-                  <Button type="button" variant="quiet" size="icon" aria-label="Hide chat" data-testid="hide-chat" onClick={() => setChat(false)}>
-                    <X className="h-4 w-4" />
-                  </Button>
-                </div>
+                <Button type="button" variant="quiet" size="icon" aria-label="Hide chat" data-testid="hide-chat" onClick={() => setChat(false)}>
+                  <X className="h-4 w-4" />
+                </Button>
               </div>
               {hint ? (
                 <p className="border-b border-white/10 px-4 py-3 text-sm text-white/80" data-testid="call-hint">
@@ -382,16 +383,7 @@ function DeskView({
                 )}
               </form>
             </div>
-          ) : (
-            <div className="mt-6 flex items-center gap-2">
-              <Button type="button" variant="ghost" data-testid="show-chat" onClick={() => setChat(true)}>
-                Show chat
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => void getBridge().openGrokBot()}>
-                Open Grok Bot
-              </Button>
-            </div>
-          )}
+          ) : null}
         </div>
         {modelLabel ? (
           <div className="mt-3 w-full max-w-md">
@@ -462,49 +454,4 @@ function ShotChat({
   );
 }
 
-function BotPicker({
-  open,
-  onOpenChange,
-  onPick,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onPick: (bot: DeskBot) => void;
-}) {
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const bots = BOTS.filter((bot) => {
-    if (!needle) return true;
-    return [bot.name, bot.wakePhrase, ...bot.aliases].some((value) => value.toLowerCase().includes(needle));
-  });
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="settings-sheet" style={{ ["--accent" as string]: "#3ddcff" }}>
-        <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">Switch</p>
-        <DialogTitle className="mt-1">Choose a bot</DialogTitle>
-        <DialogDescription>Same transfer as saying the name: hang up, open that chat, press Call.</DialogDescription>
-        <div className="mt-4 space-y-3">
-          <Input value={query} placeholder="Search" aria-label="Search bots" onChange={(event) => setQuery(event.target.value)} />
-          <div className="max-h-[50dvh] space-y-2 overflow-y-auto">
-            {bots.map((bot) => (
-              <button
-                key={bot.id}
-                type="button"
-                data-testid={`pick-${bot.id}`}
-                className="flex w-full items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-left hover:bg-white/10"
-                onClick={() => onPick(bot)}
-              >
-                <img src={faceFor(bot)} alt="" className="h-10 w-10 rounded-full object-cover" />
-                <span>
-                  <span className="block text-sm text-white">{bot.name}</span>
-                  <span className="block text-xs text-white/50">{bot.wakePhrase}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
