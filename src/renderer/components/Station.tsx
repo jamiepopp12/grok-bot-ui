@@ -810,7 +810,7 @@ function SettingsDialog({
             <div className="flex items-center justify-between gap-4">
               <div>
                 <p className="text-[10px] tracking-[0.22em] text-white/45 uppercase">Installed</p>
-                <p className="font-display text-2xl leading-none">{appVersion || "1.0.5"}</p>
+                <p className="font-display text-2xl leading-none">{appVersion || "1.0.6"}</p>
               </div>
               <Button
                 type="button"
