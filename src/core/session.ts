@@ -5,10 +5,10 @@ export class Session {
 
   constructor(private readonly maxMessages = 40) {}
 
-  add(role: ChatLine["role"], content: string): void {
+  add(role: ChatLine["role"], content: string, channel: ChatLine["channel"] = "typed"): void {
     const text = content.trim();
     if (!text) return;
-    this.messages.push({ role, content: text });
+    this.messages.push({ role, content: text, channel });
     if (this.messages.length > this.maxMessages) {
       this.messages.splice(0, this.messages.length - this.maxMessages);
     }

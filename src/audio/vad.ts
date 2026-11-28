@@ -1,9 +1,9 @@
-/** Quiet time after speech before the segment closes. Was 900 ms through 1.0.12. */
-export const VAD_END_SILENCE_MS = 500;
+/** Quiet time after speech before the segment closes. 800 ms in 1.0.16. Was 500 in 1.0.14 and 900 through 1.0.12. */
+export const VAD_END_SILENCE_MS = 800;
 /** Audio kept from before the energy gate opens, so the first consonant is not cut off. */
 export const VAD_PRE_ROLL_MS = 360;
-/** Longest clip sent to Whisper. Was 20 s, which left a hallucinated segment transcribing. */
-export const VAD_MAX_SEGMENT_MS = 8_000;
+/** Longest clip sent to Whisper before it is stitched as its own piece of the turn. */
+export const VAD_MAX_SEGMENT_MS = 25_000;
 
 export type VadEvent =
   | { type: "start" }

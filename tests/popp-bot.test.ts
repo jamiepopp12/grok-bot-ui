@@ -270,8 +270,9 @@ describe("living figure", () => {
     expect(isRepeatedHallucination(["pop", "pop", "pop"])).toBe(true);
     expect(scorePoppWake("pop, pop, pop").matched).toBe(false);
     expect(wantsPoppBack("transfer back to Popp Bot")).toBe(true);
-    expect(wantsPoppBack("roof so that sucks Hello PopBot")).toBe(true);
-    expect(planCallChange("supreme-leader", "Popp Bot").kind).toBe("return-to-popp");
+    expect(wantsPoppBack("roof so that sucks Hello PopBot")).toBe(false);
+    expect(planCallChange("supreme-leader", "Popp Bot").kind).toBe("none");
+    expect(planCallChange("supreme-leader", "bye").kind).toBe("return-to-popp");
     expect(interpretCallButtons(["End voice chat"])).toBe("live");
     expect(interpretCallButtons(["Start voice chat"])).toBe("idle");
     const begun = { sawLive: true, idleStreak: 1, startedAt: 0 };
@@ -320,8 +321,9 @@ describe("Popp Bot wake while asleep", () => {
       expect(asleepWake(line), line).not.toBe("ignore");
     }
     expect(scorePoppWake("hop on the bus").matched).toBe(false);
-    expect(hearDesk("a pop-pop. Transfer me to Comic Book Diet.")).toMatchObject({ type: "wake", bot: { id: "comic-book-guy" } });
-    expect(hearDesk("supposed to transfer me to comic book guys.")).toMatchObject({ type: "wake", bot: { id: "comic-book-guy" } });
+    expect(hearDesk("a pop-pop. Transfer me to Comic Book Diet.").type).toBe("none");
+    expect(hearDesk("supposed to transfer me to comic book guys.").type).toBe("none");
+    expect(hearDesk("transfer me to comic book diet")).toMatchObject({ type: "wake", bot: { id: "comic-book-guy" } });
     expect(hearDesk("transfer to Supreme Leader.")).toMatchObject({ type: "wake", bot: { id: "supreme-leader" } });
     expect(asleepWake("pop")).toBe("ignore");
     expect(asleepWake("hello")).toBe("ignore");

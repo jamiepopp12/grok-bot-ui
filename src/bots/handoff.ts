@@ -1,5 +1,5 @@
 import { speechWords } from "../core/fuzzy";
-import { isSilenceHallucination, scorePoppWake } from "./popp-wake";
+import { isSilenceHallucination, scorePoppWake, type WakeTune } from "./popp-wake";
 
 /** The desk's own assistant. It has no Grok Bot agent link. */
 export const POPP_BOT_ID = "popp-bot";
@@ -60,9 +60,9 @@ const CHATTER = new Set([
  * Popp Bot's name, including the way Whisper mangles it ("pop flop", "pop on").
  * A greeting can sit in front. Bare "Popp" is not enough. "Hey Homer" is not handled here.
  */
-export function poppAddress(transcript: string): { matched: boolean; remainder: string; score: number } {
+export function poppAddress(transcript: string, tune?: WakeTune): { matched: boolean; remainder: string; score: number } {
   if (isSilenceHallucination(transcript)) return { matched: false, remainder: "", score: 0 };
-  const scored = scorePoppWake(transcript);
+  const scored = scorePoppWake(transcript, undefined, tune);
   if (!scored.matched) {
     const words = speechWords(transcript);
     const grok = words.findIndex((word, index) => word === "grok" && words[index + 1] === "bot");

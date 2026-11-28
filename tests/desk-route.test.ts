@@ -18,14 +18,15 @@ describe("desk transfer of the laptop lines", () => {
     expect(hearDesk(LINES[0]).type).toBe("wake");
   });
 
-  it("routes the three desk.log lines to Comic Book Guy and never leaves a transfer for the LLM", () => {
-    for (const line of LINES) {
-      const decision = decideTransfer(line, {
-        phrases: ["transfer to"],
-        labels: ["Comic Book Guy - Technology", "Duffman - Home Manager"],
-      });
-      expect(decision.kind, line).toBe("transfer");
-      if (decision.kind === "transfer") expect(decision.botId).toBe("comic-book-guy");
+  it("routes a transfer only when the command starts the line", () => {
+    const first = decideTransfer(LINES[0], {
+      phrases: ["transfer to"],
+      labels: ["Comic Book Guy - Technology", "Duffman - Home Manager"],
+    });
+    expect(first.kind).toBe("transfer");
+    if (first.kind === "transfer") expect(first.botId).toBe("comic-book-guy");
+    for (const line of LINES.slice(1)) {
+      expect(decideTransfer(line).kind, line).toBe("none");
     }
     for (const line of ["transfer me to comic book diet", "transfer to comic book gay", "connect me to comic book guide"]) {
       const decision = decideTransfer(line);

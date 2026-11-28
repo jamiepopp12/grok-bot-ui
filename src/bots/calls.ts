@@ -1,9 +1,9 @@
-import { phraseAt, speechWords, utteranceEqualsPhrase } from "../core/fuzzy";
+import { phraseAt, speechWords } from "../core/fuzzy";
 import type { WakeSensitivity } from "../core/types";
 import { POPP_BOT_ID } from "./handoff";
 import { wantsPoppBack } from "./popp-wake";
 import { BOTS, botForTranscript, type DeskBot } from "./map";
-import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "./phrases";
+import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES, isStandaloneHangup } from "./phrases";
 import { summonTarget } from "./switcher";
 
 export type Heard =
@@ -24,24 +24,26 @@ export function defaultPhraseLists(): PhraseLists {
 
 /** The whole utterance is a hang-up phrase. Bare "stop" or "end" does not count. */
 export function isHangupLine(transcript: string, phrases: string[] = DEFAULT_HANGUP_PHRASES): boolean {
-  return phrases.some((phrase) => utteranceEqualsPhrase(transcript, phrase));
+  return isStandaloneHangup(transcript, phrases);
 }
 
 function findTransfer(transcript: string, prefixes: string[]): DeskBot | null {
   const words = speechWords(transcript);
+  let i = 0;
+  const leads = new Set(["hello", "hey", "hi", "hiya", "ok", "okay"]);
+  while (leads.has(words[i] ?? "")) i += 1;
+  const start = words.slice(i);
   let best: { bot: DeskBot; length: number; score: number } | null = null;
-  for (let i = 0; i < words.length; i++) {
-    for (const prefix of prefixes) {
-      const hit = phraseAt(words.slice(i), prefix);
-      if (!hit) continue;
-      const rest = skipLeadFiller(words.slice(i + hit.length));
-      for (const bot of BOTS) {
-        for (const name of [bot.wakePhrase, ...bot.aliases]) {
-          const nameHit = phraseAt(rest, name);
-          if (!nameHit) continue;
-          if (!best || nameHit.length > best.length || (nameHit.length === best.length && nameHit.score > best.score)) {
-            best = { bot, length: nameHit.length, score: nameHit.score };
-          }
+  for (const prefix of prefixes) {
+    const hit = phraseAt(start, prefix);
+    if (!hit) continue;
+    const rest = skipLeadFiller(start.slice(hit.length));
+    for (const bot of BOTS) {
+      for (const name of [bot.wakePhrase, ...bot.aliases]) {
+        const nameHit = phraseAt(rest, name);
+        if (!nameHit) continue;
+        if (!best || nameHit.length > best.length || (nameHit.length === best.length && nameHit.score > best.score)) {
+          best = { bot, length: nameHit.length, score: nameHit.score };
         }
       }
     }
@@ -87,8 +89,21 @@ export function planCallChange(
     hideOverlay: false,
     moveOrResize: false,
   };
-  const heard = hearDesk(transcript, sensitivity, phrases);
   const live = currentId !== null && currentId !== POPP_BOT_ID;
+  if (live) {
+    if (isStandaloneHangup(transcript, phrases.hangup)) {
+      return {
+        ...none,
+        kind: "return-to-popp",
+        hangup: true,
+        botId: POPP_BOT_ID,
+        botName: "Popp Bot",
+        pill: "With Popp Bot",
+      };
+    }
+    return none;
+  }
+  const heard = hearDesk(transcript, sensitivity, phrases);
   if (heard.type === "return-to-popp") {
     if (!live) return none;
     return {
@@ -258,6 +273,10 @@ export function fastPathFor(
   options?: { onCall?: boolean },
 ): FastPathPlan {
   const none: FastPathPlan = { action: "none", hangup: false, botId: "" };
+  if (options?.onCall) {
+    if (isStandaloneHangup(transcript, phrases.hangup)) return { action: "commit", hangup: true, botId: POPP_BOT_ID };
+    return none;
+  }
   if (isPartialHangup(transcript, phrases.hangup)) return none;
   const heard = hearDesk(transcript, sensitivity, phrases);
   if (heard.type === "return-to-popp") {

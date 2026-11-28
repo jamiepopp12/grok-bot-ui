@@ -23,6 +23,7 @@ export function SettingsDialog({
   onChanged,
   onClear,
   onTestVoice,
+  onTrainVoice,
   keepListening = false,
 }: {
   open: boolean;
@@ -33,12 +34,16 @@ export function SettingsDialog({
   onChanged: () => void;
   onClear: () => void;
   onTestVoice: (preview: { poppVoice: string; roboticEffect: number }) => void;
+  onTrainVoice?: () => void;
   keepListening?: boolean;
 }) {
   const bridge = getBridge();
   const [xai, setXai] = useState("");
   const [eleven, setEleven] = useState("");
   const [note, setNote] = useState("");
+  const [phrases, setPhrases] = useState<string[]>([]);
+  const [phraseDraft, setPhraseDraft] = useState("");
+  const [voiceTrainNote, setVoiceTrainNote] = useState("");
   const [toast, setToast] = useState("");
   const [checking, setChecking] = useState(false);
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
@@ -55,6 +60,8 @@ export function SettingsDialog({
     setToast("");
     void bridge.updateStatus().then(setUpdate);
     void bridge.listVoices().then((rows) => setVoices(rows.map((row) => ({ name: row.name }))));
+    void bridge.getPersonality().then((book) => setPhrases(book.phrases.map((phrase) => phrase.text)));
+    void bridge.voiceStatus().then((status) => setVoiceTrainNote(status.needsInstall ? status.note : "Speaker check is on."));
     void listAudioDevices()
       .then((devices) => {
         setInputs(devices.inputs);
@@ -229,6 +236,52 @@ export function SettingsDialog({
             </Field>
           </Panel>
 
+          <Panel eyebrow="Personality" title="How he talks">
+            <Row label="Personality" hint="Off uses the 1.0.14 prompt. On is witty, dry, and never insulting.">
+              <Switch checked={draft.personalityEnabled} onCheckedChange={(checked) => void apply({ ...draft, personalityEnabled: checked })} />
+            </Row>
+            <div>
+              <Label>Intensity</Label>
+              <div className="seg mt-2" role="group" aria-label="Personality intensity">
+                {(["low", "medium", "high"] as const).map((value) => (
+                  <button key={value} type="button" aria-pressed={draft.personalityIntensity === value} onClick={() => void apply({ ...draft, personalityIntensity: value })}>
+                    {value[0]?.toUpperCase()}
+                    {value.slice(1)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Row label="Show voice transcript" hint="Off keeps spoken lines out of this chat. They stay in desk.log.">
+              <Switch checked={draft.showVoiceTranscript} onCheckedChange={(checked) => void apply({ ...draft, showVoiceTranscript: checked })} />
+            </Row>
+            <Field label="Learned phrases" htmlFor="new-phrase" hint="Starts empty. Say “start saying …” or add one here.">
+              <Input id="new-phrase" value={phraseDraft} onChange={(event) => setPhraseDraft(event.target.value)} />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="ghost" onClick={() => {
+                const text = phraseDraft.trim();
+                if (!text) return;
+                const next = [...phrases.filter((item) => item.toLowerCase() !== text.toLowerCase()), text];
+                setPhrases(next);
+                setPhraseDraft("");
+                void bridge.savePersonality({ phrases: next.map((item) => ({ text: item, addedAt: Date.now(), usedAt: Date.now() })) });
+              }}>Add phrase</Button>
+              <Button type="button" variant="ghost" onClick={() => onTrainVoice?.()}>Train my voice</Button>
+            </div>
+            {phrases.length === 0 ? <p className="setting-hint">No learned phrases.</p> : null}
+            {phrases.map((phrase) => (
+              <div key={phrase} className="flex items-center justify-between gap-3">
+                <p className="text-sm text-white/80">{phrase}</p>
+                <Button type="button" variant="ghost" onClick={() => {
+                  const next = phrases.filter((item) => item !== phrase);
+                  setPhrases(next);
+                  void bridge.savePersonality({ phrases: next.map((item) => ({ text: item, addedAt: Date.now(), usedAt: Date.now() })) });
+                }}>Remove</Button>
+              </div>
+            ))}
+            <p className="setting-hint">{voiceTrainNote}</p>
+          </Panel>
+
           <Panel eyebrow="Calls" title="Transfers and hang-up">
             <p className="setting-hint">A transfer phrase plus a bot name opens that Grok Bot call. A whole-line hang-up phrase returns to Popp Bot.</p>
             <div>
@@ -280,7 +333,7 @@ export function SettingsDialog({
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>
             <div className="update-readout" data-testid="update-status">
-              <p>Version {update?.currentVersion || "1.0.14"}</p>
+              <p>Version {update?.currentVersion || "1.0.16"}</p>
               <p>Last check {formatCheckedAt(update?.checkedAt ?? "")}</p>
               <p>{update?.message || "Idle until the installed app checks."}</p>
             </div>

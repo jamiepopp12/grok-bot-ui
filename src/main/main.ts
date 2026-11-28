@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray } from "electron";
 import { collectJsonEntries, loadRegistry } from "../core/characters";
 import { testElevenKey } from "../core/elevenlabs";
 import { synthesizeEleven } from "../core/elevenlabs";
@@ -17,6 +17,8 @@ import type { ApiMessage, ReasoningEffort, SecretName, Settings, TtsPreference, 
 import { streamXaiChat, synthesizeXaiSpeech, testXaiKey } from "../core/xai";
 import { SecretVault } from "./secrets";
 import { BOTS } from "../bots/map";
+import { parsePhraseBook, type PhraseBook } from "../bots/personality";
+import { cosine, speakerDecision, SPEAKER_NEEDS_INSTALL, SPEAKER_THRESHOLD } from "../bots/speaker";
 import { mergeSavedTransferPhrases } from "../bots/phrases";
 import { summonTarget } from "../bots/switcher";
 import { halfLayout } from "../core/layout";
@@ -25,7 +27,7 @@ import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
-import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, shouldReplacePersona, withBye } from "./persona-migrate";
+import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, shouldReplacePersona, withBye } from "./persona-migrate";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
 
 const vault = new SecretVault();
@@ -74,6 +76,7 @@ function readSettings(): Settings {
       hangupPhrases?: unknown;
       listenSeconds?: unknown;
       listenWindowExtended?: unknown;
+      listenForced60?: unknown;
       transferPhrases?: unknown;
     };
     let migrated = raw;
@@ -90,6 +93,11 @@ function readSettings(): Settings {
     const transfers = mergeSavedTransferPhrases(migrated.transferPhrases);
     if (transfers.changed) {
       migrated = { ...migrated, transferPhrases: transfers.text };
+      changed = true;
+    }
+    const release = migrateRelease1016(migrated as { listenSeconds?: unknown; listenForced60?: unknown });
+    if (release.changed) {
+      migrated = { ...migrated, listenSeconds: release.listenSeconds, listenForced60: true };
       changed = true;
     }
     if (raw.listenSeconds === undefined) changed = true;
@@ -211,10 +219,10 @@ function restoreOverlay(): void {
   win.show();
 }
 
-async function focusGrokWindow(): Promise<void> {
+async function focusGrokWindow(): Promise<boolean> {
   if (process.platform !== "win32") {
     log("focus grok skipped platform");
-    return;
+    return false;
   }
   const result = await runCapture(
     "powershell.exe",
@@ -222,14 +230,22 @@ async function focusGrokWindow(): Promise<void> {
     8000,
   );
   const parsed = lastJson(result.out);
-  log(`focus grok focused=${parsed?.focused === true}`);
+  const focused = parsed?.focused === true;
+  log(`focus grok focused=${focused}`);
+  return focused;
 }
 
 function focusOwnWindow(): void {
   if (!win) return;
   if (win.isMinimized()) win.restore();
   if (!win.isVisible()) win.show();
+  // screen-saver lifts the window above the Grok Bot window that SetForegroundWindow just raised,
+  // then floating keeps the desk in front without covering the taskbar permanently.
+  win.setAlwaysOnTop(true, "screen-saver");
+  win.show();
+  win.moveTop();
   win.focus();
+  win.setAlwaysOnTop(true, "floating");
   log("focus grok bot ui");
 }
 
@@ -462,8 +478,12 @@ async function probeSidecar(): Promise<void> {
     const result = await runCapture(bin, ["-c", "import faster_whisper; print('ok')"], 20000);
     if (result.code === 0 && result.out.includes("ok")) {
       pythonBin = bin;
-      sidecarReady = true;
       log(`stt sidecar available via ${bin}`);
+      const started = Date.now();
+      log(`sidecar spawn ${bin}`);
+      void ensureSidecar()
+        .then(() => log(`sidecar ready device=${sidecarDevice} ms=${Date.now() - started}`))
+        .catch((error: unknown) => log(`sidecar spawn failed ${messageOf(error)}`));
       return;
     }
   }
@@ -489,7 +509,7 @@ function ensureSidecar(): Promise<void> {
       env: {
         ...process.env,
         GROK_UI_WHISPER_MODEL: process.env.GROK_UI_WHISPER_MODEL?.trim() || "small.en",
-        GROK_UI_WHISPER_PROMPT: sidecarPrompt(),
+        GROK_UI_WHISPER_PROMPT: `Popp Bot, pop bot, hop bot, up bot, papa bot, pot bot, ${sidecarPrompt()}`.slice(0, 800),
         HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
       },
     });
@@ -504,6 +524,9 @@ function ensureSidecar(): Promise<void> {
           clearTimeout(timer);
           sidecarDevice = message.device || sidecarDevice;
           sidecarReady = true;
+          const modelName = (message as { model?: string }).model ?? "small.en";
+          const cuda = (message as { cuda?: number }).cuda ?? 0;
+          log(`sidecar ready device=${sidecarDevice} model=${modelName} cuda=${cuda}`);
           child.stdout.off("data", onData);
           resolve();
         } else if (message.ready === false) {
@@ -516,7 +539,12 @@ function ensureSidecar(): Promise<void> {
     };
     const onData = (chunk: Buffer) => consumeSidecar(chunk, onLine);
     child.stdout.on("data", onData);
-    child.on("exit", () => {
+    child.stderr.on("data", (chunk: Buffer) => {
+      const line = chunk.toString("utf8").trim();
+      if (line) log(`sidecar stderr ${line.slice(0, 400)}`);
+    });
+    child.on("exit", (code) => {
+      log(`sidecar exit code=${code ?? "null"}`);
       sidecar = null;
       sidecarReady = false;
     });
@@ -524,6 +552,32 @@ function ensureSidecar(): Promise<void> {
       clearTimeout(timer);
       reject(error);
     });
+  });
+}
+
+async function sidecarRequest(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  await ensureSidecar();
+  const child = sidecar;
+  if (!child) throw new Error("faster-whisper is not running.");
+  const id = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Sidecar timed out.")), 60000);
+    const onData = (chunk: Buffer) => {
+      consumeSidecar(chunk, (line) => {
+        if (!line.trim()) return;
+        try {
+          const message = JSON.parse(line) as Record<string, unknown>;
+          if (message.id !== id) return;
+          clearTimeout(timer);
+          child.stdout.off("data", onData);
+          resolve(message);
+        } catch {
+          // Not a JSON line from the sidecar.
+        }
+      });
+    };
+    child.stdout.on("data", onData);
+    child.stdin.write(`${JSON.stringify({ ...payload, id })}\n`);
   });
 }
 
@@ -625,6 +679,74 @@ async function speakSapi(ssml: string, hints: string[], mode: "legacy" | "popp",
   return bytes;
 }
 
+function personalityFile(): string {
+  return path.join(app.getPath("userData"), "personality.json");
+}
+
+function readPersonalityFile(): PhraseBook {
+  try {
+    return parsePhraseBook(JSON.parse(fs.readFileSync(personalityFile(), "utf8")) as unknown);
+  } catch {
+    return parsePhraseBook(null);
+  }
+}
+
+function writePersonalityFile(value: unknown): PhraseBook {
+  const book = parsePhraseBook(value);
+  fs.mkdirSync(path.dirname(personalityFile()), { recursive: true });
+  fs.writeFileSync(personalityFile(), JSON.stringify(book, null, 2));
+  return book;
+}
+
+interface StoredVoice {
+  embedding: number[] | null;
+  threshold: number;
+  wakeThreshold: number;
+  variants: string[];
+}
+
+function voiceFile(): string {
+  return path.join(app.getPath("userData"), "voice-profile.bin");
+}
+
+function emptyVoice(): StoredVoice {
+  return { embedding: null, threshold: SPEAKER_THRESHOLD, wakeThreshold: 0, variants: [] };
+}
+
+function readVoice(): StoredVoice {
+  try {
+    if (!fs.existsSync(voiceFile()) || !safeStorage.isEncryptionAvailable()) return emptyVoice();
+    const parsed = JSON.parse(safeStorage.decryptString(fs.readFileSync(voiceFile()))) as Partial<StoredVoice>;
+    return {
+      embedding: Array.isArray(parsed.embedding) ? parsed.embedding.filter((item) => typeof item === "number") : null,
+      threshold: typeof parsed.threshold === "number" ? parsed.threshold : SPEAKER_THRESHOLD,
+      wakeThreshold: typeof parsed.wakeThreshold === "number" ? parsed.wakeThreshold : 0,
+      variants: Array.isArray(parsed.variants) ? parsed.variants.filter((item) => typeof item === "string").slice(0, 12) : [],
+    };
+  } catch {
+    return emptyVoice();
+  }
+}
+
+function writeVoice(profile: StoredVoice): void {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("This PC has no secure place to store a voice profile.");
+  fs.mkdirSync(path.dirname(voiceFile()), { recursive: true });
+  fs.writeFileSync(voiceFile(), safeStorage.encryptString(JSON.stringify(profile)));
+  log(`voice profile saved variants=${profile.variants.length} speaker=${profile.embedding?.length ? "yes" : "no"}`);
+}
+
+function voiceStatus() {
+  const profile = readVoice();
+  return {
+    speakerEnrolled: Boolean(profile.embedding?.length),
+    wakeTrained: profile.variants.length > 0,
+    wakeThreshold: profile.wakeThreshold,
+    variants: profile.variants,
+    needsInstall: !profile.embedding?.length,
+    note: SPEAKER_NEEDS_INSTALL,
+  };
+}
+
 function registerIpc(): void {
   ipcMain.on("desk:log", (_event, line: string) => log(String(line ?? "").slice(0, 500)));
   ipcMain.handle("settings:get", () => readSettings());
@@ -666,7 +788,11 @@ function registerIpc(): void {
     if (!app.isPackaged) return;
     app.setLoginItemSettings({ openAtLogin: Boolean(on) });
   });
-  ipcMain.handle("stt:status", () => ({ sidecarReady: Boolean(pythonBin), device: sidecarDevice }));
+  ipcMain.handle("stt:status", () => ({
+    sidecarReady,
+    sidecarInstalled: Boolean(pythonBin),
+    device: sidecarDevice,
+  }));
   ipcMain.handle("stt:transcribe", async (_event, pcmB64: string) => {
     try {
       sidecarQueue = sidecarQueue.then(() => transcribeSidecar(String(pcmB64)), () => transcribeSidecar(String(pcmB64)));
@@ -674,6 +800,45 @@ function registerIpc(): void {
       return { ok: true, text };
     } catch (error) {
       return { ok: false, text: "", error: messageOf(error) };
+    }
+  });
+  ipcMain.handle("personality:get", () => readPersonalityFile());
+  ipcMain.handle("personality:set", (_event, value: unknown) => writePersonalityFile(value));
+  ipcMain.handle("voice:status", () => voiceStatus());
+  ipcMain.handle("voice:saveWake", (_event, payload: { wakeThreshold?: number; variants?: string[] }) => {
+    const current = readVoice();
+    writeVoice({
+      ...current,
+      wakeThreshold: typeof payload?.wakeThreshold === "number" ? payload.wakeThreshold : current.wakeThreshold,
+      variants: Array.isArray(payload?.variants) ? payload.variants.filter((item) => typeof item === "string").slice(0, 12) : current.variants,
+    });
+    return voiceStatus();
+  });
+  ipcMain.handle("voice:delete", () => {
+    if (fs.existsSync(voiceFile())) fs.unlinkSync(voiceFile());
+    log("voice profile deleted");
+    return voiceStatus();
+  });
+  ipcMain.handle("voice:verify", async (_event, pcmB64: string) => {
+    const profile = readVoice();
+    if (!profile.embedding?.length) return { decision: "open" as const, enrolled: false };
+    try {
+      const message = await sidecarRequest({ cmd: "embed", pcm_b64: String(pcmB64 ?? "") });
+      const embedding = Array.isArray(message.embedding) ? message.embedding.filter((item): item is number => typeof item === "number") : [];
+      if (message.ok !== true || !embedding.length) {
+        log(`voice embed unavailable ${String(message.error ?? "missing")}`);
+        return { decision: "open" as const, enrolled: true, error: "speechbrain-not-installed" };
+      }
+      const decision = speakerDecision({
+        enrolled: true,
+        similarity: cosine(profile.embedding, embedding),
+        threshold: profile.threshold,
+      });
+      log(`desk speaker decision=${decision}`);
+      return { decision, enrolled: true };
+    } catch (error) {
+      log(`voice embed unavailable ${messageOf(error)}`);
+      return { decision: "open" as const, enrolled: true, error: "speechbrain-not-installed" };
     }
   });
   ipcMain.handle("window:control", (event, action: string) => {
@@ -689,19 +854,11 @@ function registerIpc(): void {
   });
   ipcMain.handle("grok:open", async () => {
     log("open grok bot clicked");
-    if (process.platform === "win32") {
-      const focused = await runCapture(
-        "powershell.exe",
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "focus-grok.ps1")],
-        8000,
-      );
-      const parsed = lastJson(focused.out);
-      if (parsed?.focused === true) {
-        log("open grok bot focused");
-        return { ok: true, message: "Grok Bot is in front." };
-      }
-      log("open grok bot no window, launching");
+    if (await focusGrokWindow()) {
+      log("open grok bot focused");
+      return { ok: true, message: "Grok Bot is in front." };
     }
+    log("open grok bot no window, launching");
     try {
       await shell.openExternal("grokbot://");
       log("open grok bot launch requested");
@@ -730,11 +887,15 @@ function registerIpc(): void {
     try {
       keepOverlayVisible();
       await shell.openExternal(target.url);
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      const ran = await runUia("invoke", "call");
-      const invoked = invokeResult(ran.out);
+      let invoked: { ok: boolean; method: "invoke" | "click" | "fallback" } = { ok: false, method: "fallback" };
+      for (const wait of [200, 350]) {
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        const ran = await runUia("invoke", "call");
+        invoked = invokeResult(ran.out);
+        if (invoked.ok) break;
+      }
       keepOverlayVisible();
-      if (focusTarget(true) === "grok") await focusGrokWindow();
+      focusOwnWindow();
       if (invoked.ok) return { ok: true, started: true, message: "" };
       return { ok: true, started: false, message: "Tap Call in Grok Bot." };
     } catch (error) {

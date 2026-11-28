@@ -108,6 +108,7 @@ export function LiveStation({
         onChanged={() => void desk.refreshSecrets()}
         onClear={desk.clear}
         onTestVoice={(preview) => desk.testVoice(preview)}
+        onTrainVoice={() => desk.startTraining()}
         keepListening={desk.keepListening}
       />
     </>

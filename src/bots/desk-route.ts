@@ -29,7 +29,6 @@ const NO_WORDS = new Set(["no", "nope", "nah"]);
 
 const CONFIRM_SCORE = 0.72;
 const TRANSFER_SCORE = 0.82;
-const NAME_ONLY_SCORE = 0.92;
 
 export interface RosterBot {
   id: string;
@@ -146,20 +145,46 @@ export function rankBots(words: string[], roster: RosterBot[]): ScoredBot[] {
   return ranked;
 }
 
+const LEAD_WORDS = new Set(["hello", "hey", "hi", "hiya", "ok", "okay"]);
+const NAME_HEADS = new Set(["pop", "popp", "hop", "up", "pa", "hot", "top"]);
+
+/** The command has to be the start of the line, after an optional greeting or name. */
+function commandWords(words: string[]): string[] {
+  let i = 0;
+  while (LEAD_WORDS.has(words[i] ?? "")) i += 1;
+  const head = words[i] ?? "";
+  const next = words[i + 1] ?? "";
+  if (NAME_HEADS.has(head) && (next === "bot" || next === "bott")) i += 2;
+  return words.slice(i);
+}
+
 function intentRest(words: string[], prefixes: string[]): string[] | null {
+  const start = commandWords(words);
   for (const prefix of prefixes) {
     const target = speechWords(prefix);
-    if (!target.length || words.length < target.length) continue;
-    for (let i = 0; i <= words.length - target.length; i++) {
-      if (phraseScore(words.slice(i, i + target.length), target) < 0.99) continue;
-      const rest = words.slice(i + target.length);
-      if (rest[0] === "a" || rest[0] === "the" || rest[0] === "me") {
-        return rest.slice(rest[0] === "me" && rest[1] === "to" ? 2 : 1);
-      }
-      return rest;
-    }
+    if (!target.length || start.length < target.length) continue;
+    if (phraseScore(start.slice(0, target.length), target) < 0.99) continue;
+    let rest = start.slice(target.length);
+    if (rest[0] === "a" || rest[0] === "the") rest = rest.slice(1);
+    return rest;
   }
   return null;
+}
+
+const SHOW_GROK = ["open chat", "show grok bot", "show grok", "open grok bot", "open grok", "show the chat", "open the chat"];
+
+/** Jamie asked for the Grok Bot window. A transfer does not count. */
+export function wantsGrokForward(transcript: string): boolean {
+  const start = commandWords(speechWords(transcript));
+  return SHOW_GROK.some((phrase) => {
+    const target = speechWords(phrase);
+    return phraseScore(start.slice(0, target.length), target) >= 0.99;
+  });
+}
+
+/** While a Grok Bot call is up, the room is ignored. Jamie hangs up in that app. */
+export function liveCallReaction(_transcript: string): "speech" {
+  return "speech";
 }
 
 function logLine(intent: boolean, ranked: ScoredBot[], chosen: string): string {
@@ -191,11 +216,8 @@ export function decideTransfer(
   if (intent && best.score < TRANSFER_SCORE) {
     return { kind: "confirm", botId: best.id, name: best.name, score: best.score, log: logLine(true, ranked, `confirm:${best.id}`) };
   }
-  const nameLength = speechWords(best.name).length;
-  if (!intent && (best.score < NAME_ONLY_SCORE || speechWords(best.phrase).length < Math.max(2, nameLength))) {
-    return { kind: "none", log: logLine(false, ranked, "none") };
-  }
-  return { kind: "transfer", botId: best.id, name: best.name, score: best.score, log: logLine(intent, ranked, best.id) };
+  if (!intent) return { kind: "none", log: logLine(false, ranked, "none") };
+  return { kind: "transfer", botId: best.id, name: best.name, score: best.score, log: logLine(true, ranked, best.id) };
 }
 
 export function botById(id: string): DeskBot | undefined {

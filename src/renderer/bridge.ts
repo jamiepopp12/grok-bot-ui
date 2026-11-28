@@ -4,6 +4,8 @@ import { testElevenKey } from "../core/elevenlabs";
 import { offlineDeskReply } from "../core/preview";
 import { parseSettings } from "../core/settings";
 import { NEW_BOT_TEMPLATE } from "../core/template";
+import type { PhraseBook } from "../bots/personality";
+import { freshPhraseBook, parsePhraseBook } from "../bots/personality";
 import type { ApiMessage, Character, ReasoningEffort, Settings, TtsPreference, VoiceSettings } from "../core/types";
 import { testXaiKey } from "../core/xai";
 import leaderJson from "../../public/characters/popp-bot.json";
@@ -44,7 +46,12 @@ export interface DeskBridge {
     pinnedVoice?: string;
   }): Promise<SpeakResult>;
   cancelSpeak(): void;
-  sttStatus(): Promise<{ sidecarReady: boolean; device: string }>;
+  sttStatus(): Promise<{ sidecarReady: boolean; device: string; sidecarInstalled?: boolean }>;
+  getPersonality(): Promise<PhraseBook>;
+  savePersonality(book: PhraseBook): Promise<PhraseBook>;
+  voiceStatus(): Promise<{ speakerEnrolled: boolean; wakeTrained: boolean; wakeThreshold: number; variants: string[]; needsInstall: boolean; note: string }>;
+  saveWake(tune: { wakeThreshold: number; variants: string[] }): Promise<void>;
+  verifyVoice(pcmB64: string): Promise<{ decision: "jamie" | "stranger" | "open"; enrolled: boolean }>;
   transcribeSidecar(pcmB64: string): Promise<{ ok: boolean; text: string; error?: string }>;
   openCharactersFolder(): Promise<void>;
   setLaunchAtStartup(on: boolean): Promise<void>;
@@ -157,7 +164,35 @@ const previewBridge: DeskBridge = {
     return;
   },
   async sttStatus() {
-    return { sidecarReady: false, device: "browser" };
+    return { sidecarReady: false, sidecarInstalled: false, device: "browser" };
+  },
+  async getPersonality() {
+    try {
+      return parsePhraseBook(JSON.parse(localStorage.getItem("grok-ui-personality") || "null"));
+    } catch {
+      return freshPhraseBook();
+    }
+  },
+  async savePersonality(book) {
+    const clean = parsePhraseBook(book);
+    localStorage.setItem("grok-ui-personality", JSON.stringify(clean));
+    return clean;
+  },
+  async voiceStatus() {
+    return {
+      speakerEnrolled: false,
+      wakeTrained: false,
+      wakeThreshold: 0,
+      variants: [],
+      needsInstall: true,
+      note: "Speaker check needs SpeechBrain. It is not installed.",
+    };
+  },
+  async saveWake() {
+    return;
+  },
+  async verifyVoice() {
+    return { decision: "open" as const, enrolled: false };
   },
   async transcribeSidecar() {
     return { ok: false, text: "", error: "The faster-whisper sidecar is part of the installed app." };

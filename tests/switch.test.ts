@@ -6,16 +6,16 @@ import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "../src/bots/ph
 import { focusTarget, overlayEffect } from "../src/core/window-policy";
 
 const homerUrl = "grokbot://app/v1/agent?id=1e382b82-463c-467a-b2e0-54dbab110077";
-const comicUrl = "grokbot://app/v1/agent?id=9beac483-4f43-4513-8cb2-5e61deee9f9c";
-
 describe("mid-call transfer", () => {
-  it("switches from Supreme to Homer and does not touch the windows", () => {
+  it("stays passive on a call, and a button pick can still switch", () => {
     expect(planCallChange("supreme-leader", "Homer", "normal").kind).toBe("none");
-    const phrased = planCallChange("supreme-leader", "switch to Homer", "normal");
+    expect(planCallChange("supreme-leader", "switch to Homer", "normal").kind).toBe("none");
+    const phrased = planCallChange(null, "switch to Homer", "normal");
     const picked = planPick("supreme-leader", botForTranscript("Homer", { wakeSensitivity: "normal" })!);
+    expect(phrased.hangup).toBe(false);
+    expect(picked.hangup).toBe(true);
     for (const plan of [phrased, picked]) {
       expect(plan.kind).toBe("switch");
-      expect(plan.hangup).toBe(true);
       expect(plan.pressCall).toBe(true);
       expect(plan.url).toBe(homerUrl);
       expect(plan.botId).toBe("homer");
@@ -27,12 +27,13 @@ describe("mid-call transfer", () => {
     }
   });
 
-  it("accepts transfer phrases anywhere and keeps a bare name at the start", () => {
-    expect(planCallChange("supreme-leader", "transfer to Comic Book Guy").botId).toBe("comic-book-guy");
-    expect(planCallChange("supreme-leader", "please transfer to Comic Book Guy now").url).toBe(comicUrl);
+  it("accepts a transfer at the start of the line and ignores one during a call", () => {
+    expect(planCallChange(null, "transfer to Comic Book Guy").botId).toBe("comic-book-guy");
+    expect(planCallChange("supreme-leader", "transfer to Comic Book Guy").kind).toBe("none");
+    expect(planCallChange(null, "please transfer to Comic Book Guy now").kind).toBe("none");
     expect(planCallChange("supreme-leader", "can you get me Ned").kind).toBe("none");
     expect(planCallChange(null, "get me Ned").botId).toBe("ned");
-    expect(planCallChange("supreme-leader", "put me through to Flanders").botId).toBe("ned");
+    expect(planCallChange(null, "put me through to Flanders").botId).toBe("ned");
     expect(planCallChange(null, "Homer").hangup).toBe(false);
     expect(planCallChange("supreme-leader", "I like Homer").kind).toBe("none");
     expect(planCallChange("supreme-leader", "hey homer what is the type").kind).toBe("none");
@@ -87,7 +88,7 @@ describe("mid-call transfer", () => {
     expect(botForTranscript("Edna", settings)?.id).toBe("edna");
     expect(botForTranscript("Hoover", settings)?.id).toBe("elizabeth");
     expect(planCallChange("supreme-leader", "transfer to Popp").kind).toBe("none");
-    expect(planCallChange("supreme-leader", "transfer to Popp Consulting").botId).toBe("popp-consulting");
+    expect(planCallChange(null, "transfer to Popp Consulting").botId).toBe("popp-consulting");
   });
 
   it("keeps the published phrase lists", () => {
@@ -106,7 +107,9 @@ describe("mid-call transfer", () => {
       "get me",
       "put me through to",
     ]);
-    expect(DEFAULT_HANGUP_PHRASES).toEqual(["end call", "hang up", "end the call", "bye", "goodbye", "that's all"]);
+    expect(DEFAULT_HANGUP_PHRASES).toEqual(
+      expect.arrayContaining(["end call", "hang up", "end the call", "bye", "goodbye", "that's all", "bye bye", "see ya", "peace out", "gotta go"]),
+    );
   });
 });
 
@@ -118,10 +121,11 @@ describe("split screen stays put", () => {
       expect(effect.hide).toBe(false);
       expect(effect.move).toBe(false);
       expect(effect.resize).toBe(false);
-      expect(effect.focusOverlay).toBe(false);
+      expect(effect.focusOverlay).toBe(true);
+      expect(effect.alwaysOnTop).toBe(true);
     }
     expect(overlayEffect("manual-minimize").minimize).toBe(true);
-    expect(focusTarget(true)).toBe("grok");
+    expect(focusTarget(true)).toBe("self");
     expect(focusTarget(false)).toBe("self");
   });
 

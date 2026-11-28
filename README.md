@@ -44,9 +44,9 @@ A hang-up is the whole sentence, not a word in the middle of talk:
 
 ## Roadmap
 
-Speech is the work after 1.0.14. The order is in [ROADMAP.md](ROADMAP.md): the live call (1.0.15), turn-taking and the listen window (1.0.16), a quiet chat with this window in front (1.0.17), hearing and speed (1.0.18), voice training (1.0.19), then personality (1.0.20).
+1.0.16 is the speech release. [ROADMAP.md](ROADMAP.md) and [docs/speech-best-practices.md](docs/speech-best-practices.md) describe it. Emotes and MP4 video animations are on hold until Jamie explicitly resumes them.
 
-Emotes and MP4 video animations are on hold indefinitely. They are not part of 1.0.15 or any later version until Jamie explicitly resumes them. The still-image poses already in the app stay.
+To roll 1.0.16 back, quit the app, install the 1.0.14 setup again, and copy the settings file from `%APPDATA%\Grok UI\backups\` back to `%APPDATA%\Grok UI\settings.json`. The first launch of 1.0.16 writes that backup before it changes settings.
 
 ## Updates
 
