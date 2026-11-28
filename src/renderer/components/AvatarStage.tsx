@@ -16,6 +16,7 @@ export function AvatarStage({
   levelRef,
   accent,
   hangupIn = null,
+  showName = true,
 }: {
   name: string;
   src: string;
@@ -26,6 +27,7 @@ export function AvatarStage({
   levelRef: { current: number };
   accent: string;
   hangupIn?: number | null;
+  showName?: boolean;
 }) {
   const frame = useRef<HTMLDivElement>(null);
   const midMouth = useRef<HTMLImageElement>(null);
@@ -86,7 +88,7 @@ export function AvatarStage({
             </div>
           ) : null}
         </div>
-        <p className="mt-4 text-center text-sm tracking-[0.28em] text-white/70 uppercase">{name}</p>
+        {showName ? <p className="mt-4 text-center text-sm tracking-[0.28em] text-white/70 uppercase">{name}</p> : null}
       </div>
     );
   }
@@ -123,7 +125,7 @@ export function AvatarStage({
           </div>
         ) : null}
       </div>
-      <p className="mt-4 text-center text-sm tracking-[0.28em] text-white/70 uppercase">{name}</p>
+      {showName ? <p className="mt-4 text-center text-sm tracking-[0.28em] text-white/70 uppercase">{name}</p> : null}
     </div>
   );
 }

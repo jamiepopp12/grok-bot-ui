@@ -90,18 +90,18 @@ export function SettingsDialog({
       >
         <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">Grok Bot UI</p>
         <DialogTitle className="mt-1">Settings</DialogTitle>
-        <DialogDescription>Popp bot answers here. Other names transfer into Grok Bot.</DialogDescription>
+        <DialogDescription>Popp Bot answers here. Other names transfer into Grok Bot.</DialogDescription>
         <div className="mt-5 space-y-4">
           <section className="settings-panel flex items-center gap-4">
             <img src={poppAvatar} alt="" className="h-16 w-16 shrink-0 rounded-full object-cover" />
             <div>
               <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Assistant</p>
-              <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Popp bot</h3>
+              <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Popp Bot</h3>
               <p className="setting-hint">Local Grok voice. Supreme Leader is a transfer, not this assistant.</p>
             </div>
           </section>
 
-          <Panel eyebrow="Voice" title="How Popp bot sounds">
+          <Panel eyebrow="Voice" title="How Popp Bot sounds">
             <Field label="Windows voice" htmlFor="popp-voice">
               <select id="popp-voice" className="field" value={draft.poppVoice} onChange={(event) => void apply({ ...draft, poppVoice: event.target.value })}>
                 <option value="">Auto · Ryan, Thomas, George, Hazel, then en-GB</option>
@@ -165,10 +165,10 @@ export function SettingsDialog({
             </Row>
             <div>
               <div className="setting-row">
-                <Label htmlFor="listen-timeout">Popp bot listen timeout</Label>
+                <Label htmlFor="listen-timeout">Popp Bot listen timeout</Label>
                 <span className="text-sm text-white/70">{draft.listenSeconds <= 0 ? "Off" : `${draft.listenSeconds}s`}</span>
               </div>
-              <p className="setting-hint">Silence before Popp bot waits for his name again. The call hang-up timer below is separate.</p>
+              <p className="setting-hint">Silence before Popp Bot waits for his name again. The call hang-up timer below is separate.</p>
               <Slider
                 id="listen-timeout"
                 className="mt-3"
@@ -209,7 +209,7 @@ export function SettingsDialog({
           </Panel>
 
           <Panel eyebrow="Calls" title="Transfers and hang-up">
-            <p className="setting-hint">A transfer phrase plus a bot name opens that Grok Bot call. A whole-line hang-up phrase returns to Popp bot.</p>
+            <p className="setting-hint">A transfer phrase plus a bot name opens that Grok Bot call. A whole-line hang-up phrase returns to Popp Bot.</p>
             <div>
               <div className="setting-row">
                 <Label htmlFor="silence">Silence hang-up</Label>
@@ -265,7 +265,7 @@ export function SettingsDialog({
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>
             <div className="update-readout" data-testid="update-status">
-              <p>Version {update?.currentVersion || "1.0.7"}</p>
+              <p>Version {update?.currentVersion || "1.0.8"}</p>
               <p>Last check {formatCheckedAt(update?.checkedAt ?? "")}</p>
               <p>{update?.message || "Idle until the installed app checks."}</p>
             </div>

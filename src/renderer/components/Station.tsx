@@ -22,7 +22,7 @@ function faceFor(bot: DeskBot): string {
 }
 
 const STATUS: Record<Phase, string> = {
-  idle: "Listening for “Popp bot”",
+  idle: "Listening for “Popp Bot”",
   listening: "Listening",
   transcribing: "Taking that down",
   thinking: "Considering",
@@ -85,6 +85,7 @@ export function LiveStation({
         exchange={desk.exchange}
         fullscreen={fullscreen}
         callLabel={desk.callLabel}
+        statusHint={desk.statusHint}
         onSwitch={() => setPickerOpen(true)}
         onHangUp={() => desk.hangUp()}
         onMessage={() => desk.armMessage()}
@@ -180,7 +181,7 @@ export function ShotStation({ character, shot }: { character: Character; shot: "
       micState={shot === "listening" ? "capturing" : shot === "talking" ? "live" : "live"}
       inputLevel={levelRef.current}
       voiceNote="xAI speech · sirius"
-      bot={{ id: "popp-bot", name: "Popp bot", wakePhrase: "Popp bot", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "sirius", xaiSpeed: 1.18, useSpeechTags: true, offlinePitch: 0.9, offlineRate: 1.05, offlineVoiceHints: [] } }}
+      bot={{ id: "popp-bot", name: "Popp Bot", wakePhrase: "Popp Bot", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "sirius", xaiSpeed: 1.18, useSpeechTags: true, offlinePitch: 0.9, offlineRate: 1.05, offlineVoiceHints: [] } }}
       avatarSrc={leaderAvatar}
       exchange={
         shot === "talking"
@@ -217,7 +218,8 @@ function DeskView({
   avatarSrc,
   exchange,
   fullscreen,
-  callLabel = "Idle — say a name",
+  callLabel = "Idle",
+  statusHint = 'Say "Hey Popp Bot"',
   onSwitch,
   onHangUp,
   onMessage,
@@ -254,6 +256,7 @@ function DeskView({
   exchange: { raw: string; cleaned: string } | null;
   fullscreen: boolean;
   callLabel?: string;
+  statusHint?: string;
   onSwitch?: () => void;
   onHangUp?: () => void;
   onMessage?: () => void;
@@ -289,11 +292,14 @@ function DeskView({
     >
       <div className="horizon" />
       <header className="relative z-10 flex items-center justify-between gap-3 px-4 py-4 sm:px-8">
-        <div>
-          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Grok Bot UI</p>
-          <p className="text-xs text-white/45">Personal station</p>
+        <div className="brand-block">
+          <p className="text-[11px] tracking-[0.28em] text-[var(--accent)] uppercase">Grok Bot UI</p>
+          <p className="mt-1 text-xs text-white/55">Personal station</p>
           <p className="call-state" data-testid="call-state">
             {callLabel}
+          </p>
+          <p className="status-hint" data-testid="status-hint">
+            {statusHint}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -356,24 +362,23 @@ function DeskView({
         </div>
       ) : null}
 
-      <section className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 pt-2 pb-6">
-        <p className="text-[11px] tracking-[0.38em] text-white/45 uppercase">{character.tagline}</p>
-        <h1 className="font-display mt-2 text-center text-4xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
-        <div className="mt-2 grid w-full flex-1 grid-cols-1 items-center gap-6 lg:grid-cols-[minmax(260px,440px)_minmax(0,1fr)]">
-          <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} />
-        <div className="mic-viz" data-testid="mic-viz" data-state={micState}>
-          <span>{micLabel(micState, onCall ? bot.name : "")}</span>
-          {micState === "jamie" || micState === "live" ? (
-            <span className="mic-bars" aria-hidden>
-              {[0, 1, 2, 3, 4].map((bar) => (
-                <span key={bar} style={{ height: `${Math.max(3, Math.min(16, 4 + inputLevel * 18 * ((bar + 1) / 5)))}px` }} />
-              ))}
-            </span>
-          ) : null}
-        </div>
-          <div className="glass flex h-[min(52dvh,560px)] min-h-[240px] min-w-0 flex-col overflow-hidden rounded-3xl">
-            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
-              <p className="text-xs tracking-[0.22em] text-white/50 uppercase">{bot.name}</p>
+      <section className="desk-stage relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col items-center px-4 pt-6 pb-8">
+        <p className="text-[11px] tracking-[0.32em] text-white/45 uppercase">{character.tagline}</p>
+        <h1 className="font-display mt-3 text-center text-5xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
+        <div className="mt-8 flex w-full flex-col items-center">
+          <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} showName={false} />
+          <div className="mic-viz mic-viz-centered" data-testid="mic-viz" data-state={micState}>
+            <span>{micLabel(micState, onCall ? bot.name : "")}</span>
+            {micState === "jamie" || micState === "live" ? (
+              <span className="mic-bars" aria-hidden>
+                {[0, 1, 2, 3, 4].map((bar) => (
+                  <span key={bar} style={{ height: `${Math.max(3, Math.min(16, 4 + inputLevel * 18 * ((bar + 1) / 5)))}px` }} />
+                ))}
+              </span>
+            ) : null}
+          </div>
+          <div className="reply-panel glass mt-6 flex w-full max-w-xl flex-col overflow-hidden rounded-3xl">
+            <div className="flex items-center justify-end gap-3 border-b border-white/10 px-4 py-3">
               <Button type="button" variant="ghost" size="sm" onClick={() => void getBridge().openGrokBot()}>
                 Open Grok Bot
               </Button>
@@ -480,8 +485,8 @@ function ShotChat({
   return (
     <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4" data-testid="transcript">
       {messages.length === 0 && !draft ? (
-        <p className="px-2 py-8 text-center text-sm leading-6 text-white/50">
-          Say a name, or “transfer to Homer”. “end call”, “hang up”, “end the call”, “goodbye”, or “that's all” hangs up.
+        <p className="px-4 py-6 text-center text-sm leading-6 text-white/55">
+          Say "Hey Popp Bot" to start. Nothing here yet.
         </p>
       ) : null}
       {messages.map((message, index) => (

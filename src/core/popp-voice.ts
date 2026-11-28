@@ -1,5 +1,5 @@
 /**
- * Popp bot's spoken voice.
+ * Popp Bot's spoken voice.
  *
  * Engine chain, first installed voice wins:
  * 1. WinRT / OneCore natural voices (Ryan, Thomas) via Windows.Media.SpeechSynthesis
@@ -65,7 +65,7 @@ function findNamed(installed: InstalledVoice[], wanted: string): InstalledVoice 
 }
 
 /**
- * Pick Popp bot's Windows voice. A pinned dropdown choice wins when that
+ * Pick Popp Bot's Windows voice. A pinned dropdown choice wins when that
  * voice is installed. Otherwise the preference list, then any en-GB voice,
  * then the engine default.
  */

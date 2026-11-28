@@ -5,8 +5,8 @@ export const POPP_BOT_ID = "popp-bot";
 
 export const TRANSFER_ANNOUNCEMENT = (name: string) => `Hang on, transferring you to ${name}.`;
 export const ON_CALL_SWITCH_LINE = (name: string) => `Transferring you to ${name} now.`;
-export const HANDBACK_LINE = "Transferring you back to Popp bot now, thanks.";
-export const WELCOME_BACK_LINE = "You're back with Popp bot.";
+export const HANDBACK_LINE = "Transferring you back to Popp Bot now, thanks.";
+export const WELCOME_BACK_LINE = "You're back with Popp Bot.";
 
 export type HandoffStep =
   | { type: "speak-on-call"; text: string }
@@ -15,7 +15,7 @@ export type HandoffStep =
   | { type: "start-call"; botId: string };
 
 /**
- * Spoken order for a transfer. Popp bot speaks only while no Grok Bot call is up.
+ * Spoken order for a transfer. Popp Bot speaks only while no Grok Bot call is up.
  * A line played into a live call is speak-on-call, and it always comes before hangup.
  */
 export function handoffSteps(

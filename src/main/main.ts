@@ -537,7 +537,7 @@ async function speakSapi(ssml: string, hints: string[], mode: "legacy" | "popp",
       engine = pick.engine === "default" ? "" : pick.engine;
       log(`offline voice selected name="${pick.name || "default"}" via=${pick.via} engine=${pick.engine} matched="${pick.matched}"`);
     } else {
-      log("offline voice list empty; script tries the Popp bot order");
+      log("offline voice list empty; script tries the Popp Bot order");
     }
   }
   const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-WavPath", wav, "-Hints", hintList.join("|")];

@@ -98,9 +98,9 @@ export interface Settings {
   compactMode: boolean;
   /** Which half of the work area the overlay keeps. Off leaves the full-screen desk. */
   halfSide: "left" | "right" | "off";
-  /** Hang up a Grok Bot call after this many quiet seconds. 10 to 120. Not Popp bot's listen window. */
+  /** Hang up a Grok Bot call after this many quiet seconds. 10 to 120. Not Popp Bot's listen window. */
   silenceSeconds: number;
-  /** Popp bot returns to the wake word after this many quiet seconds. 0 means the listen timeout is off. */
+  /** Popp Bot returns to the wake word after this many quiet seconds. 0 means the listen timeout is off. */
   listenSeconds: number;
   /** Comma-separated accessible names for the voice-call button. */
   callButtonNames: string;
@@ -114,9 +114,9 @@ export interface Settings {
   learnedCall: { name: string; automationId: string; controlType: string; path: string[] } | null;
   /** Recorded when Jamie clicks Hang up once. */
   learnedHangup: { name: string; automationId: string; controlType: string; path: string[] } | null;
-  /** Empty uses the British Popp bot voice list. A name pins one installed voice. */
+  /** Empty uses the British Popp Bot voice list. A name pins one installed voice. */
   poppVoice: string;
-  /** Wet mix for the Popp bot robotic chain. 0 is dry. 0.12 is subtle. */
+  /** Wet mix for the Popp Bot robotic chain. 0 is dry. 0.12 is subtle. */
   roboticEffect: number;
   /** Speak "Sending to…" with local SAPI when no call is up. */
   speakConfirmations: boolean;

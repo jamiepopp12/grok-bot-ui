@@ -1,7 +1,7 @@
 import { speechWords } from "../core/fuzzy";
 import { shouldHangUp } from "./calls";
 
-/** Popp bot's own listen window. 0 means the timeout is off. The call hang-up uses silenceSeconds instead. */
+/** Popp Bot's own listen window. 0 means the timeout is off. The call hang-up uses silenceSeconds instead. */
 export const LISTEN_DEFAULT_SEC = 30;
 export const LISTEN_MIN_SEC = 10;
 export const LISTEN_MAX_SEC = 600;
@@ -74,7 +74,7 @@ function stripAddress(transcript: string): string {
     .trim();
 }
 
-/** Whole sentence, or the same sentence after Popp bot's name. Not a fragment. */
+/** Whole sentence, or the same sentence after Popp Bot's name. Not a fragment. */
 export function parseListenCommand(transcript: string): ListenCommand | null {
   const line = stripAddress(transcript);
   if (!line) return null;
@@ -96,7 +96,7 @@ export function parseListenCommand(transcript: string): ListenCommand | null {
 
 export function listenConfirm(command: ListenCommand): string {
   if (command.type === "keep") return "I'll keep listening.";
-  if (command.type === "sleep") return "Going to sleep. Say Popp bot when you need me.";
+  if (command.type === "sleep") return "Going to sleep. Say Popp Bot when you need me.";
   if (command.seconds === 0) return "Listening timeout is off.";
   return `Timeout set to ${command.seconds} seconds.`;
 }
@@ -107,7 +107,7 @@ export function sessionAfterRestart(): { keepListening: boolean } {
 }
 
 /**
- * Popp bot's listen window uses the same countdown as a call hang-up.
+ * Popp Bot's listen window uses the same countdown as a call hang-up.
  * listenSeconds 0, or keep-listening for this session, never sleeps.
  * The call hang-up timer is silenceSeconds and is not read here.
  */

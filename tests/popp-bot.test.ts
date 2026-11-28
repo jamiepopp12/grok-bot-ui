@@ -26,10 +26,10 @@ import { UPDATE_CHECK_MS, mayInstallUpdate } from "../src/core/update-gate";
 const settings = defaultSettings();
 const POPP = "56454737-f1fe-4eeb-846f-de573520f8e8";
 
-describe("Popp bot wake", () => {
-  it("sends Popp bot lines only to the default agent and leaves bare Popp alone", () => {
+describe("Popp Bot wake", () => {
+  it("sends Popp Bot lines only to the default agent and leaves bare Popp alone", () => {
     expect(SUPREME_AGENT_ID).toBe(POPP);
-    for (const line of ["Popp bot", "pop bot", "Pop bot", "Popbot", "poppbot", "Grok bot", "Grok bot bot"]) {
+    for (const line of ["Popp Bot", "pop bot", "Pop bot", "Popbot", "poppbot", "Grok bot", "Grok bot bot"]) {
       const bot = botForTranscript(line, settings);
       expect(bot?.id, line).toBe("popp-bot");
       expect(bot?.chatUrl, line).toBe("");
@@ -46,7 +46,7 @@ describe("Popp bot wake", () => {
     expect(botForTranscript("Popp Consulting", settings)?.id).toBe("popp-consulting");
     expect(botForTranscript("Popp Industries", settings)?.id).toBe("popp-industries");
     expect(botForTranscript("Popp Custom Creations", settings)?.id).toBe("popp-custom");
-    expect(hearDesk("Popp bot consulting").type).toBe("back");
+    expect(hearDesk("Popp Bot consulting").type).toBe("back");
     expect(hearDesk("transfer to Popp Consulting")).toMatchObject({ type: "wake", bot: { id: "popp-consulting" } });
     expect(hearDesk("transfer to Popp").type).toBe("none");
   });
@@ -102,7 +102,7 @@ describe("dictation", () => {
     expect(homer?.bot.id).toBe("homer");
     expect(homer?.body).toBe("turn on the lamp");
     expect(parseDictate("tell Homer the door is open")?.bot.id).toBe("homer");
-    expect(parseDictate("message Popp bot status please")?.bot.id).toBe("popp-bot");
+    expect(parseDictate("message Popp Bot status please")?.bot.id).toBe("popp-bot");
     expect(parseDictate("message Popp the invoice")).toBeNull();
     const item = { botId: "homer", botName: "Homer", chatUrl: "grokbot://app/v1/agent?id=x", text: "hi" };
     expect(queueOrSend(true, item, []).send).toBeNull();
@@ -126,7 +126,7 @@ describe("silent updates", () => {
   });
 });
 
-describe("Popp bot voice", () => {
+describe("Popp Bot voice", () => {
   const ryan: InstalledVoice = {
     name: "Microsoft Ryan Online (Natural) - English (United Kingdom)",
     culture: "en-GB",
@@ -180,12 +180,12 @@ describe("transfer announcements", () => {
       { type: "start-call", botId: "supreme-leader" },
     ]);
     expect(TRANSFER_ANNOUNCEMENT("Supreme Leader")).toBe("Hang on, transferring you to Supreme Leader.");
-    const back = handoffSteps("return", { onCall: true, targetName: "Popp bot", targetId: "popp-bot" });
+    const back = handoffSteps("return", { onCall: true, targetName: "Popp Bot", targetId: "popp-bot" });
     expect(back.map((step) => step.type)).toEqual(["speak-on-call", "hangup", "speak-local"]);
     expect(back[0]).toMatchObject({ text: HANDBACK_LINE });
     expect(back[2]).toMatchObject({ text: WELCOME_BACK_LINE });
-    expect(HANDBACK_LINE).toBe("Transferring you back to Popp bot now, thanks.");
-    expect(WELCOME_BACK_LINE).toBe("You're back with Popp bot.");
+    expect(HANDBACK_LINE).toBe("Transferring you back to Popp Bot now, thanks.");
+    expect(WELCOME_BACK_LINE).toBe("You're back with Popp Bot.");
     expect(planCallChange("popp-bot", "transfer me to the supreme leader").kind).toBe("switch");
     expect(planCallChange("homer", "end the call").kind).toBe("return-to-popp");
     expect(shouldAskPopp("what time is it")).toBe(true);
@@ -223,7 +223,7 @@ describe("avatar and mic states", () => {
     expect(micViz({ ...base, asleep: true })).toBe("asleep");
     expect(micViz({ ...base, keepListening: true })).toBe("keeping");
     expect(shouldReplacePersona('{"personaPrompt":"You are Supreme Leader"}')).toBe(true);
-    expect(shouldReplacePersona('{"personaPrompt":"You are Popp bot"}')).toBe(false);
+    expect(shouldReplacePersona('{"personaPrompt":"You are Popp Bot"}')).toBe(false);
     expect(backupFileName("2026-11-28T00:00:00.000Z", "supreme-leader")).toBe("supreme-leader-2026-11-28T00-00-00-000Z.json");
     expect(formatCheckedAt("")).toBe("Not yet");
   });

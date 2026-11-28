@@ -2,8 +2,8 @@
   "bots": [
     {
       "id": "popp-bot",
-      "name": "Popp bot",
-      "wakePhrase": "Popp bot",
+      "name": "Popp Bot",
+      "wakePhrase": "Popp Bot",
       "aliases": [
         "pop bot",
         "Popbot",

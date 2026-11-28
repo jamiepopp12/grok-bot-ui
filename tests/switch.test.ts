@@ -45,7 +45,7 @@ describe("mid-call transfer", () => {
     expect(planCallChange("homer", "bye").kind).toBe("return-to-popp");
     expect(planCallChange("homer", "goodbye").kind).toBe("return-to-popp");
     expect(planCallChange("homer", "that's all").kind).toBe("return-to-popp");
-    expect(planCallChange("homer", "end call").pill).toBe("With Popp bot");
+    expect(planCallChange("homer", "end call").pill).toBe("With Popp Bot");
     expect(planCallChange(null, "goodbye").kind).toBe("none");
     expect(planCallChange("homer", "bye for now Homer").kind).toBe("none");
     expect(planCallChange("homer", "say goodbye to grandma").kind).toBe("none");
