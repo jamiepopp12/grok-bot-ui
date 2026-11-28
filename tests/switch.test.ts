@@ -140,6 +140,7 @@ describe("split screen stays put", () => {
     expect(summon).not.toContain("restoreOverlay");
     expect(summon).not.toContain("setBounds");
     const desk = readFileSync(new URL("../src/renderer/useDesk.ts", import.meta.url), "utf8");
-    expect(desk).not.toContain("restoreWindow");
+    expect(desk).toContain("restoreWindow");
+    expect(desk).toContain("desk focus self after call");
   });
 });

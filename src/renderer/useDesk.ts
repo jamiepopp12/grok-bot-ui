@@ -692,6 +692,10 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       if (inCallGuard(Math.max(0, guardUntilRef.current - 2500), Date.now())) {
         return onCallRef.current ? "speech" : "nomatch";
       }
+      if (onCallRef.current && (lineSpeakingRef.current || replyStartedRef.current)) {
+        bridge.deskLog("desk echo guard drop");
+        return "speech";
+      }
       if (onCallRef.current) {
         const lists = defaultPhraseLists();
         const plan = planCallChange(activeBotRef.current.id, transcript, settingsRef.current.wakeSensitivity, {
@@ -908,14 +912,37 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
         }).reason,
       );
     });
-    void bridge.sttStatus().then((status) => {
-      sidecarRef.current = status.sidecarReady && settingsRef.current.sttBackend !== "browser";
+    const applyRoute = (status: { sidecarReady: boolean; device: string; sidecarInstalled?: boolean }) => {
+      const use = status.sidecarReady && settingsRef.current.sttBackend !== "browser";
+      if (use === sidecarRef.current) return;
+      sidecarRef.current = use;
+      bridge.deskLog(`desk stt route=${use ? "sidecar" : "in-app"} device=${status.device} installed=${status.sidecarInstalled === true}`);
       setSttNote(
         chooseSttBackend({
           preference: settingsRef.current.sttBackend,
           sidecarReady: status.sidecarReady,
         }).reason,
       );
+    };
+    void bridge.sttStatus().then(applyRoute);
+    const routeTimer = window.setInterval(() => {
+      void bridge.sttStatus().then(applyRoute);
+    }, 2000);
+    void bridge.getPersonality().then((book) => {
+      phraseBookRef.current = book;
+      orch.setCharacter({
+        ...characterRef.current,
+        personaPrompt: composePersona(character.personaPrompt, {
+          enabled: settingsRef.current.personalityEnabled,
+          intensity: settingsRef.current.personalityIntensity,
+          phrases: book.phrases.map((phrase) => phrase.text),
+        }),
+      });
+    });
+    void bridge.voiceStatus().then((status) => {
+      if (!status.wakeTrained) return;
+      wakeTuneRef.current = { threshold: status.wakeThreshold, variants: status.variants };
+      bridge.deskLog(`desk wake tune variants=${status.variants.length} threshold=${status.wakeThreshold}`);
     });
     void whisper.load().then(
       () => setModelLabel(null),
@@ -926,6 +953,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
     );
     return () => {
       stop();
+      window.clearInterval(routeTimer);
       orch.cancel();
       orchRef.current = null;
     };
@@ -934,10 +962,21 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
   }, [character.id]);
 
   useEffect(() => {
-    orchRef.current?.setCharacter(character, settings.wakeThreshold ?? character.wakeThreshold);
+    const phrases = phraseBookRef.current.phrases.map((phrase) => phrase.text);
+    orchRef.current?.setCharacter(
+      {
+        ...character,
+        personaPrompt: composePersona(character.personaPrompt, {
+          enabled: settings.personalityEnabled,
+          intensity: settings.personalityIntensity,
+          phrases,
+        }),
+      },
+      settings.wakeThreshold ?? character.wakeThreshold,
+    );
     orchRef.current?.setThreshold(settings.wakeThreshold ?? character.wakeThreshold);
     orchRef.current?.setSensitivity(settings.wakeSensitivity);
-  }, [character, settings.wakeThreshold, settings.wakeSensitivity]);
+  }, [character, settings.wakeThreshold, settings.wakeSensitivity, settings.personalityEnabled, settings.personalityIntensity]);
 
   useEffect(() => {
     if (muted) {
@@ -990,10 +1029,8 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
             if (action === "barge") bridge.deskLog("desk barge-in");
           }
           marksRef.current = { speechEnd: Date.now() };
-          const piece: TurnPiece = { at: Date.now(), text: "" };
-          turnPiecesRef.current = [...turnPiecesRef.current, piece];
           window.clearTimeout(turnTimerRef.current);
-          void transcribeRef.current(pcm).then((text) => {
+          void transcribeRef.current(pcm).then(async (text) => {
             if (trainingRef.current) {
               const quality = audioQuality(pcm);
               if (quality !== "ok") {
@@ -1015,7 +1052,15 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
               void speakLineRef.current("Wake tuning is saved. Speaker check needs the SpeechBrain install, so that part stays off.");
               return;
             }
-            piece.text = text;
+            const verdict = await bridge.verifyVoice(bytesToBase64(pcm)).catch(() => ({ decision: "open" as const, enrolled: false }));
+            lastSpeakerRef.current = verdict.decision;
+            if (verdict.decision === "stranger") {
+              turnPiecesRef.current = [];
+              void speakLineRef.current("Who's this?");
+              return;
+            }
+            const piece: TurnPiece = { at: Date.now(), text };
+            turnPiecesRef.current = [...turnPiecesRef.current, piece];
             const joined = mergeTranscripts(turnPiecesRef.current.map((item) => item.text));
             const wait = endsMidClause(joined) ? 300 : 0;
             turnTimerRef.current = window.setTimeout(() => {
@@ -1070,6 +1115,8 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       setAsleep(false);
       bridge.deskLog(`call ended ${step.reason}`);
       setHint("Back with Popp Bot.");
+      void bridge.restoreWindow();
+      bridge.deskLog("desk focus self after call");
     };
     const timer = window.setInterval(() => void tick(), 3000);
     return () => {

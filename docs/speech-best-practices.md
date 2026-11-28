@@ -42,7 +42,8 @@ openWakeWord's included models are aimed at a threshold of 0.5, with a stated ho
 - The first sentence's audio is requested as soon as the sentence is finished, and the next sentence is requested while that one plays.
 - A wake plays a short local tick and the existing wake pose before any network call.
 - After a wake, the listen window is 60 seconds. It restarts when Jamie speaks and it does not run out while Popp Bot is thinking or speaking. "Stop listening", "mute", and "go to sleep" are whole sentences. They stop speech and end the window.
-- On a Grok Bot call, Popp Bot does nothing except a whole-sentence hang-up from Jamie, or the hang-up in that app. A bare name does not hang up. Speech while Popp Bot's own reply is playing stops that reply (barge-in). Speech before the reply audio starts cancels the reply and stays in the turn.
+- On a Grok Bot call, Popp Bot does nothing except a whole-sentence hang-up from Jamie, or the hang-up in that app. A bare name does not hang up. While Popp Bot's own audio is playing, even a hang-up line is dropped. The other bot's audio is not a stream this app can see, so that echo is not cancelled. Speech while Popp Bot's own reply is playing stops that reply (barge-in). Speech before the reply audio starts cancels the reply and stays in the turn.
+- When the call ends in Grok Bot, this window is shown and focused again. The earlier "chat left behind the figure" glitch was not reproduced in this environment, so that specific layering claim is untested until the laptop.
 - Transfers have to start the utterance. "Transfer" in the middle of a sentence does not fire.
 - Voice lines stay out of this chat unless Show voice transcript is on. Typed chat is unchanged.
 - Learned phrases start empty. "Start saying …" adds one. "Stop saying that" removes the most recently used or added one.
