@@ -143,6 +143,27 @@ export function SettingsDialog({
                 onValueCommit={() => void apply(draftRef.current)}
               />
             </div>
+            <div>
+              <div className="setting-row">
+                <Label htmlFor="voice-volume">Voice volume</Label>
+                <span className="text-sm text-white/70">{draft.voiceVolume.toFixed(1)}×</span>
+              </div>
+              <p className="setting-hint">2× is about twice as loud as 1.0.9. The limiter stops it clipping. Windows volume is separate.</p>
+              <Slider
+                id="voice-volume"
+                className="mt-3"
+                min={0.5}
+                max={3}
+                step={0.1}
+                value={[draft.voiceVolume]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, voiceVolume: value[0] ?? draftRef.current.voiceVolume };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => void apply(draftRef.current)}
+              />
+            </div>
             <Button type="button" variant="ghost" onClick={() => onTestVoice({ poppVoice: draft.poppVoice, roboticEffect: draft.roboticEffect })}>
               Test voice
             </Button>
@@ -259,7 +280,7 @@ export function SettingsDialog({
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>
             <div className="update-readout" data-testid="update-status">
-              <p>Version {update?.currentVersion || "1.0.9"}</p>
+              <p>Version {update?.currentVersion || "1.0.10"}</p>
               <p>Last check {formatCheckedAt(update?.checkedAt ?? "")}</p>
               <p>{update?.message || "Idle until the installed app checks."}</p>
             </div>

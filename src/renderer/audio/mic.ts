@@ -1,6 +1,6 @@
 import { resampleLinear } from "../../audio/resample";
 import { EnergyVad } from "../../audio/vad";
-import { applyRoboticEffect, playbackSink } from "../../core/popp-voice";
+import { VOICE_VOLUME_DEFAULT, applyRoboticEffect, playbackSink, shapeSample } from "../../core/popp-voice";
 
 export class MicLoop {
   private context: AudioContext | null = null;
@@ -116,6 +116,7 @@ export async function playPcmBytes(
   sinkId?: string,
   robotMix = 0,
   note?: (line: string) => void,
+  volume = VOICE_VOLUME_DEFAULT,
 ): Promise<void> {
   if (bytes.byteLength < 64) throw new Error("empty audio");
   const context = new AudioContext();
@@ -139,8 +140,9 @@ export async function playPcmBytes(
     return fail(new Error("could not decode speech audio"));
   }
   if (!(audio.duration > 0.05) || audio.length < 8) return fail(new Error("decoded speech was silent"));
+  const gainValue = Number.isFinite(volume) ? volume : VOICE_VOLUME_DEFAULT;
   note?.(
-    `playback playing bytes=${bytes.byteLength} seconds=${audio.duration.toFixed(2)} state=${context.state} sink=${sink || "system-default"}`,
+    `playback playing bytes=${bytes.byteLength} seconds=${audio.duration.toFixed(2)} state=${context.state} sink=${sink || "system-default"} gain=${gainValue.toFixed(2)}`,
   );
   if (robotMix > 0) {
     for (let channel = 0; channel < audio.numberOfChannels; channel++) {
@@ -150,9 +152,18 @@ export async function playPcmBytes(
   }
   const source = context.createBufferSource();
   source.buffer = audio;
+  const gain = context.createGain();
+  gain.gain.value = gainValue;
+  const limiter = context.createWaveShaper();
+  const curve = new Float32Array(2048);
+  for (let i = 0; i < curve.length; i++) curve[i] = shapeSample((i / (curve.length - 1)) * 2 - 1);
+  limiter.curve = curve;
+  limiter.oversample = "2x";
   const analyser = context.createAnalyser();
   analyser.fftSize = 256;
-  source.connect(analyser);
+  source.connect(gain);
+  gain.connect(limiter);
+  limiter.connect(analyser);
   analyser.connect(context.destination);
   const data = new Uint8Array(analyser.fftSize);
   let frame = 0;

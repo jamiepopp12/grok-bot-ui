@@ -2,11 +2,10 @@
 export const PACKAGED_WHISPER_MODEL = "Xenova/whisper-tiny.en";
 
 /**
- * Hotword the sidecar passes as faster-whisper `initial_prompt`.
- * The packaged wasm path (transformers.js 4.x) accepts `prompt_ids` on the
- * generation config but does not apply them inside Whisper `generate()`,
- * so this build does not pass a prompt there. Passing `language` or `task`
- * throws on the English-only model.
+ * Vocabulary hint. faster-whisper takes this as `initial_prompt`.
+ * The packaged wasm path (transformers.js 4.x) lists `prompt_ids` on the
+ * generation config but `generate()` never reads them, so the in-app model
+ * cannot use the hint. Passing `language` or `task` throws on the English-only model.
  */
 export const WHISPER_HOTWORD = "Popp Bot";
 
