@@ -2,9 +2,9 @@
   "bots": [
     {
       "id": "supreme-leader",
-      "name": "Supreme Leader",
-      "wakePhrase": "Supreme",
-      "aliases": [],
+      "name": "Popp bot",
+      "wakePhrase": "Popp bot",
+      "aliases": ["pop bot", "Popbot", "poppbot", "Grok bot", "Grok bot bot", "Supreme Leader"],
       "wakeThreshold": 0.84,
       "chatUrl": "grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8",
       "accent": "#3ddcff",
@@ -13,12 +13,13 @@
         "xaiVoiceId": "sirius",
         "xaiSpeed": 1.18,
         "useSpeechTags": true,
-        "offlinePitch": 1.48,
-        "offlineRate": 1.12,
+        "offlinePitch": 0.9,
+        "offlineRate": 1.05,
         "offlineVoiceHints": [
-          "Microsoft Aria",
-          "Microsoft Zira",
-          "Microsoft David"
+          "Microsoft Ryan Online (Natural) - English (United Kingdom)",
+          "Microsoft Thomas Online (Natural)",
+          "Microsoft George - English (United Kingdom)",
+          "Microsoft Hazel"
         ]
       }
     },
@@ -1169,9 +1170,9 @@
     },
     {
       "id": "willie",
-      "name": "Willie",
-      "wakePhrase": "Willie",
-      "aliases": [],
+      "name": "Groundskeeper Willie",
+      "wakePhrase": "Groundskeeper Willie",
+      "aliases": ["Groundskeeper", "Groundskeeper Willy"],
       "wakeThreshold": 0.84,
       "chatUrl": "grokbot://app/v1/agent?id=68ed899b-a9c9-4ff1-ba9b-435bbfa1384b",
       "accent": "#06d6a0",

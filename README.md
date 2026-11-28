@@ -14,11 +14,12 @@ Sign-in opens `grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8` i
 
 ## Saying a name
 
-A bare name works only as the first word: `Homer`, `Supreme`, `Comic`.
+A bare name works only as the first word: `Homer`, `Popp bot`, `Comic`. `Popp` by itself matches nobody.
 
 These prefixes work anywhere in the sentence. The name after them can be the wake phrase or an alias:
 
 - transfer to
+- transfer me to
 - switch to
 - call
 - go to
@@ -39,7 +40,7 @@ A hang-up is the whole sentence, not a word in the middle of talk:
 
 ## Updates
 
-Copies installed from **1.0.1** onward check [GitHub Releases](https://github.com/jamiepopp12/grok-bot-ui/releases) when the app opens and again every three hours. No token is built into the app. A new installer downloads in the background. When it is ready, the desk shows **Update ready** and **Restart** installs it. Settings shows the current version and has **Check for updates**.
+Copies installed from **1.0.1** onward check [GitHub Releases](https://github.com/jamiepopp12/grok-bot-ui/releases) when the app opens and again every two hours. No token is built into the app. A new installer downloads in the background and installs silently when the desk is idle and no call is up, or when the app quits outside a call. A live call is never interrupted. After the relaunch the desk says which version it updated to. Settings shows the current version and has **Check for updates**.
 
 Version **1.0.0** does not look for updates. From 1.0.1 on, it does.
 

@@ -22,7 +22,8 @@ describe("call buttons", () => {
   });
 
   it("treats a first name as the wake word and keeps end standalone", () => {
-    expect(hearDesk("supreme", "loose").type).toBe("wake");
+    expect(hearDesk("Popp bot", "loose").type).toBe("wake");
+    expect(hearDesk("supreme", "loose").type).toBe("none");
     expect(hearDesk("the supreme court is in session", "loose").type).toBe("none");
     expect(hearDesk("uh stop", "normal").type).toBe("none");
     expect(hearDesk("can you stop that", "normal").type).toBe("none");

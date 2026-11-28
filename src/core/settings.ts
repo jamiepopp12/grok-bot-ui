@@ -2,6 +2,7 @@ import { z } from "zod";
 import { stripSecretFields } from "./errors";
 import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "../bots/phrases";
 import { DEFAULT_CALL_NAMES, DEFAULT_HANGUP_NAMES } from "./uia";
+import { POPP_ROBOT_DEFAULT } from "./popp-voice";
 import { DEFAULT_MODEL, type Settings, type WakeSensitivity } from "./types";
 
 const settingsSchema = z.object({
@@ -45,6 +46,29 @@ const settingsSchema = z.object({
     })
     .nullable()
     .default(null),
+  poppVoice: z.string().default(""),
+  roboticEffect: z.number().min(0).max(0.3).default(POPP_ROBOT_DEFAULT),
+  speakConfirmations: z.boolean().default(true),
+  learnedComposer: z
+    .object({
+      name: z.string().default(""),
+      automationId: z.string().default(""),
+      controlType: z.string().default(""),
+      path: z.array(z.string()).default([]),
+    })
+    .nullable()
+    .default(null),
+  learnedSend: z
+    .object({
+      name: z.string().default(""),
+      automationId: z.string().default(""),
+      controlType: z.string().default(""),
+      path: z.array(z.string()).default([]),
+    })
+    .nullable()
+    .default(null),
+  messageBoxNames: z.string().default("Message, Type a message, Chat"),
+  sendButtonNames: z.string().default("Send, Send message"),
 });
 
 export function defaultSettings(): Settings {

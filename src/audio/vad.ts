@@ -1,5 +1,6 @@
 export type VadEvent =
   | { type: "start" }
+  | { type: "partial"; segment: Float32Array }
   | { type: "end"; segment: Float32Array };
 
 export interface VadOptions {
@@ -8,6 +9,7 @@ export interface VadOptions {
   minSpeechMs?: number;
   endSilenceMs?: number;
   maxSegmentMs?: number;
+  partialEveryMs?: number;
   startMultiplier?: number;
   absoluteStart?: number;
 }
@@ -25,6 +27,7 @@ export class EnergyVad {
   private voicedRun = 0;
   private silenceFrames = 0;
   private voicedMs = 0;
+  private lastPartialMs = 0;
   private floor = 0.008;
 
   constructor(private readonly opts: VadOptions) {
@@ -39,6 +42,7 @@ export class EnergyVad {
     this.voicedRun = 0;
     this.silenceFrames = 0;
     this.voicedMs = 0;
+    this.lastPartialMs = 0;
   }
 
   push(samples: Float32Array): VadEvent[] {
@@ -96,9 +100,15 @@ export class EnergyVad {
       this.voicedRun = 0;
       this.silenceFrames = 0;
       this.voicedMs = 0;
+      this.lastPartialMs = 0;
       this.speech = [];
       if (voicedMs < minSpeechMs) return null;
       return { type: "end", segment };
+    }
+    const every = this.opts.partialEveryMs ?? 700;
+    if (this.voicedMs - this.lastPartialMs >= every) {
+      this.lastPartialMs = this.voicedMs;
+      return { type: "partial", segment: Float32Array.from(this.speech) };
     }
     return null;
   }

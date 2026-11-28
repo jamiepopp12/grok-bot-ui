@@ -17,9 +17,10 @@ export function escapeSsml(text: string): string {
 }
 
 /** Original offline delivery: higher pitch, a touch fast, no cloned timbre. */
-export function buildSapiSsml(text: string, pitch: number, rate: number): string {
+export function buildSapiSsml(text: string, pitch: number, rate: number, lang = "en-US"): string {
   const spoken = escapeSsml(text.trim());
   const ratePct = Math.round((rate - 1) * 100);
   const rateAttr = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
-  return `<?xml version="1.0"?><speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US"><prosody pitch="${pitchPercent(pitch)}" rate="${rateAttr}">${spoken}</prosody></speak>`;
+  const voiceLang = lang === "en-GB" ? "en-GB" : "en-US";
+  return `<?xml version="1.0"?><speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${voiceLang}"><prosody pitch="${pitchPercent(pitch)}" rate="${rateAttr}">${spoken}</prosody></speak>`;
 }

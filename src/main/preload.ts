@@ -11,6 +11,8 @@ interface SpeakRequest {
   text: string;
   voice: VoiceSettings;
   preference: TtsPreference;
+  voiceMode?: "popp" | "legacy";
+  pinnedVoice?: string;
 }
 
 let chatId: string | null = null;
@@ -70,7 +72,11 @@ contextBridge.exposeInMainWorld("desk", {
   openGrokBot: () => ipcRenderer.invoke("grok:open"),
   summonBot: (url: string) => ipcRenderer.invoke("grok:summon", url),
   hangupCall: () => ipcRenderer.invoke("grok:hangup"),
-  learnUia: (which: "call" | "hangup") => ipcRenderer.invoke("uia:learn", which),
+  muteGrok: (on: boolean) => ipcRenderer.invoke("grok:mute", on),
+  deliverMessage: (url: string, text: string) => ipcRenderer.invoke("grok:deliver", { url, text }),
+  listVoices: () => ipcRenderer.invoke("voices:list"),
+  reportActivity: (activity: { callActive: boolean; idle: boolean }) => ipcRenderer.invoke("updates:activity", activity),
+  learnUia: (which: "call" | "hangup" | "composer" | "send") => ipcRenderer.invoke("uia:learn", which),
   discoverUia: () => ipcRenderer.invoke("uia:discover"),
   restoreWindow: () => ipcRenderer.invoke("window:restore"),
   snapHalf: (side: "left" | "right", hint?: string) => ipcRenderer.invoke("layout:half", { side, hint }),

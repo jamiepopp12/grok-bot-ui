@@ -5,7 +5,7 @@ import { Session } from "./session";
 import { prepareSpokenText, userWantsLongForm } from "./speech";
 import type { Character, LlmClient, Phase, SpeechToText, TextToSpeech } from "./types";
 
-export type SpotKind = "wake" | "end" | "speech" | "nomatch";
+export type SpotKind = "wake" | "end" | "speech" | "nomatch" | "dictate";
 
 export type OrchestratorEvent =
   | { type: "phase"; phase: Phase }
@@ -14,6 +14,7 @@ export type OrchestratorEvent =
   | { type: "wake"; score: number; transcript: string }
   | { type: "end"; transcript: string }
   | { type: "speech"; transcript: string }
+  | { type: "dictate"; transcript: string }
   | { type: "error"; message: string }
   | { type: "amplitude"; level: number };
 
@@ -136,6 +137,11 @@ export class Orchestrator {
       this.emit({ type: "end", transcript });
       this.restore(token, "idle");
       return { kind: "end", transcript, score: 1 };
+    }
+    if (spot === "dictate") {
+      this.emit({ type: "dictate", transcript });
+      this.restore(token, "idle");
+      return { kind: "speech", transcript, score: 0 };
     }
     this.lastWakeAt = this.now();
     this.emit({ type: "wake", score: 1, transcript });

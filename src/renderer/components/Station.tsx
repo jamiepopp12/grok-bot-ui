@@ -14,18 +14,19 @@ import { Textarea } from "./ui/textarea";
 import { listAudioDevices } from "../audio/mic";
 import type { UpdateStatus } from "../bridge";
 import { BOTS, type DeskBot } from "../../bots/map";
+import { POPP_VOICE_CHAIN } from "../../core/popp-voice";
 import { SUPREME_APP_LINK } from "../../bots/supreme";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { AvatarStage } from "./AvatarStage";
-import leaderAvatar from "../../../assets/characters/supreme-leader/avatar.png";
+import leaderAvatar from "../../../assets/characters/supreme-leader/avatar.jpg";
 
 function faceFor(bot: DeskBot): string {
   return PORTRAITS[bot.id] ?? monogramUrl(bot.wakePhrase || bot.name, bot.accent);
 }
 
 const STATUS: Record<Phase, string> = {
-  idle: "Listening for “Supreme Leader”",
+  idle: "Listening for “Popp bot”",
   listening: "Listening",
   transcribing: "Taking that down",
   thinking: "Considering",
@@ -55,14 +56,19 @@ export function LiveStation({
   }, []);
   return (
     <>
-      {update?.phase === "ready" ? (
+      {update?.phase === "installed" ? (
+        <div className="update-banner" role="status">
+          <p className="font-display text-xl leading-none">Updated to {update.version}</p>
+        </div>
+      ) : null}
+      {desk.pendingMessage ? (
         <div className="update-banner" role="status">
           <div>
-            <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Grok Bot UI {update.version}</p>
-            <p className="font-display text-xl leading-none">Update ready</p>
+            <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Message to {desk.pendingMessage.botName}</p>
+            <p className="text-sm text-white/80">{desk.pendingMessage.cleaning ? "Cleaning…" : desk.pendingMessage.text}</p>
           </div>
-          <Button type="button" onClick={() => void getBridge().installUpdate()}>
-            Restart
+          <Button type="button" onClick={desk.cancelMessage}>
+            Cancel
           </Button>
         </div>
       ) : null}
@@ -85,6 +91,8 @@ export function LiveStation({
         callLabel={desk.callLabel}
         onSwitch={() => setPickerOpen(true)}
         onHangUp={() => desk.hangUp()}
+        onMessage={() => desk.armMessage()}
+        messageArmed={desk.pttArmed}
         hint={desk.hint}
         hangupIn={desk.hangupIn}
         showComposer={false}
@@ -116,6 +124,7 @@ export function LiveStation({
         onSettings={onSettings}
         onChanged={() => void desk.refreshSecrets()}
         onClear={desk.clear}
+        onTestVoice={(preview) => desk.testVoice(preview)}
       />
       <BotPicker
         open={pickerOpen}
@@ -157,7 +166,7 @@ export function ShotStation({ character, shot }: { character: Character; shot: "
       caption={shot === "listening" ? "what's still open today" : undefined}
       sttNote="Local wake spotter"
       voiceNote="xAI speech · sirius"
-      bot={{ id: "supreme-leader", name: "Supreme Leader", wakePhrase: "Supreme", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "sirius", xaiSpeed: 1.18, useSpeechTags: true, offlinePitch: 1.48, offlineRate: 1.12, offlineVoiceHints: [] } }}
+      bot={{ id: "supreme-leader", name: "Popp bot", wakePhrase: "Popp bot", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "sirius", xaiSpeed: 1.18, useSpeechTags: true, offlinePitch: 0.9, offlineRate: 1.05, offlineVoiceHints: [] } }}
       avatarSrc={leaderAvatar}
       exchange={
         shot === "talking"
@@ -197,6 +206,8 @@ function DeskView({
   callLabel = "Idle — say a name",
   onSwitch,
   onHangUp,
+  onMessage,
+  messageArmed = false,
   hint = null,
   hangupIn = null,
   showComposer = true,
@@ -227,6 +238,8 @@ function DeskView({
   callLabel?: string;
   onSwitch?: () => void;
   onHangUp?: () => void;
+  onMessage?: () => void;
+  messageArmed?: boolean;
   hint?: string | null;
   hangupIn?: number | null;
   showComposer?: boolean;
@@ -281,6 +294,11 @@ function DeskView({
           {onHangUp ? (
             <Button variant="ghost" data-testid="hang-up" onClick={onHangUp}>
               Hang up
+            </Button>
+          ) : null}
+          {onMessage ? (
+            <Button variant="ghost" data-testid="message-bot" aria-pressed={messageArmed} onClick={onMessage}>
+              {messageArmed ? "Listening" : "Message"}
             </Button>
           ) : null}
           <Button variant="ghost" data-testid="minimize" onClick={() => onWindow("minimize")}>
@@ -420,6 +438,7 @@ function SettingsDialog({
   onSettings,
   onChanged,
   onClear,
+  onTestVoice,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -428,6 +447,7 @@ function SettingsDialog({
   onSettings: (settings: Settings) => void;
   onChanged: () => void;
   onClear: () => void;
+  onTestVoice: (preview: { poppVoice: string; roboticEffect: number }) => void;
 }) {
   const bridge = getBridge();
   const [xai, setXai] = useState("");
@@ -440,12 +460,14 @@ function SettingsDialog({
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
   const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
   const [draft, setDraft] = useState(settings);
+  const [voices, setVoices] = useState<{ name: string }[]>([]);
 
   useEffect(() => {
     if (!open) return;
     setDraft(settings);
     setToast("");
     void bridge.appVersion().then(setAppVersion);
+    void bridge.listVoices().then((rows) => setVoices(rows.map((row) => ({ name: row.name }))));
     // Reset the draft only when the dialog opens. Saving updates settings and must not clear the toast.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -502,7 +524,7 @@ function SettingsDialog({
       >
         <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">Grok Bot UI</p>
         <DialogTitle className="mt-1">Settings</DialogTitle>
-        <DialogDescription>Supreme Leader is already on this desk. Save keeps the choices below.</DialogDescription>
+        <DialogDescription>Popp bot is already on this desk. Save keeps the choices below.</DialogDescription>
         <div className="mt-5 space-y-4">
           <section className="settings-panel flex items-center gap-4">
             <img
@@ -512,9 +534,9 @@ function SettingsDialog({
             />
             <div className="min-w-0">
               <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Preloaded</p>
-              <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Supreme Leader</h3>
+              <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Popp bot</h3>
               <p className="mt-2 text-sm text-white/70">
-                Wake phrase <span className="text-white">Supreme Leader</span>
+                Wake phrase <span className="text-white">Popp bot</span>
               </p>
               <p className="mt-1 text-xs break-all text-[var(--accent)]">{SUPREME_APP_LINK}</p>
             </div>
@@ -607,7 +629,45 @@ function SettingsDialog({
             </div>
           </SettingsPanel>
 
-          <SettingsPanel eyebrow="Voice" title={character.name}>
+          <SettingsPanel eyebrow="Voice" title="Popp bot">
+            <div className="space-y-2">
+              <Label htmlFor="popp-voice">Popp bot voice</Label>
+              <select
+                id="popp-voice"
+                className="field"
+                value={draft.poppVoice}
+                onChange={(event) => save({ ...draft, poppVoice: event.target.value })}
+              >
+                <option value="">Auto · Ryan, Thomas, George, Hazel, then en-GB</option>
+                {POPP_VOICE_CHAIN.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+                {voices
+                  .filter((voice) => !POPP_VOICE_CHAIN.some((name) => voice.name.startsWith(name) || name.startsWith(voice.name)))
+                  .map((voice) => (
+                    <option key={voice.name} value={voice.name}>
+                      {voice.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="robot">Robotic effect</Label>
+              <Slider
+                id="robot"
+                min={0}
+                max={0.3}
+                step={0.01}
+                value={[draft.roboticEffect]}
+                onValueChange={(value) => save({ ...draft, roboticEffect: value[0] ?? draft.roboticEffect })}
+              />
+              <p className="text-sm text-white/60">{draft.roboticEffect < 0.04 ? "Off" : draft.roboticEffect < 0.2 ? "Subtle" : "Stronger"}</p>
+            </div>
+            <Button type="button" variant="ghost" onClick={() => onTestVoice({ poppVoice: draft.poppVoice, roboticEffect: draft.roboticEffect })}>
+              Test voice
+            </Button>
             <div className="space-y-2">
               <Label htmlFor="voice-provider">Spoken voice</Label>
               <select

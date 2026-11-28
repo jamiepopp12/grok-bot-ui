@@ -3,7 +3,7 @@
 param(
   [ValidateSet("discover", "learn", "invoke")]
   [string]$Action = "invoke",
-  [ValidateSet("call", "hangup")]
+  [ValidateSet("call", "hangup", "mute", "unmute")]
   [string]$Which = "call",
   [string]$Names = "",
   [string]$Learned = "",

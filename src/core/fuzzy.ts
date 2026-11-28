@@ -47,11 +47,38 @@ function skeleton(word: string): string {
   return word.replace(/[aeiou]/g, "").replace(/(.)\1+/g, "$1");
 }
 
+/** Words that show up in greetings and filler. They must not fuzzy-match a name. */
+const CHATTER = new Set([
+  "will",
+  "well",
+  "hello",
+  "okay",
+  "ok",
+  "hi",
+  "hey",
+  "thanks",
+  "thank",
+  "yeah",
+  "yes",
+  "you",
+  "what",
+  "that",
+  "this",
+  "just",
+  "like",
+  "good",
+  "morning",
+  "please",
+]);
+
 function wordScore(heard: string, target: string): number | null {
+  if (heard !== target && CHATTER.has(heard)) return null;
   const raw = similarity(heard, target);
   const heardBones = skeleton(heard);
   const targetBones = skeleton(target);
-  const sameBones = heardBones.length >= 2 && heardBones === targetBones;
+  // "will" and "willie" share a skeleton. Only boost when the lengths already agree.
+  const lengthClose = Math.abs(heard.length - target.length) <= 1;
+  const sameBones = lengthClose && heardBones.length >= 2 && heardBones === targetBones;
   const score = sameBones ? Math.max(raw, 0.9) : raw;
   if (score < 0.62) return null;
   const sameInitial = heard[0] === target[0];
@@ -218,6 +245,10 @@ export function matchLooseName(
     if (next === "court" || next === "reader") return { matched: false, score: 0 };
     const score = firstPart(token, sensitivity);
     return score > 0 ? { matched: true, score } : { matched: false, score: 0 };
+  }
+  if (target === "supreme leader") {
+    const scored = matchWake(transcript, "Supreme Leader", sensitivity);
+    return { matched: scored.matched, score: scored.score };
   }
   const hit = phraseAt(words.slice(idx), name);
   if (!hit) return { matched: false, score: 0 };
