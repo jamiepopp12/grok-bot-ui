@@ -12,7 +12,7 @@ import { Label } from "./ui/label";
 import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
-import poppAvatar from "../../../assets/characters/popp-bot/idle.png";
+import poppAvatar from "../../../assets/characters/popp-bot/parts/head.png";
 
 export function SettingsDialog({
   open,
@@ -93,7 +93,7 @@ export function SettingsDialog({
         <DialogDescription>Popp Bot answers here. Other names transfer into Grok Bot.</DialogDescription>
         <div className="mt-5 space-y-4">
           <section className="settings-panel flex items-center gap-4">
-            <img src={poppAvatar} alt="" className="h-16 w-16 shrink-0 rounded-full object-cover" />
+            <img src={poppAvatar} alt="" className="h-16 w-16 shrink-0 rounded-full object-cover object-top" />
             <div>
               <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Assistant</p>
               <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Popp Bot</h3>
@@ -280,7 +280,7 @@ export function SettingsDialog({
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>
             <div className="update-readout" data-testid="update-status">
-              <p>Version {update?.currentVersion || "1.0.13"}</p>
+              <p>Version {update?.currentVersion || "1.0.14"}</p>
               <p>Last check {formatCheckedAt(update?.checkedAt ?? "")}</p>
               <p>{update?.message || "Idle until the installed app checks."}</p>
             </div>

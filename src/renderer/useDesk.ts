@@ -15,6 +15,7 @@ import { stepCallWatch, type CallWatch } from "../bots/call-watch";
 import { listenConfirm, parseListenCommand, shouldSleepListen, type ListenCommand } from "../bots/listen";
 import { phraseLines } from "../bots/phrases";
 import { cleanupRequest } from "../bots/supreme";
+import { decideTransfer, botById } from "../bots/desk-route";
 import { BOTS, type DeskBot } from "../bots/map";
 import { maySpeakConfirmation, parseDictate, queueOrSend, speakRepliesEnabled, type OutboundMessage } from "../bots/dictate";
 import { POPP_PITCH, POPP_RATE, POPP_TEST_LINE, POPP_XAI_SPEED, POPP_XAI_VOICE, playbackSink, poppTtsPreference, poppVoiceHints } from "../core/popp-voice";
@@ -105,6 +106,10 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
   const lastPoppAt = useRef(Date.now());
   const pendingListenRef = useRef<ListenCommand | null>(null);
   const pendingTalkRef = useRef("");
+  const pendingConfirmRef = useRef<{ id: string; name: string } | null>(null);
+  const routedBotRef = useRef<DeskBot | null>(null);
+  const rosterRef = useRef<string[]>([]);
+  const phaseAtRef = useRef(Date.now());
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -118,11 +123,18 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
     const stt = {
       async transcribe(pcm: Float32Array, sampleRate: number) {
         const audio = sampleRate === 16000 ? pcm : resampleLinear(pcm, sampleRate, 16000);
+        const started = Date.now();
         if (sidecarRef.current && settingsRef.current.sttBackend !== "browser") {
           const result = await bridge.transcribeSidecar(bytesToBase64(audio));
-          if (result.ok) return result.text;
+          if (result.ok) {
+            bridge.deskLog(`desk timing transcribe=${Date.now() - started} via=sidecar`);
+            return result.text;
+          }
+          bridge.deskLog(`desk timing sidecar-failed ms=${Date.now() - started} ${result.error ?? ""}`);
         }
-        return whisper.transcribe(audio, 16000);
+        const text = await whisper.transcribe(audio, 16000);
+        bridge.deskLog(`desk timing transcribe=${Date.now() - started} via=in-app`);
+        return text;
       },
     };
     transcribeRef.current = (pcm) => stt.transcribe(pcm, 16000);
@@ -328,6 +340,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
       setHangupIn(null);
       const opened = await bridge.summonBot(bot.chatUrl);
       guardUntilRef.current = Date.now() + 2500;
+      bridge.deskLog(`desk transfer chosen=${bot.id} name="${bot.name}" uia=${opened.started ? "call-ok" : "call-miss"} ${opened.message ?? ""}`);
       setHint(opened.started ? `On call with ${bot.name}.` : opened.message || "Tap Call in Grok Bot.");
     };
     const runHandoff = async (action: "transfer" | "return", bot: DeskBot) => {
@@ -575,18 +588,40 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
         });
         if (plan.kind === "return-to-popp") return "end";
         if (plan.kind === "switch") return "wake";
-        return "speech";
       }
-      const command = parseListenCommand(transcript);
+      const command = onCallRef.current ? null : parseListenCommand(transcript);
       if (command) {
         pendingListenRef.current = command;
         return "listen";
       }
-      const transfer = heardNow(transcript);
-      if (transfer.type === "wake") {
+      const lists = defaultPhraseLists();
+      const decision = decideTransfer(transcript, {
+        phrases: phraseLines(settingsRef.current.transferPhrases, lists.transfer),
+        labels: rosterRef.current,
+        pending: pendingConfirmRef.current,
+      });
+      bridge.deskLog(decision.log);
+      if (decision.kind === "yes" || decision.kind === "transfer") {
+        pendingConfirmRef.current = null;
+        routedBotRef.current = botById(decision.botId) ?? null;
         markAwake();
-        return "wake";
+        return routedBotRef.current ? "wake" : "nomatch";
       }
+      if (decision.kind === "confirm") {
+        pendingConfirmRef.current = { id: decision.botId, name: decision.name };
+        void speakPopp(`Did you mean ${decision.name}?`);
+        return "nomatch";
+      }
+      if (decision.kind === "no") {
+        pendingConfirmRef.current = null;
+        return "nomatch";
+      }
+      if (decision.kind === "miss") {
+        pendingConfirmRef.current = null;
+        void speakPopp("Which bot should I transfer you to?");
+        return "nomatch";
+      }
+      if (onCallRef.current) return "speech";
       if (!onCallRef.current && addressed.matched) {
         markAwake();
         if (!addressed.remainder) return "nomatch";
@@ -632,8 +667,14 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
     });
     const stop = orch.on((event) => {
       if (event.type === "wake") {
-        const heard = heardNow(event.transcript);
-        if (heard.type === "wake") void switchTo(heard.bot, event.transcript);
+        const routed = routedBotRef.current;
+        routedBotRef.current = null;
+        if (routed) {
+          void switchTo(routed, event.transcript);
+        } else {
+          const heard = heardNow(event.transcript);
+          if (heard.type === "wake") void switchTo(heard.bot, event.transcript);
+        }
       } else if (event.type === "dictate") {
         const pending = pendingDictateRef.current;
         pendingDictateRef.current = null;
@@ -656,7 +697,10 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
       } else if (event.type === "phase") {
         acceptRef.current =
           !mutedRef.current && (event.phase === "idle" || event.phase === "listening");
+        const now = Date.now();
         bridge.deskLog(`phase ${event.phase}`);
+        bridge.deskLog(`desk timing phase=${event.phase} ms=${now - phaseAtRef.current}`);
+        phaseAtRef.current = now;
         setPhase(event.phase);
       } else if (event.type === "session") setMessages(event.messages);
       else if (event.type === "draft") setDraft(event.text);

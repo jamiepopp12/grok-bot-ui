@@ -16,6 +16,8 @@ import { NEW_BOT_TEMPLATE } from "../core/template";
 import type { ApiMessage, ReasoningEffort, SecretName, Settings, TtsPreference, VoiceSettings } from "../core/types";
 import { streamXaiChat, synthesizeXaiSpeech, testXaiKey } from "../core/xai";
 import { SecretVault } from "./secrets";
+import { BOTS } from "../bots/map";
+import { mergeSavedTransferPhrases } from "../bots/phrases";
 import { summonTarget } from "../bots/switcher";
 import { halfLayout } from "../core/layout";
 import { overlayEffect } from "../core/window-policy";
@@ -72,6 +74,7 @@ function readSettings(): Settings {
       hangupPhrases?: unknown;
       listenSeconds?: unknown;
       listenWindowExtended?: unknown;
+      transferPhrases?: unknown;
     };
     let migrated = raw;
     let changed = false;
@@ -82,6 +85,11 @@ function readSettings(): Settings {
     const listen = migrateListenWindow(migrated);
     if (listen.changed) {
       migrated = { ...migrated, listenSeconds: listen.listenSeconds, listenWindowExtended: true };
+      changed = true;
+    }
+    const transfers = mergeSavedTransferPhrases(migrated.transferPhrases);
+    if (transfers.changed) {
+      migrated = { ...migrated, transferPhrases: transfers.text };
       changed = true;
     }
     if (raw.listenSeconds === undefined) changed = true;
@@ -431,19 +439,31 @@ function runCapture(bin: string, args: string[], timeoutMs: number): Promise<{ c
   });
 }
 
+function sidecarPythonCandidates(): string[] {
+  const bins: string[] = [];
+  const fromEnv = process.env.GROK_UI_PYTHON?.trim() ?? "";
+  if (fromEnv) bins.push(fromEnv);
+  const local = process.env.LOCALAPPDATA;
+  if (local) {
+    const venv = path.join(local, "Grok UI", "sidecar-venv", "Scripts", "python.exe");
+    if (fs.existsSync(venv)) bins.push(venv);
+  }
+  bins.push(...(process.platform === "win32" ? ["py", "python", "python3"] : ["python3", "python"]));
+  return bins;
+}
+
+function sidecarPrompt(): string {
+  const names = ["Popp Bot", ...BOTS.map((bot) => bot.name).filter((name) => name && name !== "Popp Bot")];
+  return names.join(", ").slice(0, 800);
+}
+
 async function probeSidecar(): Promise<void> {
-  const bins = process.platform === "win32" ? ["py", "python", "python3"] : ["python3", "python"];
-  for (const bin of bins) {
-    const result = await runCapture(
-      bin,
-      ["-c", "import faster_whisper, torch; print('cuda' if torch.cuda.is_available() else 'cpu')"],
-      20000,
-    );
-    if (result.code === 0) {
+  for (const bin of sidecarPythonCandidates()) {
+    const result = await runCapture(bin, ["-c", "import faster_whisper; print('ok')"], 20000);
+    if (result.code === 0 && result.out.includes("ok")) {
       pythonBin = bin;
-      sidecarDevice = result.out.trim() || "cpu";
       sidecarReady = true;
-      log(`stt sidecar available via ${bin} device=${sidecarDevice}`);
+      log(`stt sidecar available via ${bin}`);
       return;
     }
   }
@@ -464,7 +484,14 @@ function ensureSidecar(): Promise<void> {
   if (!pythonBin) return Promise.reject(new Error("faster-whisper is not installed."));
   if (sidecar && sidecarReady) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    const child = spawn(pythonBin, [resource("sidecar", "faster_whisper_server.py")], { windowsHide: true });
+    const child = spawn(pythonBin, [resource("sidecar", "faster_whisper_server.py")], {
+      windowsHide: true,
+      env: {
+        ...process.env,
+        GROK_UI_WHISPER_MODEL: process.env.GROK_UI_WHISPER_MODEL?.trim() || "small.en",
+        GROK_UI_WHISPER_PROMPT: sidecarPrompt(),
+      },
+    });
     sidecar = child;
     sidecarBuffer = "";
     const timer = setTimeout(() => reject(new Error("faster-whisper took too long to start.")), 180000);
