@@ -221,8 +221,11 @@ describe("mangled Popp Bot wake", () => {
     expect(asleepWake("You pop on, you can hear me.")).not.toBe("ignore");
     expect(scorePoppWake("a pop-flop, are you alive?").matched).toBe(true);
     expect(scorePoppWake("You pop on, you can hear me.").matched).toBe(true);
-    for (const line of ["pop bot", "pop-bot", "popp bot", "pop flop", "pop on", "pop pot", "pop but", "pa bot", "hop bot", "top bot", "PopBot"]) {
+    for (const line of ["pop bot", "pop-bot", "popp bot", "pop flop", "pop on", "pop pot", "PopBot"]) {
       expect(scorePoppWake(line).matched, line).toBe(true);
+    }
+    for (const line of ["pop but", "pa bot", "hop bot", "top bot"]) {
+      expect(scorePoppWake(line).matched, line).toBe(false);
     }
     for (const line of ["So you can hear me.", "Why aren't you talking?", "Why is your volume so low?", "Thank you.", "You", "Yeah", "Hahaha!", "hey homer", "hop on the bus"]) {
       expect(asleepWake(line), line).toBe("ignore");
@@ -259,8 +262,11 @@ describe("living figure", () => {
     expect(quipFromExchange("general knowledge", "Ok")).toBe("salute");
     expect(quipFromExchange("the plan", "Legendary. [quip:salute]")).toBe("salute");
     expect(quipFromExchange("pull my finger", "That's what she said.")).toBe("laugh");
-    for (const line of ["Hello pop-a-bot.", "hot pot, are you there?", "top spot. Hello.", "popabot", "hello pop"]) {
+    for (const line of ["Hello pop-a-bot.", "popabot"]) {
       expect(scorePoppWake(line).matched, line).toBe(true);
+    }
+    for (const line of ["hot pot, are you there?", "top spot. Hello.", "hello pop"]) {
+      expect(scorePoppWake(line).matched, line).toBe(false);
     }
     expect(isSilenceHallucination("pop, pop, pop, pop")).toBe(true);
     expect(keepWhisperSegment({ text: " You", noSpeechProb: 0.89, avgLogProb: -0.2 })).toBe(false);
@@ -307,18 +313,18 @@ describe("Popp Bot wake while asleep", () => {
     expect(asleepWake("So you can hear me right now.")).toBe("ignore");
     expect(asleepWake("hey homer what is the type")).toBe("ignore");
     expect(asleepWake("Popp")).toBe("ignore");
-    expect(asleepWake("hey popp")).toBe("wake");
+    expect(asleepWake("hey popp")).toBe("ignore");
     for (const line of [
       "Hello pop-a-bot.",
-      "top spot. Hello. Why is this way for now working?",
       "Oh, bot, are you there?",
       "a pop-pop. Transfer me to Comic Book Diet.",
-      "roof, so that sucks. Hello PopBot.",
-      "topspot",
       "ohbot",
     ]) {
       expect(scorePoppWake(line).matched, line).toBe(true);
       expect(asleepWake(line), line).not.toBe("ignore");
+    }
+    for (const line of ["top spot. Hello. Why is this way for now working?", "roof, so that sucks. Hello PopBot.", "topspot"]) {
+      expect(scorePoppWake(line).matched, line).toBe(false);
     }
     expect(scorePoppWake("hop on the bus").matched).toBe(false);
     expect(hearDesk("a pop-pop. Transfer me to Comic Book Diet.").type).toBe("none");

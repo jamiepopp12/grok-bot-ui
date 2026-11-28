@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recordWakeStat, scorePoppWake, wakeStatsLine, type WakeStats } from "../src/bots/popp-wake";
+import { WAKE_SPELLINGS, recordWakeStat, scorePoppWake, unmatchedWakeLog, wakeStatsLine, type WakeStats } from "../src/bots/popp-wake";
 import { planUtterance } from "../src/bots/turn-route";
 
 const SPELLINGS = ["Hey Popp Bot", "Hello Popp Bot", "Pop-Pot", "Pop Bot", "PopBot", "Pop!Bot", "Pop bought", "Popp Bot"];
@@ -36,5 +36,40 @@ describe("1.0.18 wake spellings", () => {
     expect(wakeStatsLine(stats)).toContain("attempts=2");
     expect(wakeStatsLine(stats)).toContain("rate=0.50");
     expect(wakeStatsLine(stats)).not.toContain("rate=0.25");
+  });
+
+  it("rejects ordinary phrases and still wakes on the real spellings", () => {
+    const quiet = [
+      "It's hot, but I think we should go",
+      "hey top, what are you doing",
+      "hi pa how are you",
+      "that's a top pot",
+      "what's up bot",
+      "hey hot",
+      "hey pop",
+      "the model finished its answer and then said Popp Bot",
+    ];
+    for (const line of quiet) expect(scorePoppWake(line).matched, line).toBe(false);
+    const keep = [
+      "Hey Popp Bot",
+      "Hello Popp Bot",
+      "Hey Pop Bot, are you there?",
+      "Hello pop-a-bot",
+      "Oh, bot, are you there?",
+      "Hello, up, bot",
+    ];
+    for (const line of keep) expect(scorePoppWake(line).matched, line).toBe(true);
+    for (const words of WAKE_SPELLINGS) {
+      const line = words.join(" ");
+      expect(scorePoppWake(line).matched, line).toBe(true);
+    }
+    const asleep: WakeStats = { heard: 0, hit: 0, miss: 0, other: 0 };
+    const text = "It's hot, but I think we should go and then keep talking past eighty characters easily";
+    recordWakeStat(asleep, 0.9, false, true);
+    expect(asleep.unmatched).toBe(1);
+    expect(asleep.miss).toBe(0);
+    const logged = unmatchedWakeLog(text);
+    expect(logged.startsWith("desk wake unmatched ")).toBe(true);
+    expect(JSON.parse(logged.slice("desk wake unmatched ".length)).length).toBe(80);
   });
 });

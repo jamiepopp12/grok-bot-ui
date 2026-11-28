@@ -20,7 +20,7 @@ import { TRAINING_PHRASES, audioQuality, tuneWakeFromTakes } from "../bots/speak
 import { panelMessages } from "../core/chat-panel";
 import { audioHash, formatTurnTiming, type TurnMarks } from "../core/turn-timing";
 import { bargeBeforeAudio, endsMidClause, mergeTranscripts, type TurnPiece } from "../audio/turn";
-import { recordWakeStat, wakeStatsLine, type WakeTune } from "../bots/popp-wake";
+import { recordWakeStat, unmatchedWakeLog, wakeStatsLine, type WakeTune } from "../bots/popp-wake";
 import { cleanupRequest } from "../bots/supreme";
 import { botById, transferOfferInReply, wantsGrokForward } from "../bots/desk-route";
 import { BOTS, type DeskBot } from "../bots/map";
@@ -598,7 +598,9 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
     };
     orch.setSpotter((transcript) => {
       const addressed = poppAddress(transcript, wakeTuneRef.current);
-      recordWakeStat(wakeStatsRef.current, addressed.score, addressed.matched);
+      const hallucination = isSilenceHallucination(transcript);
+      recordWakeStat(wakeStatsRef.current, addressed.score, addressed.matched, asleepRef.current && !hallucination);
+      if (asleepRef.current && !addressed.matched && !hallucination) bridge.deskLog(unmatchedWakeLog(transcript));
       if (wakeStatsRef.current.heard % 5 === 0) bridge.deskLog(wakeStatsLine(wakeStatsRef.current));
       bridge.deskLog(
         `debug wake segment ${JSON.stringify(transcript)} asleep=${asleepRef.current} onCall=${onCallRef.current} score=${addressed.score.toFixed(2)}`,
