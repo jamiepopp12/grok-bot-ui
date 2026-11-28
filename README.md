@@ -42,6 +42,12 @@ A hang-up is the whole sentence, not a word in the middle of talk:
 
 `stop` and `end` by themselves do not hang up. Silence still does, after the number of seconds in Settings. Settings can edit both phrase lists. Switch opens the same transfer as the voice phrase, and Hang up is on the overlay. Neither one minimizes or moves the windows.
 
+## Roadmap
+
+Speech is the work after 1.0.14. The order is in [ROADMAP.md](ROADMAP.md): the live call (1.0.15), turn-taking and the listen window (1.0.16), a quiet chat with this window in front (1.0.17), hearing and speed (1.0.18), voice training (1.0.19), then personality (1.0.20).
+
+Emotes and MP4 video animations are on hold indefinitely. They are not part of 1.0.15 or any later version until Jamie explicitly resumes them. The still-image poses already in the app stay.
+
 ## Updates
 
 Copies installed from **1.0.1** onward check [GitHub Releases](https://github.com/jamiepopp12/grok-bot-ui/releases) when the app opens and again every two hours. No token is built into the app. A new installer downloads in the background and installs silently when the desk is idle and no call is up, or when the app quits outside a call. A live call is never interrupted. After the relaunch the desk says which version it updated to. Settings shows the current version and has **Check for updates**.
