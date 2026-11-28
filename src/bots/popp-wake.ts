@@ -9,7 +9,9 @@ export const NEAR_SCORE = 0.45;
 /** How long a near-miss stays relevant. */
 export const NEAR_MISS_MS = 12_000;
 
-const POP_WORDS = new Set(["pop", "popp", "pa", "hop", "top", "pup"]);
+const POP_WORDS = new Set(["pop", "popp", "pa", "hop", "top", "hot", "pup"]);
+const GREETINGS = new Set(["hello", "hey", "hi", "hiya"]);
+const MID_FILLER = new Set(["a", "the", "uh", "um"]);
 const BOT_WORDS = new Set(["bot", "bott", "but", "pot", "on", "flop", "flap", "bop", "boat", "bought"]);
 
 const HALLUCINATIONS = new Set([
@@ -63,6 +65,9 @@ function botLike(word: string, head: string): number {
   if (word === "on" || word === "flop" || word === "flap") {
     return head === "pop" || head === "popp" ? 0.9 : 0;
   }
+  if (word === "spot") {
+    return head === "pop" || head === "popp" || head === "top" || head === "hot" || head === "hop" ? 0.9 : 0;
+  }
   if (word === "bot") return 1;
   if (BOT_WORDS.has(word)) return 0.9;
   if (word.length < 2 || word.length > 5) return 0;
@@ -88,29 +93,45 @@ function gluedPair(word: string): { score: number } | null {
  * Fuzzy name match. A pop-like word plus a bot-like word, in the first few
  * words, with or without a greeting. The rest of the line is the command.
  */
-export function scorePoppWake(transcript: string): WakeScore {
+function keep(bestScore: number, bestEnd: number, score: number, end: number): { score: number; end: number } {
+  if (score > bestScore || (score === bestScore && end > bestEnd)) return { score, end };
+  return { score: bestScore, end: bestEnd };
+}
+
+export function scorePoppWake(transcript: string, window = NAME_WINDOW): WakeScore {
   const words = speechWords(transcript);
   const empty = { score: 0, matched: false, remainder: "" };
-  if (!words.length) return empty;
-  const limit = Math.min(words.length, NAME_WINDOW);
+  if (!words.length || isRepeatedHallucination(words)) return empty;
+  const limit = Math.min(words.length, Math.max(1, window));
   let bestScore = 0;
   let bestEnd = 0;
   for (let i = 0; i < limit; i++) {
     const glued = gluedPair(words[i] ?? "");
-    if (glued && glued.score > bestScore) {
-      bestScore = glued.score;
-      bestEnd = i + 1;
+    if (glued) {
+      const next = keep(bestScore, bestEnd, glued.score, i + 1);
+      bestScore = next.score;
+      bestEnd = next.end;
+    }
+    const head = words[i] ?? "";
+    if (GREETINGS.has(head) && i + 1 < words.length && i + 1 < limit + 1) {
+      const named = popLike(words[i + 1] ?? "");
+      if (named >= 0.84) {
+        const next = keep(bestScore, bestEnd, 0.86, i + 2);
+        bestScore = next.score;
+        bestEnd = next.end;
+      }
     }
     if (i + 1 >= words.length) continue;
-    const head = words[i] ?? "";
     const first = popLike(head);
-    const second = botLike(words[i + 1] ?? "", head);
-    if (first <= 0 || second <= 0) continue;
-    const score = (first + second) / 2;
-    if (score > bestScore) {
-      bestScore = score;
-      bestEnd = i + 2;
-    }
+    if (first <= 0) continue;
+    let secondIndex = i + 1;
+    if (MID_FILLER.has(words[secondIndex] ?? "") && i + 2 < words.length) secondIndex = i + 2;
+    if (secondIndex >= limit && secondIndex !== i + 1 && secondIndex >= words.length) continue;
+    const second = botLike(words[secondIndex] ?? "", head);
+    if (second <= 0) continue;
+    const next = keep(bestScore, bestEnd, (first + second) / 2, secondIndex + 1);
+    bestScore = next.score;
+    bestEnd = next.end;
   }
   return {
     score: bestScore,
@@ -127,7 +148,22 @@ export function isSilenceHallucination(transcript: string): boolean {
   if (HALLUCINATIONS.has(line)) return true;
   if (/^(ha\s*)+$/.test(line)) return true;
   if (words.length === 1 && (words[0]?.length ?? 0) <= 2) return true;
+  if (isRepeatedHallucination(words)) return true;
   return false;
+}
+
+/** "pop, pop, pop" is a Whisper loop, not someone saying the name. */
+export function isRepeatedHallucination(words: string[]): boolean {
+  if (words.length < 3) return false;
+  return words.every((word) => word === words[0]);
+}
+
+/** On a live call, the name can sit anywhere, and "transfer back to Popp Bot" counts. */
+export function wantsPoppBack(transcript: string): boolean {
+  const line = speechWords(transcript).join(" ");
+  if (/transfer (me )?back to (the )?popp bot/.test(line)) return true;
+  if (/transfer (me )?to popp bot/.test(line)) return true;
+  return scorePoppWake(transcript, 24).matched;
 }
 
 /** He is talking to Popp Bot even though the name was not recognized. */

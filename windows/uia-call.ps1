@@ -1,7 +1,7 @@
 # Hands-free Call and Hang up for the Grok Bot window, via UI Automation.
 # InvokePattern first. If that is missing, click the center of the element's rectangle.
 param(
-  [ValidateSet("discover", "learn", "invoke")]
+  [ValidateSet("discover", "learn", "invoke", "watch")]
   [string]$Action = "invoke",
   [ValidateSet("call", "hangup", "mute", "unmute")]
   [string]$Which = "call",
@@ -173,6 +173,33 @@ if (-not $window) {
   exit 0
 }
 Write-UiaLog "window='$($window.Current.Name)'"
+
+if ($Action -eq "watch") {
+  $button = [System.Windows.Automation.ControlType]::Button
+  $cond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    $button
+  )
+  $names = New-Object System.Collections.Generic.List[string]
+  foreach ($el in @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond))) {
+    $label = ""
+    try { $label = [string]$el.Current.Name } catch { continue }
+    if ($label) { $names.Add($label) }
+    if ($names.Count -ge 80) { break }
+  }
+  $state = "unknown"
+  foreach ($label in $names) {
+    if ($label -match "end voice chat|hang up|end call|leave call") { $state = "live"; break }
+  }
+  if ($state -eq "unknown") {
+    foreach ($label in $names) {
+      if ($label -match "start voice chat") { $state = "idle"; break }
+    }
+  }
+  Write-UiaLog "watch state=$state buttons=$($names.Count)"
+  Write-Output (@{ ok = $true; window = $true; state = $state; names = @($names) } | ConvertTo-Json -Compress -Depth 3)
+  exit 0
+}
 
 if ($Action -eq "discover") {
   $button = [System.Windows.Automation.ControlType]::Button

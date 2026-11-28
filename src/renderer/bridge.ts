@@ -50,6 +50,7 @@ export interface DeskBridge {
   setLaunchAtStartup(on: boolean): Promise<void>;
   windowControl(action: "minimize" | "close" | "fullscreen"): Promise<boolean>;
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
+  callWatch(): Promise<{ ok: boolean; window: boolean; state: "live" | "idle" | "unknown"; names: string[] }>;
   summonBot(url: string): Promise<{ ok: boolean; started: boolean; message: string }>;
   hangupCall(): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
   muteGrok(on: boolean): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
@@ -174,6 +175,9 @@ const previewBridge: DeskBridge = {
   },
   async openGrokBot() {
     return { ok: false, message: "Grok Bot opens from the installed app." };
+  },
+  async callWatch() {
+    return { ok: false, window: false, state: "unknown" as const, names: [] as string[] };
   },
   async summonBot() {
     return { ok: false, started: false, message: "Tap Call in Grok Bot. This preview cannot open the desktop app." };

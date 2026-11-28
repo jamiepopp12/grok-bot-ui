@@ -1,6 +1,7 @@
 import { phraseAt, speechWords, utteranceEqualsPhrase } from "../core/fuzzy";
 import type { WakeSensitivity } from "../core/types";
 import { POPP_BOT_ID } from "./handoff";
+import { wantsPoppBack } from "./popp-wake";
 import { BOTS, botForTranscript, type DeskBot } from "./map";
 import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "./phrases";
 import { summonTarget } from "./switcher";
@@ -90,6 +91,16 @@ export function planCallChange(
   const live = currentId !== null && currentId !== POPP_BOT_ID;
   if (heard.type === "return-to-popp") {
     if (!live) return none;
+    return {
+      ...none,
+      kind: "return-to-popp",
+      hangup: true,
+      botId: POPP_BOT_ID,
+      botName: "Popp Bot",
+      pill: "With Popp Bot",
+    };
+  }
+  if (live && wantsPoppBack(transcript)) {
     return {
       ...none,
       kind: "return-to-popp",
@@ -251,6 +262,9 @@ export function fastPathFor(
   const heard = hearDesk(transcript, sensitivity, phrases);
   if (heard.type === "return-to-popp") {
     if (!options?.onCall) return none;
+    return { action: "commit", hangup: true, botId: POPP_BOT_ID };
+  }
+  if (options?.onCall && wantsPoppBack(transcript)) {
     return { action: "commit", hangup: true, botId: POPP_BOT_ID };
   }
   if (options?.onCall) {
