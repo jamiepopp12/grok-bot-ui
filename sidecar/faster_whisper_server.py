@@ -118,6 +118,12 @@ def main() -> None:
             continue
         if req.get("cmd") == "shutdown":
             break
+        if req.get("cmd") == "embed":
+            # SpeechBrain ECAPA-TDNN. Official recipe:
+            # https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb
+            # Not installed in this app. Import only when Jamie has approved it.
+            emit({"id": req.get("id"), "ok": False, "error": "speechbrain-not-installed"})
+            continue
         try:
             raw = base64.b64decode(req["pcm_b64"])
             audio = np.frombuffer(raw, dtype="<i2").astype("float32") / 32768.0

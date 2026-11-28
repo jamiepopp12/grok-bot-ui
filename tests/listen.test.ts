@@ -12,24 +12,21 @@ import { LISTEN_WINDOW_SEC, hangupPhrasesNeedBye, migrateListenWindow, withBye }
 import { defaultSettings, parseSettings } from "../src/core/settings";
 
 describe("Popp Bot listen timeout", () => {
-  it("parses number words, units, and never", () => {
-    expect(parseListenCommand("set timeout to sixty seconds")).toEqual({ type: "set", seconds: 60 });
-    expect(parseListenCommand("set timeout to two minutes")).toEqual({ type: "set", seconds: 120 });
-    expect(parseListenCommand("change the timeout to 45 seconds")).toEqual({ type: "set", seconds: 45 });
-    expect(parseListenCommand("Popp Bot set timeout to 90")).toEqual({ type: "set", seconds: 90 });
-    expect(parseListenCommand("set timeout to never")).toEqual({ type: "set", seconds: 0 });
-    expect(parseListenCommand("no timeout")).toEqual({ type: "set", seconds: 0 });
+  it("parses sleep commands and ignores a duration change", () => {
+    expect(parseListenCommand("set timeout to sixty seconds")).toBeNull();
+    expect(parseListenCommand("set timeout to two minutes")).toBeNull();
     expect(parseListenCommand("keep listening")).toEqual({ type: "keep" });
     expect(parseListenCommand("stop listening")).toEqual({ type: "sleep" });
+    expect(parseListenCommand("mute")).toEqual({ type: "sleep" });
     expect(parseListenCommand("go to sleep")).toEqual({ type: "sleep" });
     expect(parseListenCommand("Popp Bot go to sleep")).toEqual({ type: "sleep" });
-    expect(parseListenCommand("please set timeout to sixty seconds")).toBeNull();
+    expect(parseListenCommand("please mute the room")).toBeNull();
+    expect(parseListenCommand("I will stop listening later")).toBeNull();
     expect(normalizeListenSeconds(3)).toBe(10);
     expect(normalizeListenSeconds(9999)).toBe(600);
     expect(normalizeListenSeconds(0)).toBe(0);
-    expect(listenConfirm({ type: "set", seconds: 60 })).toBe("Timeout set to 60 seconds.");
-    expect(listenConfirm({ type: "set", seconds: 120 })).toBe("Timeout set to 120 seconds.");
     expect(listenConfirm({ type: "keep" })).toBe("I'll keep listening.");
+    expect(listenConfirm({ type: "sleep" })).toMatch(/sleep/i);
   });
 
   it("keeps the saved timeout across a restart and drops keep-listening", () => {

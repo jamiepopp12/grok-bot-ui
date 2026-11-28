@@ -27,6 +27,11 @@ const settingsSchema = z.object({
   listenSeconds: z.number().int().min(0).max(600).default(60),
   /** Set when a saved 30 second window was moved to the 60 second default. */
   listenWindowExtended: z.boolean().default(false),
+  listenForced60: z.boolean().default(false),
+  showVoiceTranscript: z.boolean().default(false),
+  personalityEnabled: z.boolean().default(true),
+  personalityIntensity: z.enum(["low", "medium", "high"]).default("medium"),
+  turnGapMs: z.number().int().min(700).max(900).default(800),
   callButtonNames: z.string().default(DEFAULT_CALL_NAMES),
   hangupButtonNames: z.string().default(DEFAULT_HANGUP_NAMES),
   transferPhrases: z.string().default(DEFAULT_TRANSFER_PHRASES.join("\n")),

@@ -8,6 +8,8 @@ export interface ApiMessage {
 export interface ChatLine {
   role: "user" | "assistant";
   content: string;
+  /** Voice lines are hidden in the chat unless show voice transcript is on. */
+  channel?: "voice" | "typed";
 }
 
 export type TtsProviderId = "xai" | "elevenlabs" | "offline";
@@ -70,6 +72,11 @@ export interface TextToSpeech {
     text: string,
     opts?: { signal?: AbortSignal; onAmplitude?: (level: number) => void },
   ): Promise<void>;
+  /** Start synthesis immediately. The returned function plays that audio, so the next sentence can be requested while this one plays. */
+  begin?(
+    text: string,
+    opts?: { signal?: AbortSignal; onAmplitude?: (level: number) => void },
+  ): Promise<() => Promise<void>>;
 }
 
 export interface Settings {
@@ -106,6 +113,15 @@ export interface Settings {
   listenSeconds: number;
   /** True after the one-time move from the old 30 second default to 60. */
   listenWindowExtended: boolean;
+  /** True after 1.0.16 forced the listen window to 60 once. */
+  listenForced60: boolean;
+  /** Spoken lines in this chat. Off keeps them in desk.log only. */
+  showVoiceTranscript: boolean;
+  /** Personality layer. Off restores the 1.0.14 prompt. */
+  personalityEnabled: boolean;
+  personalityIntensity: "low" | "medium" | "high";
+  /** End-of-turn silence. 700 to 900. Default 800. */
+  turnGapMs: number;
   /** Comma-separated accessible names for the voice-call button. */
   callButtonNames: string;
   /** Comma-separated accessible names for Hang up. */

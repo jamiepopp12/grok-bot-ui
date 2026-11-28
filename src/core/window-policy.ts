@@ -10,9 +10,9 @@ export interface OverlayEffect {
   bringPeerForward: boolean;
 }
 
-/** A live Grok Bot call belongs in the desktop app. Popp Bot belongs in this window. */
-export function focusTarget(onCall: boolean): "grok" | "self" {
-  return onCall ? "grok" : "self";
+/** Popp Bot stays the foreground window. Grok Bot is focused only by an explicit ask. */
+export function focusTarget(_onCall: boolean): "self" {
+  return "self";
 }
 
 /** Call start, switch, hang-up, and silence do not move or resize either window. */
@@ -23,5 +23,5 @@ export function overlayEffect(gesture: CallGesture): OverlayEffect {
   if (gesture === "half-screen") {
     return { minimize: false, hide: false, focusOverlay: false, move: true, resize: true, alwaysOnTop: false, bringPeerForward: false };
   }
-  return { minimize: false, hide: false, focusOverlay: false, move: false, resize: false, alwaysOnTop: true, bringPeerForward: true };
+  return { minimize: false, hide: false, focusOverlay: true, move: false, resize: false, alwaysOnTop: true, bringPeerForward: false };
 }

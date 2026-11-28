@@ -1,3 +1,5 @@
+import { speechWords } from "../core/fuzzy";
+
 export const DEFAULT_TRANSFER_PHRASES = [
   "transfer me to",
   "transfer to",
@@ -16,7 +18,72 @@ export const DEFAULT_TRANSFER_PHRASES = [
 
 export const PREVIOUS_HANGUP_PHRASES = ["end call", "hang up", "end the call", "goodbye", "that's all"];
 
-export const DEFAULT_HANGUP_PHRASES = ["end call", "hang up", "end the call", "bye", "goodbye", "that's all"];
+export const DEFAULT_HANGUP_PHRASES = [
+  "end call",
+  "end the call",
+  "hang up",
+  "hangup",
+  "bye",
+  "goodbye",
+  "good bye",
+  "bye bye",
+  "that's all",
+  "thats all",
+  "that is all",
+  "later",
+  "see ya",
+  "see yah",
+  "see you",
+  "cya",
+  "see ya later",
+  "see yah later",
+  "see you later",
+  "peace",
+  "peace out",
+  "i'm out",
+  "im out",
+  "i am out",
+  "gotta go",
+  "got to go",
+  "gota go",
+  "catch you later",
+  "catch ya later",
+  "talk to you later",
+  "talk to ya later",
+  "later gator",
+  "i'm done",
+  "im done",
+  "i am done",
+  "that's it",
+  "thats it",
+  "that is it",
+  "thanks bye",
+  "thank you bye",
+  "alright bye",
+  "okay bye",
+];
+
+const HANGUP_NORMALIZED = DEFAULT_HANGUP_PHRASES.map((phrase) => speechWords(phrase).join(" "));
+
+/** Optional words Jamie can put in front of a hang-up without making it a sentence. */
+function hangupCore(transcript: string): string {
+  const words = speechWords(transcript);
+  let i = 0;
+  if (words[i] === "okay" || words[i] === "ok" || words[i] === "alright") i += 1;
+  if (words[i] === "all" && words[i + 1] === "right") i += 2;
+  if (words[i] === "hey" || words[i] === "hello" || words[i] === "hi") i += 1;
+  if ((words[i] === "popp" || words[i] === "pop") && words[i + 1] === "bot") i += 2;
+  else if (words[i] === "popbot" || words[i] === "poppbot") i += 1;
+  return words.slice(i).join(" ");
+}
+
+/** The whole utterance is a hang-up, aside from okay/alright and Popp Bot in front. */
+export function isStandaloneHangup(transcript: string, extra: string[] = []): boolean {
+  const core = hangupCore(transcript);
+  if (!core) return false;
+  if (HANGUP_NORMALIZED.includes(core)) return true;
+  return extra.some((phrase) => speechWords(phrase).join(" ") === core);
+}
 
 /** Add any built-in transfer line that an older settings file never saved. */
 export function mergeSavedTransferPhrases(value: unknown): { text: string; changed: boolean } {

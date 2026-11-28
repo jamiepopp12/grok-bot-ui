@@ -526,12 +526,13 @@ describe("audio gate", () => {
     expect(quietLead(after.segment)).toBeGreaterThan(16_000 * 0.2);
     expect(quietLead(after.segment)).toBeGreaterThan(quietLead(before.segment));
 
-    const capped = new EnergyVad({ sampleRate: 16_000, minSpeechMs: 200, endSilenceMs: 5_000, maxSegmentMs: VAD_MAX_SEGMENT_MS, preRollMs: 0 });
+    expect(VAD_MAX_SEGMENT_MS).toBe(25_000);
+    const capped = new EnergyVad({ sampleRate: 16_000, minSpeechMs: 200, endSilenceMs: 5_000, maxSegmentMs: 8_000, preRollMs: 0 });
     const long = new Float32Array(16_000 * 9);
     for (let i = 0; i < long.length; i++) long[i] = Math.sin(i * 0.2) * 0.4;
     const flushed = capped.push(long).find((event) => event.type === "end");
     expect(flushed?.type).toBe("end");
-    if (flushed?.type === "end") expect(flushed.segment.length / 16).toBeLessThanOrEqual(VAD_MAX_SEGMENT_MS + 40);
+    if (flushed?.type === "end") expect(flushed.segment.length / 16).toBeLessThanOrEqual(8_040);
   });
 
   it("resamples 48 kHz audio toward 16 kHz and round-trips pcm", () => {

@@ -40,10 +40,7 @@ const TENS: Record<string, number> = {
   ninety: 90,
 };
 
-export type ListenCommand =
-  | { type: "keep" }
-  | { type: "sleep" }
-  | { type: "set"; seconds: number };
+export type ListenCommand = { type: "keep" } | { type: "sleep" };
 
 /** 0 is off. Anything else is clamped to 10 seconds through 10 minutes. */
 export function normalizeListenSeconds(value: number): number {
@@ -80,26 +77,13 @@ export function parseListenCommand(transcript: string): ListenCommand | null {
   const line = stripAddress(transcript);
   if (!line) return null;
   if (line === "keep listening") return { type: "keep" };
-  if (line === "stop listening" || line === "go to sleep") return { type: "sleep" };
-  if (line === "no timeout" || line === "never" || line === "set timeout to never" || line === "set timeout to no timeout") {
-    return { type: "set", seconds: 0 };
-  }
-  const set = line.match(/^(?:set|change)(?: the)? timeout to (.+)$/);
-  if (!set) return null;
-  const rest = set[1]!.trim();
-  if (rest === "never" || rest === "no timeout") return { type: "set", seconds: 0 };
-  const minutes = /minutes?$/.test(rest);
-  const amountText = rest.replace(/\s*(seconds?|minutes?|secs?|mins?)$/, "").trim();
-  const amount = parseNumberWords(amountText);
-  if (amount === null) return null;
-  return { type: "set", seconds: normalizeListenSeconds(minutes ? amount * 60 : amount) };
+  if (line === "stop listening" || line === "go to sleep" || line === "mute") return { type: "sleep" };
+  return null;
 }
 
 export function listenConfirm(command: ListenCommand): string {
   if (command.type === "keep") return "I'll keep listening.";
-  if (command.type === "sleep") return "Going to sleep. Say Popp Bot when you need me.";
-  if (command.seconds === 0) return "Listening timeout is off.";
-  return `Timeout set to ${command.seconds} seconds.`;
+  return "Going to sleep. Say Popp Bot when you need me.";
 }
 
 /** Session-only keep-listening flag. A restart starts a new session with this false. */

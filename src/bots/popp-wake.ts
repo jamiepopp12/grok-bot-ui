@@ -41,6 +41,12 @@ export interface WakeScore {
   remainder: string;
 }
 
+/** Per-person wake line learned from voice training. Absent until he trains. */
+export interface WakeTune {
+  threshold?: number;
+  variants?: string[];
+}
+
 function metaphone(word: string): string {
   const raw = word.toLowerCase().replace(/[^a-z]/g, "");
   if (!raw) return "";
@@ -100,10 +106,30 @@ function keep(bestScore: number, bestEnd: number, score: number, end: number): {
   return { score: bestScore, end: bestEnd };
 }
 
-export function scorePoppWake(transcript: string, window = NAME_WINDOW): WakeScore {
+function variantHit(words: string[], variants: string[]): WakeScore | null {
+  const limit = Math.min(words.length, 6);
+  for (const variant of variants) {
+    const target = speechWords(variant);
+    if (target.length < 2 || target.length > limit) continue;
+    for (let i = 0; i <= Math.min(2, words.length - target.length); i++) {
+      let ok = true;
+      for (let j = 0; j < target.length; j++) {
+        if (words[i + j] !== target[j]) ok = false;
+      }
+      if (!ok) continue;
+      return { score: 0.95, matched: true, remainder: words.slice(i + target.length).join(" ") };
+    }
+  }
+  return null;
+}
+
+export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: WakeTune): WakeScore {
   const words = speechWords(transcript);
   const empty = { score: 0, matched: false, remainder: "" };
   if (!words.length || isRepeatedHallucination(words)) return empty;
+  const learned = variantHit(words, tune?.variants ?? []);
+  if (learned) return learned;
+  const threshold = tune?.threshold ?? WAKE_SCORE;
   const limit = Math.min(words.length, Math.max(1, window));
   let bestScore = 0;
   let bestEnd = 0;
@@ -131,6 +157,11 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW): WakeSco
         bestEnd = next.end;
       }
     }
+    if ((head === "up" || head === "papa" || head === "poppa" || head === "pappa") && (words[i + 1] === "bot" || words[i + 1] === "bott")) {
+      const next = keep(bestScore, bestEnd, 0.88, i + 2);
+      bestScore = next.score;
+      bestEnd = next.end;
+    }
     if ((head === "pop" || head === "popp") && words[i + 1] === head) {
       const next = keep(bestScore, bestEnd, 0.86, i + 2);
       bestScore = next.score;
@@ -150,9 +181,14 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW): WakeSco
   }
   return {
     score: bestScore,
-    matched: bestScore >= WAKE_SCORE,
+    matched: bestScore >= threshold,
     remainder: words.slice(bestEnd).join(" "),
   };
+}
+
+export function wakeStatsLine(stats: { heard: number; hit: number; miss: number }): string {
+  const rate = stats.heard ? stats.hit / stats.heard : 0;
+  return `desk wake-stats heard=${stats.heard} hit=${stats.hit} miss=${stats.miss} rate=${rate.toFixed(2)}`;
 }
 
 /** Same cutoffs as the faster-whisper sidecar. Silence often comes back as "You". */
@@ -183,12 +219,16 @@ export function isRepeatedHallucination(words: string[]): boolean {
   return words.every((word) => word === words[0]);
 }
 
-/** On a live call, the name can sit anywhere, and "transfer back to Popp Bot" counts. */
+/**
+ * Explicit hand-back phrases only. A bare name inside another bot's sentence
+ * is not a hang-up. The live desk ignores these while a call is up.
+ */
 export function wantsPoppBack(transcript: string): boolean {
   const line = speechWords(transcript).join(" ");
-  if (/transfer (me )?back to (the )?popp bot/.test(line)) return true;
-  if (/transfer (me )?to popp bot/.test(line)) return true;
-  return scorePoppWake(transcript, 24).matched;
+  if (/^(?:hello |hey |hi )?(?:popp bot |pop bot )?(?:transfer (?:me )?back to (?:the )?popp bot|transfer (?:me )?to popp bot|popp bot take over)/.test(line)) {
+    return true;
+  }
+  return false;
 }
 
 /** He is talking to Popp Bot even though the name was not recognized. */

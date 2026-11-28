@@ -6,7 +6,7 @@ import { readQuip, quipFromExchange } from "../bots/quips";
 import { completeSentences, prepareSpokenText, userWantsLongForm } from "./speech";
 import type { Character, LlmClient, Phase, SpeechToText, TextToSpeech } from "./types";
 
-export type SpotKind = "wake" | "end" | "speech" | "nomatch" | "dictate" | "talk" | "listen";
+export type SpotKind = "wake" | "end" | "speech" | "nomatch" | "dictate" | "talk" | "listen" | "phrase";
 
 export type OrchestratorEvent =
   | { type: "phase"; phase: Phase }
@@ -18,6 +18,7 @@ export type OrchestratorEvent =
   | { type: "dictate"; transcript: string }
   | { type: "talk"; transcript: string }
   | { type: "listen"; transcript: string }
+  | { type: "phrase"; transcript: string }
   | { type: "error"; message: string }
   | { type: "amplitude"; level: number }
   | { type: "quip"; quip: "none" | "laugh" | "salute" | "shrug" | "thumb" };
@@ -101,6 +102,19 @@ export class Orchestrator {
     this.token += 1;
     this.abort.abort();
     this.abort = new AbortController();
+    if (this.phase === "thinking" || this.phase === "speaking" || this.phase === "transcribing") {
+      this.setPhase(this.muted ? "muted" : "idle");
+    }
+  }
+
+  /** Classify a transcript the desk already has, so a held turn is not transcribed twice. */
+  async ingestTranscript(transcript: string): Promise<SegmentResult> {
+    const trimmed = transcript.trim();
+    if (this.muted) return { kind: "ignored", transcript: trimmed, score: 0, reason: "muted" };
+    if (this.phase === "thinking" || this.phase === "speaking") {
+      return { kind: "ignored", transcript: trimmed, score: 0, reason: "busy" };
+    }
+    return this.dispatchTranscript(trimmed);
   }
 
   async onWakeSegment(pcm: Float32Array, sampleRate: number): Promise<SegmentResult> {
@@ -126,6 +140,11 @@ export class Orchestrator {
     if (token !== this.token || this.muted) {
       return { kind: "ignored", transcript, score: 0, reason: "muted" };
     }
+    return this.dispatchTranscript(transcript);
+  }
+
+  private dispatchTranscript(transcript: string): SegmentResult {
+    const token = this.token;
     const spot = this.classify(transcript);
     if (spot === "nomatch") {
       this.restore(token, "idle");
@@ -151,8 +170,8 @@ export class Orchestrator {
       this.emit({ type: "talk", transcript });
       return { kind: "speech", transcript, score: 0 };
     }
-    if (spot === "listen") {
-      this.emit({ type: "listen", transcript });
+    if (spot === "listen" || spot === "phrase") {
+      this.emit({ type: spot, transcript });
       this.restore(token, "idle");
       return { kind: "speech", transcript, score: 0 };
     }
@@ -198,26 +217,26 @@ export class Orchestrator {
       return { kind: "awake", transcript, score: scored.score };
     }
     const command = scored.matched && scored.remainder.trim() ? scored.remainder.trim() : transcript;
-    const turn = await this.runTurn(command);
+    const turn = await this.runTurn(command, "voice");
     return { kind: "command", transcript, score: scored.score, turn };
   }
 
-  async submitText(text: string): Promise<TurnResult> {
-    return this.runTurn(text.trim());
+  async submitText(text: string, options?: { channel?: "voice" | "typed" }): Promise<TurnResult> {
+    return this.runTurn(text.trim(), options?.channel ?? "typed");
   }
 
   returnToIdle(): void {
     if (this.phase === "listening") this.setPhase(this.muted ? "muted" : "idle");
   }
 
-  private async runTurn(text: string): Promise<TurnResult> {
+  private async runTurn(text: string, channel: "voice" | "typed" = "typed"): Promise<TurnResult> {
     if (!text) {
       return { ok: false, userText: "", assistantText: "", spokenText: "", error: "empty" };
     }
     this.cancel();
     const token = this.token;
     const signal = this.abort.signal;
-    this.session.add("user", text);
+    this.session.add("user", text, channel);
     this.emitSession();
     this.emit({ type: "draft", text: "" });
     this.setPhase("thinking");
@@ -229,15 +248,28 @@ export class Orchestrator {
     const speakPiece = (piece: string) => {
       const line = piece.trim();
       if (!line) return;
+      const opts = {
+        signal,
+        onAmplitude: (level: number) => {
+          if (token === this.token) this.emit({ type: "amplitude", level });
+        },
+      };
+      const begin = this.tts.begin?.bind(this.tts);
+      if (begin) {
+        const ready = begin(line, opts);
+        chain = chain.then(async () => {
+          if (signal.aborted || token !== this.token) return;
+          const play = await ready;
+          if (signal.aborted || token !== this.token) return;
+          if (this.phase !== "speaking") this.setPhase("speaking");
+          await play();
+        });
+        return;
+      }
       chain = chain.then(async () => {
         if (signal.aborted || token !== this.token) return;
         if (this.phase !== "speaking") this.setPhase("speaking");
-        await this.tts.speak(line, {
-          signal,
-          onAmplitude: (level) => {
-            if (token === this.token) this.emit({ type: "amplitude", level });
-          },
-        });
+        await this.tts.speak(line, opts);
       });
     };
     const queueReady = (final: boolean) => {
@@ -290,7 +322,7 @@ export class Orchestrator {
     if (token !== this.token) {
       return { ok: false, userText: text, assistantText: assistant, spokenText: "", error: "cancelled" };
     }
-    this.session.add("assistant", assistant);
+    this.session.add("assistant", assistant, channel);
     this.emit({ type: "quip", quip });
     this.emit({ type: "draft", text: "" });
     this.emitSession();

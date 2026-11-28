@@ -36,3 +36,18 @@ export function migrateListenWindow(raw: {
   }
   return { changed: false };
 }
+
+/**
+ * First launch of 1.0.16. Any saved listen window that is not 60 is reset once.
+ * After listenForced60 is set, a slider change is left alone.
+ */
+export function migrateRelease1016(raw: {
+  listenSeconds?: unknown;
+  listenForced60?: unknown;
+}): { listenSeconds: number; listenForced60: true; changed: boolean } {
+  if (raw.listenForced60 === true) {
+    const kept = typeof raw.listenSeconds === "number" ? raw.listenSeconds : LISTEN_WINDOW_SEC;
+    return { listenSeconds: kept, listenForced60: true, changed: false };
+  }
+  return { listenSeconds: LISTEN_WINDOW_SEC, listenForced60: true, changed: true };
+}

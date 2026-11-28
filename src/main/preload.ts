@@ -65,6 +65,11 @@ contextBridge.exposeInMainWorld("desk", {
     if (speakId) ipcRenderer.send("speak-cancel", speakId);
   },
   sttStatus: () => ipcRenderer.invoke("stt:status"),
+  getPersonality: () => ipcRenderer.invoke("personality:get"),
+  savePersonality: (book: unknown) => ipcRenderer.invoke("personality:set", book),
+  voiceStatus: () => ipcRenderer.invoke("voice:status"),
+  saveWake: (tune: { wakeThreshold: number; variants: string[] }) => ipcRenderer.invoke("voice:saveWake", tune),
+  verifyVoice: (pcmB64: string) => ipcRenderer.invoke("voice:verify", pcmB64),
   transcribeSidecar: (pcmB64: string) => ipcRenderer.invoke("stt:transcribe", pcmB64),
   openCharactersFolder: () => ipcRenderer.invoke("characters:open"),
   setLaunchAtStartup: (on: boolean) => ipcRenderer.invoke("startup:set", on),
