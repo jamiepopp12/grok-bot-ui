@@ -76,6 +76,8 @@ function botLike(word: string, head: string): number {
     return head === "pop" || head === "popp" || head === "top" || head === "hot" || head === "hop" ? 0.9 : 0;
   }
   if (word === "bot") return 1;
+  // "bought" is six letters. Whisper and Grok both turn "bot" into it after "pop".
+  if (word === "bought") return head === "pop" || head === "popp" ? 0.9 : 0;
   if (BOT_WORDS.has(word)) return 0.9;
   if (word.length < 2 || word.length > 5) return 0;
   if (levenshtein(word, "bot") <= 1) return 0.86;
@@ -123,10 +125,45 @@ function variantHit(words: string[], variants: string[]): WakeScore | null {
   return null;
 }
 
+/** Spellings Grok's transcriber has produced for the wake phrase. Checked before the fuzzy score. */
+const WAKE_SPELLINGS: string[][] = [
+  ["hey", "popp", "bot"],
+  ["hello", "popp", "bot"],
+  ["hey", "pop", "bot"],
+  ["hello", "pop", "bot"],
+  ["popp", "bot"],
+  ["pop", "bot"],
+  ["pop", "pot"],
+  ["popp", "pot"],
+  ["pop", "bought"],
+  ["popp", "bought"],
+  ["popbot"],
+  ["poppbot"],
+  ["poppot"],
+];
+
+function spellingHit(words: string[]): WakeScore | null {
+  const start = Math.min(words.length, 4);
+  for (let i = 0; i < start; i++) {
+    for (const target of WAKE_SPELLINGS) {
+      if (i + target.length > words.length) continue;
+      let same = true;
+      for (let j = 0; j < target.length; j++) {
+        if (words[i + j] !== target[j]) same = false;
+      }
+      if (!same) continue;
+      return { score: 0.98, matched: true, remainder: words.slice(i + target.length).join(" ") };
+    }
+  }
+  return null;
+}
+
 export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: WakeTune): WakeScore {
   const words = speechWords(transcript);
   const empty = { score: 0, matched: false, remainder: "" };
   if (!words.length || isRepeatedHallucination(words)) return empty;
+  const spelled = spellingHit(words);
+  if (spelled) return spelled;
   const learned = variantHit(words, tune?.variants ?? []);
   if (learned) return learned;
   const threshold = tune?.threshold ?? WAKE_SCORE;
@@ -186,9 +223,25 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: W
   };
 }
 
-export function wakeStatsLine(stats: { heard: number; hit: number; miss: number }): string {
-  const rate = stats.heard ? stats.hit / stats.heard : 0;
-  return `desk wake-stats heard=${stats.heard} hit=${stats.hit} miss=${stats.miss} rate=${rate.toFixed(2)}`;
+export interface WakeStats {
+  heard: number;
+  hit: number;
+  miss: number;
+  other: number;
+}
+
+/** A miss is a near wake that did not match. Ordinary speech is other, not a miss. */
+export function recordWakeStat(stats: WakeStats, score: number, matched: boolean): void {
+  stats.heard += 1;
+  if (matched) stats.hit += 1;
+  else if (score >= NEAR_SCORE) stats.miss += 1;
+  else stats.other += 1;
+}
+
+export function wakeStatsLine(stats: { heard: number; hit: number; miss: number; other?: number }): string {
+  const attempts = stats.hit + stats.miss;
+  const rate = attempts ? stats.hit / attempts : 0;
+  return `desk wake-stats heard=${stats.heard} attempts=${attempts} hit=${stats.hit} miss=${stats.miss} other=${stats.other ?? 0} rate=${rate.toFixed(2)}`;
 }
 
 /** Same cutoffs as the faster-whisper sidecar. Silence often comes back as "You". */
