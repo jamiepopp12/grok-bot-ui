@@ -1,8 +1,12 @@
 # Grok Bot UI
 
-A personal voice desk for Jamie Popp. Saying a teammate's name, or a transfer phrase, hangs up the current Grok Bot call, opens that bot's chat, and presses Call. The overlay stays in its split-screen place.
+A personal voice desk for Jamie Popp. Popp bot is the assistant in this window and answers with Grok. Saying a teammate's name, or a transfer phrase, announces the handoff, opens that bot's chat in the Grok Bot app, and presses Call. Ending the call tells that bot it is handing back, hangs up, and Popp bot says you are back. The overlay stays in its split-screen place.
 
-This copy is for Jamie's machine. The Supreme Leader bot id and portrait are part of the app and are public in this repository. The xAI key is typed in the app and stored on the PC. It is not in this repository.
+This copy is for Jamie's machine. Supreme Leader is one of the Grok Bot agents you can transfer to. Popp bot is not that agent. The xAI key is typed in the app and stored on the PC. It is not in this repository.
+
+## Rollback
+
+If an older install still has a character file that says "You are Supreme Leader", the app copies it to `%APPDATA%\Grok UI\characters\backups\` before replacing it, and copies `settings.json` into that same folder. To roll back, quit the app, move the `supreme-leader-*.json` backup back to `%APPDATA%\Grok UI\characters\supreme-leader.json`, and move the settings backup back to `%APPDATA%\Grok UI\settings.json` if you want the previous settings file too. The wake map lives in the app, not in that folder.
 
 ## Install on Windows
 

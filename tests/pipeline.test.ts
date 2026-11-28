@@ -30,11 +30,11 @@ import { XAI_CHAT_URL } from "../src/core/types";
 import { buildChatRequest, buildXaiTtsRequest, streamXaiChat, testXaiKey } from "../src/core/xai";
 
 const characterFile = JSON.parse(
-  readFileSync(new URL("../public/characters/supreme-leader.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../public/characters/popp-bot.json", import.meta.url), "utf8"),
 ) as unknown;
 
 function leader(): Character {
-  return parseCharacter(characterFile, "supreme-leader.json");
+  return parseCharacter(characterFile, "popp-bot.json");
 }
 
 function sse(chunks: string[]): Response {
@@ -49,22 +49,27 @@ function sse(chunks: string[]): Response {
 }
 
 describe("character registry", () => {
-  it("loads Supreme Leader and keeps the editable persona", () => {
+  it("loads Popp bot and keeps the editable persona", () => {
     const character = leader();
-    expect(character.id).toBe("supreme-leader");
+    expect(character.id).toBe("popp-bot");
     expect(character.enabled).toBe(true);
-    expect(character.name).toBe("Supreme Leader");
-    expect(character.wakePhrase).toBe("Supreme Leader");
+    expect(character.name).toBe("Popp bot");
+    expect(character.wakePhrase).toBe("Popp bot");
+    expect(character.personaPrompt).not.toMatch(/You are Supreme Leader/);
+    expect(character.personaPrompt).toMatch(/not Supreme Leader/i);
+    expect(character.personaPrompt).toMatch(/transfer/i);
     const wakeMap = JSON.parse(readFileSync(new URL("../bots/wake-map.json", import.meta.url), "utf8")) as {
-      bots: { name: string; wakePhrase: string; chatUrl: string }[];
+      bots: { id: string; name: string; wakePhrase: string; chatUrl: string }[];
     };
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Popp bot");
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Homer");
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Comic Book Guy");
-    expect(wakeMap.bots).toHaveLength(54);
+    expect(wakeMap.bots).toHaveLength(55);
     expect(wakeMap.bots[0]?.wakePhrase).toBe("Popp bot");
-    expect(wakeMap.bots[0]?.chatUrl).toBe(SUPREME_APP_LINK);
-    expect(existsSync(new URL("../assets/characters/supreme-leader/avatar.jpg", import.meta.url))).toBe(true);
+    expect(wakeMap.bots[0]?.id).toBe("popp-bot");
+    expect(wakeMap.bots[0]?.chatUrl).toBe("");
+    expect(wakeMap.bots.find((bot) => bot.id === "supreme-leader")?.chatUrl).toBe(SUPREME_APP_LINK);
+    expect(existsSync(new URL("../assets/characters/popp-bot/idle.png", import.meta.url))).toBe(true);
     const desk = defaultSettings();
     expect(desk.wakeSensitivity).toBe("loose");
     expect(desk.polishTranscripts).toBe(false);
@@ -99,8 +104,8 @@ describe("character registry", () => {
   it("hides disabled bots and skips non-json files", () => {
     const disabled = parseCharacter({ ...(characterFile as object), id: "night-watch", enabled: false });
     const merged = mergeCharacters([leader(), disabled]);
-    expect(activeCharacter(merged)?.id).toBe("supreme-leader");
-    expect(activeCharacter(merged, "missing")?.id).toBe("supreme-leader");
+    expect(activeCharacter(merged)?.id).toBe("popp-bot");
+    expect(activeCharacter(merged, "missing")?.id).toBe("popp-bot");
     expect(activeCharacter([disabled])).toBeNull();
     const entries = collectJsonEntries([
       { source: "notes.txt", name: "notes.txt", json: "{}" },
@@ -371,7 +376,7 @@ describe("orchestrator", () => {
 
   it("runs wake, then the request, then speech", async () => {
     const { orch, spoken, session, seen } = rig({
-      transcripts: ["supreme leader what time is it"],
+      transcripts: ["Popp bot what time is it"],
     });
     const result = await orch.onWakeSegment(new Float32Array(1600), 16000);
     expect(result.kind).toBe("awake");
@@ -384,7 +389,7 @@ describe("orchestrator", () => {
 
   it("wakes without a command, ignores an empty follow-up, and remembers the session", async () => {
     const { orch, seen, session } = rig({
-      transcripts: ["Supreme Leader", ""],
+      transcripts: ["Popp bot", ""],
     });
     const awake = await orch.onWakeSegment(new Float32Array(8), 16000);
     expect(awake.kind).toBe("awake");
@@ -402,7 +407,7 @@ describe("orchestrator", () => {
   });
 
   it("mutes the microphone and still accepts typed input", async () => {
-    const { orch, sttCalls } = rig({ transcripts: ["supreme leader do the thing"] });
+    const { orch, sttCalls } = rig({ transcripts: ["Popp bot do the thing"] });
     orch.setMuted(true);
     const blocked = await orch.onWakeSegment(new Float32Array(8), 16000);
     expect(blocked.reason).toBe("muted");
@@ -424,7 +429,7 @@ describe("orchestrator", () => {
   it("ignores a second wake during cooldown and while a reply is in flight", async () => {
     let now = 1_000;
     const { orch, sttCalls } = rig({
-      transcripts: ["supreme leader", "supreme leader"],
+      transcripts: ["Popp bot", "Popp bot"],
       now: () => now,
     });
     expect((await orch.onWakeSegment(new Float32Array(8), 16000)).kind).toBe("awake");
@@ -436,7 +441,7 @@ describe("orchestrator", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const busy = rig({ transcripts: ["supreme leader"], gate });
+    const busy = rig({ transcripts: ["Popp bot"], gate });
     const pending = busy.orch.submitText("hold that thought");
     expect(busy.orch.phase).toBe("thinking");
     const ignored = await busy.orch.onWakeSegment(new Float32Array(8), 16000);

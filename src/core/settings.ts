@@ -24,6 +24,7 @@ const settingsSchema = z.object({
   compactMode: z.boolean().default(false),
   halfSide: z.enum(["left", "right", "off"]).default("off"),
   silenceSeconds: z.number().int().min(10).max(120).default(30),
+  listenSeconds: z.number().int().min(0).max(600).default(30),
   callButtonNames: z.string().default(DEFAULT_CALL_NAMES),
   hangupButtonNames: z.string().default(DEFAULT_HANGUP_NAMES),
   transferPhrases: z.string().default(DEFAULT_TRANSFER_PHRASES.join("\n")),

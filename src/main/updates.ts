@@ -11,6 +11,8 @@ export interface UpdateStatus {
   currentVersion: string;
   version: string;
   message: string;
+  /** ISO time of the last completed check. Empty until a check finishes. */
+  checkedAt: string;
 }
 
 const GITHUB_FEED = {
@@ -24,6 +26,7 @@ let status: UpdateStatus = {
   currentVersion: "",
   version: "",
   message: "",
+  checkedAt: "",
 };
 let wired = false;
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -71,6 +74,10 @@ function publish(): void {
 function setStatus(next: Partial<UpdateStatus>): void {
   status = { ...status, ...next };
   publish();
+}
+
+function noteChecked(): void {
+  setStatus({ checkedAt: new Date().toISOString() });
 }
 
 export function currentUpdateStatus(): UpdateStatus {
@@ -123,11 +130,13 @@ async function wire(log: (line: string) => void): Promise<void> {
     const line = `update available ${info.version ?? ""}`;
     log(line);
     updaterLog(line);
+    noteChecked();
     setStatus({ phase: "downloading", version: info.version ?? "", message: "Downloading the update…" });
   });
   autoUpdater.on("update-not-available", () => {
     log("no update");
     updaterLog("no update");
+    noteChecked();
     setStatus({ phase: "none", message: "You're on the latest version." });
   });
   autoUpdater.on("update-downloaded", (info: { version?: string }) => {
@@ -141,6 +150,7 @@ async function wire(log: (line: string) => void): Promise<void> {
     const message = messageOf(error);
     log(`update ${message}`);
     updaterLog(`error ${message}`);
+    noteChecked();
     setStatus({ phase: "error", message });
   });
   app.on("before-quit", (event) => {
@@ -186,6 +196,7 @@ export async function checkForUpdatesNow(log: (line: string) => void = () => und
     const message = messageOf(error);
     log(`update ${message}`);
     updaterLog(`error ${message}`);
+    noteChecked();
     setStatus({ phase: "error", message });
   }
   return currentUpdateStatus();

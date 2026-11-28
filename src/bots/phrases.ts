@@ -8,7 +8,9 @@ export const DEFAULT_TRANSFER_PHRASES = [
   "put me through to",
 ];
 
-export const DEFAULT_HANGUP_PHRASES = ["end call", "hang up", "end the call", "goodbye", "that's all"];
+export const PREVIOUS_HANGUP_PHRASES = ["end call", "hang up", "end the call", "goodbye", "that's all"];
+
+export const DEFAULT_HANGUP_PHRASES = ["end call", "hang up", "end the call", "bye", "goodbye", "that's all"];
 
 export function phraseLines(value: string, fallback: string[]): string[] {
   const lines = value

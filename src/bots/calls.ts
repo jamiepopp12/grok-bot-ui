@@ -1,11 +1,14 @@
 import { phraseAt, speechWords, utteranceEqualsPhrase } from "../core/fuzzy";
 import type { WakeSensitivity } from "../core/types";
+import { POPP_BOT_ID } from "./handoff";
 import { BOTS, botForTranscript, type DeskBot } from "./map";
 import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "./phrases";
 import { summonTarget } from "./switcher";
 
 export type Heard =
   | { type: "wake"; bot: DeskBot }
+  | { type: "return-to-popp" }
+  | { type: "back" }
   | { type: "end" }
   | { type: "none" };
 
@@ -30,7 +33,7 @@ function findTransfer(transcript: string, prefixes: string[]): DeskBot | null {
     for (const prefix of prefixes) {
       const hit = phraseAt(words.slice(i), prefix);
       if (!hit) continue;
-      const rest = words.slice(i + hit.length);
+      const rest = skipLeadFiller(words.slice(i + hit.length));
       for (const bot of BOTS) {
         for (const name of [bot.wakePhrase, ...bot.aliases]) {
           const nameHit = phraseAt(rest, name);
@@ -45,8 +48,13 @@ function findTransfer(transcript: string, prefixes: string[]): DeskBot | null {
   return best?.bot ?? null;
 }
 
+function skipLeadFiller(words: string[]): string[] {
+  if (words[0] === "the" || words[0] === "a") return words.slice(1);
+  return words;
+}
+
 export interface CallChange {
-  kind: "switch" | "end" | "none";
+  kind: "switch" | "end" | "return" | "return-to-popp" | "none";
   hangup: boolean;
   pressCall: boolean;
   url: string;
@@ -79,6 +87,46 @@ export function planCallChange(
     moveOrResize: false,
   };
   const heard = hearDesk(transcript, sensitivity, phrases);
+  const live = currentId !== null && currentId !== POPP_BOT_ID;
+  if (heard.type === "return-to-popp") {
+    if (!live) return none;
+    return {
+      ...none,
+      kind: "return-to-popp",
+      hangup: true,
+      botId: POPP_BOT_ID,
+      botName: "Popp bot",
+      pill: "With Popp bot",
+    };
+  }
+  if (live) {
+    const strong = findTransfer(transcript, STRONG_TRANSFER);
+    if (!strong || strong.id === POPP_BOT_ID) return none;
+    const link = summonTarget(strong.chatUrl);
+    if (!link.ok) return none;
+    return {
+      kind: "switch",
+      hangup: true,
+      pressCall: true,
+      url: link.url,
+      botId: strong.id,
+      botName: strong.name,
+      pill: `On call with ${strong.name}`,
+      minimizeOverlay: false,
+      hideOverlay: false,
+      moveOrResize: false,
+    };
+  }
+  if (heard.type === "back") {
+    return {
+      ...none,
+      kind: "return",
+      hangup: currentId !== null && currentId !== POPP_BOT_ID,
+      botId: POPP_BOT_ID,
+      botName: "Popp bot",
+      pill: "Idle — say a name",
+    };
+  }
   if (heard.type === "end") {
     return {
       ...none,
@@ -123,10 +171,11 @@ export function hearDesk(
   sensitivity: WakeSensitivity = "loose",
   phrases: PhraseLists = defaultPhraseLists(),
 ): Heard {
-  if (isHangupLine(transcript, phrases.hangup)) return { type: "end" };
+  if (isHangupLine(transcript, phrases.hangup)) return { type: "return-to-popp" };
   const transferred = findTransfer(transcript, phrases.transfer);
   const bot = transferred ?? botForTranscript(transcript, { wakeSensitivity: sensitivity });
   if (!bot) return { type: "none" };
+  if (bot.id === POPP_BOT_ID) return { type: "back" };
   const link = summonTarget(bot.chatUrl);
   if (!link.ok) return { type: "none" };
   return { type: "wake", bot: { ...bot, chatUrl: link.url } };
@@ -153,7 +202,23 @@ export function inCallGuard(startedAt: number, now: number, guard = CALL_GUARD_M
   return startedAt > 0 && now - startedAt < guard;
 }
 
-const STRONG_TRANSFER = ["transfer to", "transfer me to", "switch to", "put me through to"];
+export const STRONG_TRANSFER = ["transfer to", "transfer me to", "switch to", "put me through to"];
+
+/** A partial like "good" must not count as "goodbye" on the fast path. */
+export function isPartialHangup(transcript: string, phrases: string[] = DEFAULT_HANGUP_PHRASES): boolean {
+  const words = speechWords(transcript);
+  if (!words.length || isHangupLine(transcript, phrases)) return false;
+  return phrases.some((phrase) => {
+    const targets = speechWords(phrase);
+    if (words.length === 1 && targets.length === 1) {
+      const target = targets[0] ?? "";
+      const heard = words[0] ?? "";
+      return target.startsWith(heard) && heard !== target && heard.length >= 3;
+    }
+    if (!targets.length || words.length >= targets.length) return false;
+    return targets.slice(0, words.length).every((target, index) => target === words[index] || target.startsWith(words[index] ?? ""));
+  });
+}
 
 export interface FastPathPlan {
   action: "commit" | "arm" | "none";
@@ -179,10 +244,24 @@ export function fastPathFor(
   transcript: string,
   sensitivity: WakeSensitivity = "loose",
   phrases: PhraseLists = defaultPhraseLists(),
+  options?: { onCall?: boolean },
 ): FastPathPlan {
   const none: FastPathPlan = { action: "none", hangup: false, botId: "" };
+  if (isPartialHangup(transcript, phrases.hangup)) return none;
   const heard = hearDesk(transcript, sensitivity, phrases);
-  if (heard.type === "end") return { action: "commit", hangup: true, botId: "" };
+  if (heard.type === "return-to-popp") {
+    if (!options?.onCall) return none;
+    return { action: "commit", hangup: true, botId: POPP_BOT_ID };
+  }
+  if (options?.onCall) {
+    const strong = findTransfer(transcript, STRONG_TRANSFER);
+    if (strong && strong.id !== POPP_BOT_ID) return { action: "commit", hangup: true, botId: strong.id };
+    for (const prefix of STRONG_TRANSFER) {
+      if (prefixRelation(speechWords(transcript), prefix) === "partial") return { action: "arm", hangup: false, botId: "" };
+    }
+    return none;
+  }
+  if (heard.type === "back") return { action: "commit", hangup: true, botId: POPP_BOT_ID };
   if (heard.type === "wake") return { action: "commit", hangup: true, botId: heard.bot.id };
   const words = speechWords(transcript);
   if (!words.length) return none;

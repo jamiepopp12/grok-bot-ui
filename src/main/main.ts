@@ -23,6 +23,7 @@ import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
+import { backupFileName, hangupPhrasesNeedBye, shouldReplacePersona, withBye } from "./persona-migrate";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
 
 const vault = new SecretVault();
@@ -66,7 +67,22 @@ function settingsPath(): string {
 
 function readSettings(): Settings {
   try {
-    const settings = parseSettings(JSON.parse(fs.readFileSync(settingsPath(), "utf8")));
+    const rawText = fs.readFileSync(settingsPath(), "utf8");
+    const raw = JSON.parse(rawText) as { hangupPhrases?: unknown; listenSeconds?: unknown };
+    let migrated = raw;
+    let changed = false;
+    if (typeof raw.hangupPhrases === "string" && hangupPhrasesNeedBye(raw.hangupPhrases)) {
+      migrated = { ...raw, hangupPhrases: withBye(raw.hangupPhrases) };
+      changed = true;
+    }
+    if (raw.listenSeconds === undefined) changed = true;
+    if (changed) {
+      const backups = path.join(app.getPath("userData"), "backups");
+      fs.mkdirSync(backups, { recursive: true });
+      fs.copyFileSync(settingsPath(), path.join(backups, backupFileName(new Date().toISOString(), "settings")));
+      log("backed up settings before migrating listen timeout and hang-up phrases");
+    }
+    const settings = parseSettings(migrated);
     fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2));
     return settings;
   } catch {
@@ -86,21 +102,33 @@ function characterDirs(): string[] {
   return [bundled, path.join(app.getPath("userData"), "characters")];
 }
 
-function seedSupremeLeader(): void {
+function seedPoppBot(): void {
   const dir = path.join(app.getPath("userData"), "characters");
   fs.mkdirSync(dir, { recursive: true });
   const bundledJson = path.join(
     app.isPackaged ? resource("characters") : path.join(app.getAppPath(), "public", "characters"),
-    "supreme-leader.json",
+    "popp-bot.json",
   );
-  const editable = path.join(dir, "supreme-leader.json");
+  const legacy = path.join(dir, "supreme-leader.json");
+  const editable = path.join(dir, "popp-bot.json");
+  if (fs.existsSync(legacy)) {
+    const text = fs.readFileSync(legacy, "utf8");
+    if (shouldReplacePersona(text)) {
+      const backups = path.join(dir, "backups");
+      fs.mkdirSync(backups, { recursive: true });
+      const stamp = new Date().toISOString();
+      fs.copyFileSync(legacy, path.join(backups, backupFileName(stamp, "supreme-leader")));
+      const settingsFile = settingsPath();
+      if (fs.existsSync(settingsFile)) fs.copyFileSync(settingsFile, path.join(backups, backupFileName(stamp, "settings")));
+      fs.renameSync(legacy, path.join(backups, backupFileName(stamp, "replaced-supreme-leader")));
+      log(`backed up Supreme Leader persona to ${backups}`);
+    }
+  }
   if (!fs.existsSync(editable) && fs.existsSync(bundledJson)) fs.copyFileSync(bundledJson, editable);
-  const avatarDir = path.join(dir, "supreme-leader");
+  const avatarDir = path.join(dir, "popp-bot");
   fs.mkdirSync(avatarDir, { recursive: true });
-  const avatarDest = path.join(avatarDir, "avatar.jpg");
-  const avatarSrc = app.isPackaged
-    ? resource("characters", "supreme-leader", "avatar.jpg")
-    : path.join(app.getAppPath(), "assets", "characters", "supreme-leader", "avatar.jpg");
+  const avatarDest = path.join(avatarDir, "avatar.png");
+  const avatarSrc = path.join(app.getAppPath(), "assets", "characters", "popp-bot", "idle.png");
   if (!fs.existsSync(avatarDest) && fs.existsSync(avatarSrc)) fs.copyFileSync(avatarSrc, avatarDest);
 }
 
@@ -569,13 +597,13 @@ function registerIpc(): void {
   ipcMain.handle("eleven:test", (_event, key: string) => testElevenKey(String(key ?? "")));
   ipcMain.handle("characters:list", () => listCharacters());
   ipcMain.handle("characters:open", async () => {
-    seedSupremeLeader();
+    seedPoppBot();
     const dir = path.join(app.getPath("userData"), "characters");
     fs.mkdirSync(dir, { recursive: true });
     const template = path.join(dir, "TEMPLATE.json");
     if (!fs.existsSync(template)) fs.writeFileSync(template, JSON.stringify(NEW_BOT_TEMPLATE, null, 2));
-    const editable = path.join(dir, "supreme-leader.json");
-    const bundled = path.join(app.isPackaged ? resource("characters") : path.join(app.getAppPath(), "public", "characters"), "supreme-leader.json");
+    const editable = path.join(dir, "popp-bot.json");
+    const bundled = path.join(app.isPackaged ? resource("characters") : path.join(app.getAppPath(), "public", "characters"), "popp-bot.json");
     if (!fs.existsSync(editable) && fs.existsSync(bundled)) fs.copyFileSync(bundled, editable);
     await shell.openPath(dir);
   });
@@ -873,7 +901,7 @@ app.on("second-instance", () => {
 
 if (gotLock) {
   app.whenReady().then(() => {
-    seedSupremeLeader();
+    seedPoppBot();
     registerIpc();
     createWindow();
     void probeSidecar();

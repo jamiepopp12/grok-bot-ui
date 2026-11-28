@@ -1,4 +1,5 @@
-import leader from "../../assets/characters/supreme-leader/avatar.jpg";
+import leader from "../../assets/characters/supreme-leader/avatar.png";
+import popp from "../../assets/characters/popp-bot/idle.png";
 import p_abe from "../../assets/characters/abe/avatar.jpg";
 import p_bart from "../../assets/characters/bart/avatar.jpg";
 import p_betsy from "../../assets/characters/betsy/avatar.jpg";
@@ -43,6 +44,7 @@ import p_upwork from "../../assets/characters/upwork/avatar.jpg";
 import p_willie from "../../assets/characters/willie/avatar.jpg";
 
 export const PORTRAITS: Record<string, string> = {
+  "popp-bot": popp,
   "supreme-leader": leader,
   "abe": p_abe,
   "bart": p_bart,

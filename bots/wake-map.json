@@ -1,12 +1,18 @@
 {
   "bots": [
     {
-      "id": "supreme-leader",
+      "id": "popp-bot",
       "name": "Popp bot",
       "wakePhrase": "Popp bot",
-      "aliases": ["pop bot", "Popbot", "poppbot", "Grok bot", "Grok bot bot", "Supreme Leader"],
+      "aliases": [
+        "pop bot",
+        "Popbot",
+        "poppbot",
+        "Grok bot",
+        "Grok bot bot"
+      ],
       "wakeThreshold": 0.84,
-      "chatUrl": "grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8",
+      "chatUrl": "",
       "accent": "#3ddcff",
       "accentSecondary": "#2f6bff",
       "voice": {
@@ -20,6 +26,27 @@
           "Microsoft Thomas Online (Natural)",
           "Microsoft George - English (United Kingdom)",
           "Microsoft Hazel"
+        ]
+      }
+    },
+    {
+      "id": "supreme-leader",
+      "name": "Supreme Leader",
+      "wakePhrase": "Supreme Leader",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8",
+      "accent": "#f4c95d",
+      "accentSecondary": "#8a5a12",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1.0,
+        "useSpeechTags": false,
+        "offlinePitch": 0.9,
+        "offlineRate": 1.0,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
         ]
       }
     },
@@ -1172,7 +1199,10 @@
       "id": "willie",
       "name": "Groundskeeper Willie",
       "wakePhrase": "Groundskeeper Willie",
-      "aliases": ["Groundskeeper", "Groundskeeper Willy"],
+      "aliases": [
+        "Groundskeeper",
+        "Groundskeeper Willy"
+      ],
       "wakeThreshold": 0.84,
       "chatUrl": "grokbot://app/v1/agent?id=68ed899b-a9c9-4ff1-ba9b-435bbfa1384b",
       "accent": "#06d6a0",

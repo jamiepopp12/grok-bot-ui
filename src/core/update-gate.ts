@@ -14,6 +14,13 @@ export interface UpdateGate {
  * Jamie is not on a call. Quitting installs if the call is already down.
  * An idle desk installs without a click. A live call always waits.
  */
+export function formatCheckedAt(iso: string): string {
+  if (!iso) return "Not yet";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "Not yet";
+  return date.toLocaleString();
+}
+
 export function mayInstallUpdate(gate: UpdateGate): boolean {
   if (!gate.downloaded) return false;
   if (gate.callActive) return false;

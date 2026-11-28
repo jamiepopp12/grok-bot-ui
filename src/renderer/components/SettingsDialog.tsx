@@ -1,0 +1,365 @@
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { Character, Settings } from "../../core/types";
+import { POPP_VOICE_CHAIN } from "../../core/popp-voice";
+import { formatCheckedAt } from "../../core/update-gate";
+import { getBridge, type UpdateStatus } from "../bridge";
+import { listAudioDevices } from "../audio/mic";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { Input } from "./ui/input";
+import { Label } from "./ui/label";
+import { Slider } from "./ui/slider";
+import { Switch } from "./ui/switch";
+import { Textarea } from "./ui/textarea";
+import poppAvatar from "../../../assets/characters/popp-bot/idle.png";
+
+export function SettingsDialog({
+  open,
+  onOpenChange,
+  character,
+  settings,
+  onSettings,
+  onChanged,
+  onClear,
+  onTestVoice,
+  keepListening = false,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  character: Character;
+  settings: Settings;
+  onSettings: (settings: Settings) => void;
+  onChanged: () => void;
+  onClear: () => void;
+  onTestVoice: (preview: { poppVoice: string; roboticEffect: number }) => void;
+  keepListening?: boolean;
+}) {
+  const bridge = getBridge();
+  const [xai, setXai] = useState("");
+  const [eleven, setEleven] = useState("");
+  const [note, setNote] = useState("");
+  const [toast, setToast] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
+  const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [draft, setDraft] = useState(settings);
+  const [voices, setVoices] = useState<{ name: string }[]>([]);
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  useEffect(() => {
+    if (!open) return;
+    setDraft(settings);
+    setToast("");
+    void bridge.updateStatus().then(setUpdate);
+    void bridge.listVoices().then((rows) => setVoices(rows.map((row) => ({ name: row.name }))));
+    void listAudioDevices()
+      .then((devices) => {
+        setInputs(devices.inputs);
+        setOutputs(devices.outputs);
+      })
+      .catch(() => undefined);
+  }, [open, settings, bridge]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 1600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const apply = async (next: Settings) => {
+    setDraft(next);
+    await bridge.saveSettings(next);
+    if (next.launchAtStartup !== settings.launchAtStartup) await bridge.setLaunchAtStartup(next.launchAtStartup);
+    onSettings(next);
+    setToast("Saved");
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="settings-sheet"
+        style={{ ["--accent" as string]: "#3ddcff" }}
+        footer={
+          <p className="text-center text-sm text-white/70" data-testid="settings-status">
+            {toast || "Changes save as you go."}
+          </p>
+        }
+      >
+        <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">Grok Bot UI</p>
+        <DialogTitle className="mt-1">Settings</DialogTitle>
+        <DialogDescription>Popp bot answers here. Other names transfer into Grok Bot.</DialogDescription>
+        <div className="mt-5 space-y-4">
+          <section className="settings-panel flex items-center gap-4">
+            <img src={poppAvatar} alt="" className="h-16 w-16 shrink-0 rounded-full object-cover" />
+            <div>
+              <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Assistant</p>
+              <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Popp bot</h3>
+              <p className="setting-hint">Local Grok voice. Supreme Leader is a transfer, not this assistant.</p>
+            </div>
+          </section>
+
+          <Panel eyebrow="Voice" title="How Popp bot sounds">
+            <Field label="Windows voice" htmlFor="popp-voice">
+              <select id="popp-voice" className="field" value={draft.poppVoice} onChange={(event) => void apply({ ...draft, poppVoice: event.target.value })}>
+                <option value="">Auto · Ryan, Thomas, George, Hazel, then en-GB</option>
+                {POPP_VOICE_CHAIN.map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+                {voices
+                  .filter((voice) => !POPP_VOICE_CHAIN.some((name) => voice.name.startsWith(name) || name.startsWith(voice.name)))
+                  .map((voice) => (
+                    <option key={voice.name} value={voice.name}>{voice.name}</option>
+                  ))}
+              </select>
+            </Field>
+            <Field label="Spoken with" htmlFor="voice-provider">
+              <select id="voice-provider" className="field" value={draft.ttsProvider} onChange={(event) => void apply({ ...draft, ttsProvider: event.target.value as Settings["ttsProvider"] })}>
+                <option value="offline">Offline Windows voice</option>
+                <option value="auto">Automatic: xAI, then ElevenLabs, then offline</option>
+                <option value="xai">xAI speech ({character.voice.xaiVoiceId})</option>
+                <option value="elevenlabs">ElevenLabs designed voice</option>
+              </select>
+            </Field>
+            <div>
+              <div className="setting-row">
+                <Label htmlFor="robot">Robotic effect</Label>
+                <span className="text-sm text-white/70">{draft.roboticEffect < 0.04 ? "Off" : draft.roboticEffect < 0.2 ? "Subtle" : "Stronger"}</span>
+              </div>
+              <Slider
+                id="robot"
+                className="mt-3"
+                min={0}
+                max={0.3}
+                step={0.01}
+                value={[draft.roboticEffect]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, roboticEffect: value[0] ?? draftRef.current.roboticEffect };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => void apply(draftRef.current)}
+              />
+            </div>
+            <Button type="button" variant="ghost" onClick={() => onTestVoice({ poppVoice: draft.poppVoice, roboticEffect: draft.roboticEffect })}>
+              Test voice
+            </Button>
+          </Panel>
+
+          <Panel eyebrow="Listening" title="Microphone">
+            <div>
+              <Label>Wake sensitivity</Label>
+              <div className="seg mt-2" role="group" aria-label="Wake sensitivity">
+                {(["strict", "normal", "loose"] as const).map((value) => (
+                  <button key={value} type="button" aria-pressed={draft.wakeSensitivity === value} onClick={() => void apply({ ...draft, wakeSensitivity: value })}>
+                    {value[0]?.toUpperCase()}
+                    {value.slice(1)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Row label="Clean up speech before a message" hint="Uses the xAI key when one is saved.">
+              <Switch checked={draft.polishTranscripts} onCheckedChange={(checked) => void apply({ ...draft, polishTranscripts: checked })} />
+            </Row>
+            <div>
+              <div className="setting-row">
+                <Label htmlFor="listen-timeout">Popp bot listen timeout</Label>
+                <span className="text-sm text-white/70">{draft.listenSeconds <= 0 ? "Off" : `${draft.listenSeconds}s`}</span>
+              </div>
+              <p className="setting-hint">Silence before Popp bot waits for his name again. The call hang-up timer below is separate.</p>
+              <Slider
+                id="listen-timeout"
+                className="mt-3"
+                min={0}
+                max={600}
+                step={10}
+                value={[draft.listenSeconds]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, listenSeconds: value[0] ?? 30 };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => void apply(draftRef.current)}
+              />
+            </div>
+            <p className="setting-hint" data-testid="keep-listening">
+              Keep listening this session: {keepListening ? "On" : "Off"}. Say “keep listening” to turn it on until you quit. It is not saved.
+            </p>
+            <Row label="Speak send confirmations">
+              <Switch checked={draft.speakConfirmations} onCheckedChange={(checked) => void apply({ ...draft, speakConfirmations: checked })} />
+            </Row>
+            <Field label="Microphone" htmlFor="mic">
+              <select id="mic" className="field" value={draft.micDeviceId} onChange={(event) => void apply({ ...draft, micDeviceId: event.target.value })}>
+                <option value="">System default</option>
+                {inputs.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>{device.label || "Microphone"}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Speaker" htmlFor="speaker">
+              <select id="speaker" className="field" value={draft.speakerDeviceId} onChange={(event) => void apply({ ...draft, speakerDeviceId: event.target.value })}>
+                <option value="">System default</option>
+                {outputs.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>{device.label || "Speaker"}</option>
+                ))}
+              </select>
+            </Field>
+          </Panel>
+
+          <Panel eyebrow="Calls" title="Transfers and hang-up">
+            <p className="setting-hint">A transfer phrase plus a bot name opens that Grok Bot call. A whole-line hang-up phrase returns to Popp bot.</p>
+            <div>
+              <div className="setting-row">
+                <Label htmlFor="silence">Silence hang-up</Label>
+                <span className="text-sm text-white/70">{draft.silenceSeconds}s</span>
+              </div>
+              <Slider
+                id="silence"
+                className="mt-3"
+                min={10}
+                max={120}
+                step={5}
+                value={[draft.silenceSeconds]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, silenceSeconds: value[0] ?? 30 };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => void apply(draftRef.current)}
+              />
+            </div>
+            <Field label="Transfer phrases" htmlFor="transfer-phrases" hint="One prefix per line.">
+              <Textarea id="transfer-phrases" rows={5} value={draft.transferPhrases} onChange={(event) => setDraft({ ...draft, transferPhrases: event.target.value })} onBlur={() => void apply(draftRef.current)} />
+            </Field>
+            <Field label="Hang-up phrases" htmlFor="hangup-phrases" hint="The whole sentence must match one line.">
+              <Textarea id="hangup-phrases" rows={4} value={draft.hangupPhrases} onChange={(event) => setDraft({ ...draft, hangupPhrases: event.target.value })} onBlur={() => void apply(draftRef.current)} />
+            </Field>
+            <Field label="Call button names" htmlFor="call-names">
+              <Input id="call-names" value={draft.callButtonNames} onChange={(event) => setDraft({ ...draft, callButtonNames: event.target.value })} onBlur={() => void apply(draftRef.current)} />
+            </Field>
+            <Field label="Hang up button names" htmlFor="hangup-names">
+              <Input id="hangup-names" value={draft.hangupButtonNames} onChange={(event) => setDraft({ ...draft, hangupButtonNames: event.target.value })} onBlur={() => void apply(draftRef.current)} />
+            </Field>
+            <p className="text-sm text-white/70">
+              Call {draft.learnedCall ? "learned" : "not learned"} · Hang up {draft.learnedHangup ? "learned" : "not learned"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="ghost" onClick={() => void learn("call")}>Learn Call</Button>
+              <Button type="button" variant="ghost" onClick={() => void learn("hangup")}>Learn Hang up</Button>
+              <Button type="button" variant="ghost" onClick={() => void bridge.discoverUia().then((result) => setNote(result.message))}>Log buttons</Button>
+            </div>
+            {note ? <p className="text-sm text-white/75">{note}</p> : null}
+          </Panel>
+
+          <Panel eyebrow="This PC" title="Window and updates">
+            <Field label="Half screen" htmlFor="half-side" hint="Moves this window now. Grok Bot moves only if its window title matches.">
+              <select id="half-side" className="field" value={draft.halfSide} onChange={(event) => void apply({ ...draft, halfSide: event.target.value as Settings["halfSide"], compactMode: false })}>
+                <option value="off">Full screen</option>
+                <option value="left">This window on the left</option>
+                <option value="right">This window on the right</option>
+              </select>
+            </Field>
+            <Row label="Launch when Windows starts">
+              <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
+            </Row>
+            <div className="update-readout" data-testid="update-status">
+              <p>Version {update?.currentVersion || "1.0.6"}</p>
+              <p>Last check {formatCheckedAt(update?.checkedAt ?? "")}</p>
+              <p>{update?.message || "Idle until the installed app checks."}</p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={checking}
+              onClick={() => {
+                setChecking(true);
+                void bridge.checkForUpdates().then((status) => {
+                  setUpdate(status);
+                  setChecking(false);
+                });
+              }}
+            >
+              {checking ? "Checking…" : "Check now"}
+            </Button>
+          </Panel>
+
+          <Panel eyebrow="Keys" title="xAI">
+            <Field label="xAI API key" htmlFor="xai-key">
+              <Input id="xai-key" type="password" autoComplete="off" value={xai} placeholder="Paste a new key to replace the saved one" onChange={(event) => setXai(event.target.value)} />
+            </Field>
+            <Field label="ElevenLabs key, optional" htmlFor="eleven-key">
+              <Input id="eleven-key" type="password" autoComplete="off" value={eleven} placeholder="Only if you designed a voice there" onChange={(event) => setEleven(event.target.value)} />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="ghost" onClick={() => void storeKeys()}>Test and store key</Button>
+              <Button type="button" variant="danger" onClick={() => void bridge.forgetSecrets().then(() => { setNote("Keys forgotten on this PC."); onChanged(); })}>Forget keys</Button>
+              <Button type="button" variant="ghost" onClick={onClear}>Clear conversation</Button>
+            </div>
+          </Panel>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+
+  async function learn(which: "call" | "hangup") {
+    setNote(which === "call" ? "Click Call in Grok Bot." : "Click Hang up in Grok Bot.");
+    const result = await bridge.learnUia(which);
+    setNote(result.message);
+    if (!result.ok || !result.button) return;
+    const next = { ...draftRef.current, ...(which === "call" ? { learnedCall: result.button } : { learnedHangup: result.button }) };
+    await apply(next);
+  }
+
+  async function storeKeys() {
+    if (xai.trim()) {
+      const checked = await bridge.testXai(xai.trim());
+      setNote(checked.message);
+      if (!checked.ok) return;
+      await bridge.saveSecret("xai", xai.trim());
+      setXai("");
+    }
+    if (eleven.trim()) {
+      const checked = await bridge.testEleven(eleven.trim());
+      setNote(checked.message);
+      if (!checked.ok) return;
+      await bridge.saveSecret("elevenlabs", eleven.trim());
+      setEleven("");
+    }
+    onChanged();
+    setNote((current) => current || "Key stored on this PC.");
+  }
+}
+
+function Panel({ eyebrow, title, children }: { eyebrow: string; title: string; children: ReactNode }) {
+  return (
+    <section className="settings-panel">
+      <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">{eyebrow}</p>
+      <h3 className="font-display mt-1 text-xl text-[#f4f7fb]">{title}</h3>
+      <div className="mt-4 space-y-4">{children}</div>
+    </section>
+  );
+}
+
+function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={htmlFor}>{label}</Label>
+      {children}
+      {hint ? <p className="setting-hint">{hint}</p> : null}
+    </div>
+  );
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="setting-row">
+      <div>
+        <p className="text-sm text-[#f4f7fb]">{label}</p>
+        {hint ? <p className="setting-hint">{hint}</p> : null}
+      </div>
+      {children}
+    </div>
+  );
+}
