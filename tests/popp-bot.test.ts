@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fastPathFor, hearDesk, planCallChange } from "../src/bots/calls";
-import { HANDBACK_LINE, TRANSFER_ANNOUNCEMENT, WELCOME_BACK_LINE, handoffSteps, shouldAskPopp } from "../src/bots/handoff";
+import { HANDBACK_LINE, TRANSFER_ANNOUNCEMENT, WELCOME_BACK_LINE, asleepWake, handoffSteps, shouldAskPopp } from "../src/bots/handoff";
 import { avatarPose, flapIntervalMs, mouthShape, wavesActive } from "../src/renderer/avatar-pose";
 import { micViz } from "../src/renderer/mic-state";
 import { backupFileName, shouldReplacePersona } from "../src/main/persona-migrate";
@@ -170,6 +170,18 @@ describe("Popp Bot voice", () => {
     for (const sample of wet) peak = Math.max(peak, Math.abs(sample));
     expect(peak).toBeLessThanOrEqual(POPP_LIMIT + 1e-4);
     expect(peak).toBeGreaterThan(0.05);
+  });
+});
+
+describe("Popp Bot wake while asleep", () => {
+  it("accepts Hey Popp Bot and the short forms, and ignores other talk", () => {
+    for (const line of ["Popp Bot", "Popp bot", "Pop Bot", "PopBot", "Hey Popp Bot", "Hey PopBot", "hey pop bot"]) {
+      expect(asleepWake(line), line).toBe("wake");
+    }
+    expect(asleepWake("Hey Popp Bot what time is it")).toBe("talk");
+    expect(asleepWake("hey homer what is the type")).toBe("ignore");
+    expect(asleepWake("hello")).toBe("ignore");
+    expect(asleepWake("")).toBe("ignore");
   });
 });
 

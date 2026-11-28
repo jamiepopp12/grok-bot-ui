@@ -56,6 +56,7 @@ export interface DeskBridge {
   deliverMessage(url: string, text: string): Promise<{ ok: boolean; sent: boolean; message: string }>;
   listVoices(): Promise<{ name: string; culture?: string; engine?: string }[]>;
   reportActivity(activity: { callActive: boolean; idle: boolean }): Promise<void>;
+  deskLog(line: string): void;
   learnUia(which: "call" | "hangup" | "composer" | "send"): Promise<{ ok: boolean; button: { name: string; automationId: string; controlType: string; path: string[] } | null; message: string }>;
   discoverUia(): Promise<{ ok: boolean; message: string }>;
   restoreWindow(): Promise<void>;
@@ -191,6 +192,9 @@ const previewBridge: DeskBridge = {
   },
   async reportActivity() {
     return;
+  },
+  deskLog(line: string) {
+    console.debug(line);
   },
   async learnUia() {
     return { ok: false, button: null, message: "Button learning runs in the installed app on Windows." };

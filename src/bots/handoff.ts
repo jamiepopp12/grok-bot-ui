@@ -1,4 +1,4 @@
-import { speechWords } from "../core/fuzzy";
+import { phraseAt, speechWords } from "../core/fuzzy";
 
 /** The desk's own assistant. It has no Grok Bot agent link. */
 export const POPP_BOT_ID = "popp-bot";
@@ -54,6 +54,33 @@ const CHATTER = new Set([
   "yes",
   "you",
 ]);
+
+const POPP_ADDRESSES = ["grok bot bot", "popp bot", "pop bot", "poppbot", "popbot", "grok bot"];
+const POPP_GREETING = new Set(["hey", "hi", "ok", "okay"]);
+
+/**
+ * Popp Bot's own name, with an optional Hey/Hi/OK in front.
+ * "Hey Homer" is not handled here, so other bots stay strict.
+ */
+export function poppAddress(transcript: string): { matched: boolean; remainder: string } {
+  let words = speechWords(transcript);
+  if (!words.length) return { matched: false, remainder: "" };
+  if (POPP_GREETING.has(words[0] ?? "")) words = words.slice(1);
+  if (!words.length) return { matched: false, remainder: "" };
+  for (const name of POPP_ADDRESSES) {
+    const hit = phraseAt(words, name);
+    if (!hit) continue;
+    return { matched: true, remainder: words.slice(hit.length).join(" ") };
+  }
+  return { matched: false, remainder: "" };
+}
+
+/** While asleep, only an address to Popp Bot counts. A bare name wakes; a remainder is the question. */
+export function asleepWake(transcript: string): "ignore" | "wake" | "talk" {
+  const address = poppAddress(transcript);
+  if (!address.matched) return "ignore";
+  return address.remainder ? "talk" : "wake";
+}
 
 /** A normal question for the local assistant. Greetings that false-triggered Willie are not questions. */
 export function shouldAskPopp(transcript: string): boolean {

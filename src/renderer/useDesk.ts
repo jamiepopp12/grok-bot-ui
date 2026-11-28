@@ -9,7 +9,7 @@ import { chooseSttBackend, chooseTtsProvider } from "../core/providers";
 import { Session } from "../core/session";
 import type { ApiMessage, Character, ChatLine, Phase, Settings, TextToSpeech } from "../core/types";
 import { hangupCountdown, hearDesk, planCallChange, shouldHangUp, botSpeechDetectable, defaultPhraseLists, fastPathFor, inCallGuard } from "../bots/calls";
-import { handoffSteps, POPP_BOT_ID, shouldAskPopp } from "../bots/handoff";
+import { handoffSteps, POPP_BOT_ID, poppAddress, shouldAskPopp } from "../bots/handoff";
 import { listenConfirm, parseListenCommand, shouldSleepListen, type ListenCommand } from "../bots/listen";
 import { phraseLines } from "../bots/phrases";
 import { cleanupRequest } from "../bots/supreme";
@@ -92,6 +92,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
   const keepListeningRef = useRef(false);
   const lastPoppAt = useRef(Date.now());
   const pendingListenRef = useRef<ListenCommand | null>(null);
+  const pendingTalkRef = useRef("");
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -432,6 +433,9 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
       if (next) offerDictate(next);
     };
     orch.setSpotter((transcript) => {
+      bridge.deskLog(
+        `debug wake segment ${JSON.stringify(transcript)} asleep=${asleepRef.current} onCall=${onCallRef.current}`,
+      );
       if (inCallGuard(Math.max(0, guardUntilRef.current - 2500), Date.now())) {
         return onCallRef.current ? "speech" : "nomatch";
       }
@@ -450,14 +454,14 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
         pendingListenRef.current = command;
         return "listen";
       }
-      if (asleepRef.current) {
-        const heard = heardNow(transcript);
-        if (heard.type === "back") {
-          markAwake();
-          return shouldAskPopp(transcript) ? "talk" : "nomatch";
-        }
-        return "nomatch";
+      const addressed = poppAddress(transcript);
+      if (!onCallRef.current && addressed.matched) {
+        markAwake();
+        if (!addressed.remainder) return "nomatch";
+        pendingTalkRef.current = addressed.remainder;
+        return "talk";
       }
+      if (asleepRef.current) return "nomatch";
       if (pttRef.current) {
         pttRef.current = false;
         setPttArmed(false);
@@ -510,7 +514,9 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
         if (command && !onCallRef.current) void applyListen(command);
       } else if (event.type === "talk") {
         lastPoppAt.current = Date.now();
-        if (!onCallRef.current) void orch.submitText(event.transcript);
+        const question = pendingTalkRef.current || event.transcript;
+        pendingTalkRef.current = "";
+        if (!onCallRef.current) void orch.submitText(question);
       } else if (event.type === "end") {
         if (onCallRef.current) void finishCall("command");
       } else if (event.type === "speech") {
@@ -518,6 +524,7 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
       } else if (event.type === "phase") {
         acceptRef.current =
           !mutedRef.current && (event.phase === "idle" || event.phase === "listening");
+        bridge.deskLog(`phase ${event.phase}`);
         setPhase(event.phase);
       } else if (event.type === "session") setMessages(event.messages);
       else if (event.type === "draft") setDraft(event.text);
@@ -586,8 +593,12 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
       levelRef.current = 0;
       return;
     }
+    const micDevice = settings.micDeviceId && settings.micDeviceId !== "default" && settings.micDeviceId !== "communications"
+      ? settings.micDeviceId
+      : "";
+    bridge.deskLog(`mic capture start device=${micDevice || "system-default"}`);
     void mic
-      .start(settings.micDeviceId, {
+      .start(micDevice, {
         onLevel: (level) => {
           setInputLevel(level);
           if (orchRef.current?.phase === "speaking" || lineSpeakingRef.current) return;
@@ -614,10 +625,12 @@ export function useDesk(character: Character, settings: Settings, onSettings?: (
               : "Microphone unavailable. Check Windows privacy settings.",
           );
           setMicReady(false);
+          bridge.deskLog(`mic capture failed ${micError instanceof Error ? micError.message : "unknown"}`);
         }
       });
     return () => {
       stopped = true;
+      bridge.deskLog("mic capture stop");
       void mic.stop();
     };
   }, [muted, settings.micDeviceId]);

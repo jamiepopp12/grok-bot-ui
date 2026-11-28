@@ -23,9 +23,10 @@ export class MicLoop {
     },
   ): Promise<void> {
     await this.stop();
+    const exactId = deviceId && deviceId !== "default" && deviceId !== "communications" ? deviceId : "";
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
-        deviceId: deviceId ? { exact: deviceId } : undefined,
+        deviceId: exactId ? { exact: exactId } : undefined,
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,

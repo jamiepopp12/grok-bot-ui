@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld("desk", {
   deliverMessage: (url: string, text: string) => ipcRenderer.invoke("grok:deliver", { url, text }),
   listVoices: () => ipcRenderer.invoke("voices:list"),
   reportActivity: (activity: { callActive: boolean; idle: boolean }) => ipcRenderer.invoke("updates:activity", activity),
+  deskLog: (line: string) => ipcRenderer.send("desk:log", line),
   learnUia: (which: "call" | "hangup" | "composer" | "send") => ipcRenderer.invoke("uia:learn", which),
   discoverUia: () => ipcRenderer.invoke("uia:discover"),
   restoreWindow: () => ipcRenderer.invoke("window:restore"),

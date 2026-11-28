@@ -568,6 +568,7 @@ async function speakSapi(ssml: string, hints: string[], mode: "legacy" | "popp",
 }
 
 function registerIpc(): void {
+  ipcMain.on("desk:log", (_event, line: string) => log(String(line ?? "").slice(0, 500)));
   ipcMain.handle("settings:get", () => readSettings());
   ipcMain.handle("settings:set", async (_event, value: unknown) => {
     const previous = readSettings();
