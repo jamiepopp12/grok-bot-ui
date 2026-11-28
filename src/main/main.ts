@@ -14,7 +14,8 @@ import { defaultSettings, parseSettings } from "../core/settings";
 import { applyVoicePerformance } from "../core/speech";
 import { NEW_BOT_TEMPLATE } from "../core/template";
 import type { ApiMessage, ReasoningEffort, SecretName, Settings, TtsPreference, VoiceSettings } from "../core/types";
-import { streamXaiChat, synthesizeXaiSpeech, testXaiKey } from "../core/xai";
+import { XAI_DEFAULT_VOICE } from "../core/types";
+import { streamXaiChat, synthesizeXaiSpeech, testXaiKey, transcribeXaiSpeech } from "../core/xai";
 import { SecretVault } from "./secrets";
 import { BOTS } from "../bots/map";
 import { parsePhraseBook, type PhraseBook } from "../bots/personality";
@@ -27,7 +28,9 @@ import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
-import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, shouldReplacePersona, withBye } from "./persona-migrate";
+import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, migrateSpeech1017, shouldReplacePersona, withBye } from "./persona-migrate";
+import { describeGpu, GPU_SWITCH, type GpuBasicInfo, type GpuFeatureStatus } from "../core/gpu";
+import { s16leToWav } from "../core/wav";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
 
 const vault = new SecretVault();
@@ -40,11 +43,13 @@ let sidecarReady = false;
 let sidecarDevice = "none";
 let sidecarQueue: Promise<unknown> = Promise.resolve();
 let pythonBin = "";
+let gpuLine = "Graphics: checking";
 
 app.setName("Grok Bot UI");
 app.setAppUserModelId("com.jamiepopp.grokui");
 // Folder name stays so an in-place upgrade keeps the saved key and settings.
 app.setPath("userData", path.join(app.getPath("appData"), "Grok UI"));
+app.commandLine.appendSwitch(GPU_SWITCH);
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -77,6 +82,8 @@ function readSettings(): Settings {
       listenSeconds?: unknown;
       listenWindowExtended?: unknown;
       listenForced60?: unknown;
+      speechEngine1017?: unknown;
+      sttBackend?: unknown;
       transferPhrases?: unknown;
     };
     let migrated = raw;
@@ -98,6 +105,11 @@ function readSettings(): Settings {
     const release = migrateRelease1016(migrated as { listenSeconds?: unknown; listenForced60?: unknown });
     if (release.changed) {
       migrated = { ...migrated, listenSeconds: release.listenSeconds, listenForced60: true };
+      changed = true;
+    }
+    const speech = migrateSpeech1017(migrated as { speechEngine1017?: unknown });
+    if (speech.changed) {
+      migrated = { ...migrated, sttBackend: speech.sttBackend, speechEngine1017: true };
       changed = true;
     }
     if (raw.listenSeconds === undefined) changed = true;
@@ -788,11 +800,27 @@ function registerIpc(): void {
     if (!app.isPackaged) return;
     app.setLoginItemSettings({ openAtLogin: Boolean(on) });
   });
+  ipcMain.handle("gpu:status", () => ({ line: gpuLine }));
   ipcMain.handle("stt:status", () => ({
     sidecarReady,
     sidecarInstalled: Boolean(pythonBin),
     device: sidecarDevice,
   }));
+  ipcMain.handle("stt:xai", async (_event, pcmB64: string) => {
+    try {
+      const key = await vault.get("xai");
+      if (!key) return { ok: false, text: "", error: "Save an xAI key in Settings." };
+      const wav = s16leToWav(Buffer.from(String(pcmB64 ?? ""), "base64"));
+      const started = Date.now();
+      const text = await transcribeXaiSpeech({ apiKey: key, wav });
+      log(`stt xai ms=${Date.now() - started} chars=${text.length}`);
+      return { ok: true, text };
+    } catch (error) {
+      const message = messageOf(error);
+      log(`stt xai failed ${message}`);
+      return { ok: false, text: "", error: message };
+    }
+  });
   ipcMain.handle("stt:transcribe", async (_event, pcmB64: string) => {
     try {
       sidecarQueue = sidecarQueue.then(() => transcribeSidecar(String(pcmB64)), () => transcribeSidecar(String(pcmB64)));
@@ -1095,12 +1123,12 @@ function registerIpc(): void {
               const bytes = await synthesizeXaiSpeech({
                 apiKey: key,
                 text,
-                voiceId: payload.voice.xaiVoiceId || "leo",
+                voiceId: payload.voice.xaiVoiceId || XAI_DEFAULT_VOICE,
                 speed: payload.voice.xaiSpeed || 0.88,
                 signal: controller.signal,
               });
               if (bytes.byteLength < 64) throw new Error("xAI speech returned silence.");
-              log(`speak xai bytes=${bytes.byteLength} voice=${payload.voice.xaiVoiceId || "leo"}`);
+              log(`speak xai bytes=${bytes.byteLength} voice=${payload.voice.xaiVoiceId || XAI_DEFAULT_VOICE}`);
               return { audioBase64: Buffer.from(bytes).toString("base64"), mime: "audio/mpeg", provider: "xai" };
             }
             if (provider === "elevenlabs" && status.elevenlabs && payload.voice.elevenLabsVoiceId) {
@@ -1115,6 +1143,10 @@ function registerIpc(): void {
                 signal: controller.signal,
               });
               return { audioBase64: Buffer.from(bytes).toString("base64"), mime: "audio/mpeg", provider: "elevenlabs" };
+            }
+            if (provider === "offline" && payload.voiceMode === "popp") {
+              log("speak offline skipped for Popp Bot; xAI is the voice");
+              continue;
             }
             if (provider === "offline") {
               if (process.platform !== "win32") return { browser: true, provider: "offline" };
@@ -1152,11 +1184,26 @@ if (gotLock) {
     seedPoppBot();
     registerIpc();
     createWindow();
-    void probeSidecar();
     const settings = readSettings();
+    if (settings.sttBackend === "sidecar") void probeSidecar();
+    else log("stt grok; sidecar left off");
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.launchAtStartup });
     void setupUpdates({ packaged: app.isPackaged, log });
+    void logGpu();
   });
+}
+
+async function logGpu(): Promise<void> {
+  try {
+    const features = app.getGPUFeatureStatus() as GpuFeatureStatus;
+    const info = (await app.getGPUInfo("basic")) as GpuBasicInfo;
+    const report = describeGpu(features, info);
+    gpuLine = report.line;
+    log(report.detail);
+    if (report.software) log("desk gpu software fallback");
+  } catch (error) {
+    log(`desk gpu unavailable ${messageOf(error)}`);
+  }
 }
 
 app.on("window-all-closed", () => {

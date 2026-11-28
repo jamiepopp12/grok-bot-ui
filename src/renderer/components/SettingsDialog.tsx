@@ -51,6 +51,7 @@ export function SettingsDialog({
   const [draft, setDraft] = useState(settings);
   const [voices, setVoices] = useState<{ name: string }[]>([]);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [graphics, setGraphics] = useState("Graphics: checking");
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
@@ -59,6 +60,7 @@ export function SettingsDialog({
     setDraft(settings);
     setToast("");
     void bridge.updateStatus().then(setUpdate);
+    void bridge.gpuStatus().then((status) => setGraphics(status.line));
     void bridge.listVoices().then((rows) => setVoices(rows.map((row) => ({ name: row.name }))));
     void bridge.getPersonality().then((book) => setPhrases(book.phrases.map((phrase) => phrase.text)));
     void bridge.voiceStatus().then((status) => setVoiceTrainNote(status.needsInstall ? status.note : "Speaker check is on."));
@@ -155,7 +157,7 @@ export function SettingsDialog({
                 <Label htmlFor="voice-volume">Voice volume</Label>
                 <span className="text-sm text-white/70">{draft.voiceVolume.toFixed(1)}×</span>
               </div>
-              <p className="setting-hint">2× is about twice as loud as 1.0.9. The limiter stops it clipping. Windows volume is separate.</p>
+              <p className="setting-hint">Playback level. The limiter stops it clipping. Windows volume is separate.</p>
               <Slider
                 id="voice-volume"
                 className="mt-3"
@@ -237,7 +239,7 @@ export function SettingsDialog({
           </Panel>
 
           <Panel eyebrow="Personality" title="How he talks">
-            <Row label="Personality" hint="Off uses the 1.0.14 prompt. On is witty, dry, and never insulting.">
+            <Row label="Personality" hint="On is witty, dry, and never insulting. Off is the plain prompt.">
               <Switch checked={draft.personalityEnabled} onCheckedChange={(checked) => void apply({ ...draft, personalityEnabled: checked })} />
             </Row>
             <div>
@@ -328,12 +330,13 @@ export function SettingsDialog({
           </Panel>
 
           <Panel eyebrow="This PC" title="Window and updates">
-            <p className="setting-hint">A live call brings Grok Bot forward. Popp Bot brings this window forward. Nothing is resized.</p>
+            <p className="setting-hint">This window stays in front. Grok Bot comes forward only when you ask.</p>
             <Row label="Launch when Windows starts">
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>
             <div className="update-readout" data-testid="update-status">
-              <p>Version {update?.currentVersion || "1.0.16"}</p>
+              <p>Version {update?.currentVersion || "1.0.17"}</p>
+              <p data-testid="graphics-line">{graphics}</p>
               <p>Last check {formatCheckedAt(update?.checkedAt ?? "")}</p>
               <p>{update?.message || "Idle until the installed app checks."}</p>
             </div>

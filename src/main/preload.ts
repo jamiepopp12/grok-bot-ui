@@ -65,6 +65,8 @@ contextBridge.exposeInMainWorld("desk", {
     if (speakId) ipcRenderer.send("speak-cancel", speakId);
   },
   sttStatus: () => ipcRenderer.invoke("stt:status"),
+  transcribeXai: (pcmB64: string) => ipcRenderer.invoke("stt:xai", pcmB64),
+  gpuStatus: () => ipcRenderer.invoke("gpu:status"),
   getPersonality: () => ipcRenderer.invoke("personality:get"),
   savePersonality: (book: unknown) => ipcRenderer.invoke("personality:set", book),
   voiceStatus: () => ipcRenderer.invoke("voice:status"),

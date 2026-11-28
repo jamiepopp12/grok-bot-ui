@@ -14,7 +14,7 @@ export interface ChatLine {
 
 export type TtsProviderId = "xai" | "elevenlabs" | "offline";
 export type TtsPreference = "auto" | TtsProviderId;
-export type SttBackend = "sidecar" | "browser";
+export type SttBackend = "xai" | "sidecar" | "browser";
 export type SttPreference = "auto" | SttBackend;
 export type WakeSensitivity = "strict" | "normal" | "loose";
 export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
@@ -85,6 +85,8 @@ export interface Settings {
   reasoningEffort: ReasoningEffort;
   ttsProvider: TtsPreference;
   sttBackend: SttPreference;
+  /** True after 1.0.17 backed up settings and switched listening to Grok. */
+  speechEngine1017: boolean;
   wakeThreshold: number | null;
   /** Strict, Normal, or Loose. Loose is the out-of-the-box setting. */
   wakeSensitivity: WakeSensitivity;
@@ -154,6 +156,11 @@ export const DEFAULT_MODEL = "grok-4.7";
 export const XAI_CHAT_URL = "https://api.x.ai/v1/chat/completions";
 export const XAI_MODELS_URL = "https://api.x.ai/v1/models";
 export const XAI_TTS_URL = "https://api.x.ai/v1/tts";
+/** https://docs.x.ai/developers/model-capabilities/audio/speech-to-text */
+export const XAI_STT_URL = "https://api.x.ai/v1/stt";
+export const XAI_STT_MODEL = "grok-voice-transcribe-2.0";
+/** Documented TTS default. https://docs.x.ai/developers/model-capabilities/audio/text-to-speech */
+export const XAI_DEFAULT_VOICE = "eve";
 export const ELEVEN_TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech";
 export const ELEVEN_USER_URL = "https://api.elevenlabs.io/v1/user";
 

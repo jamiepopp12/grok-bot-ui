@@ -2,8 +2,8 @@ import { useState } from "react";
 import { MicLoop } from "../audio/mic";
 import { getBridge } from "../bridge";
 import { matchWake } from "../../core/fuzzy";
+import { encodeInt16 } from "../../core/pcm";
 import type { Character, Settings, WakeSensitivity } from "../../core/types";
-import { WhisperClient } from "../stt/whisperClient";
 import { Emblem } from "./Emblem";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -144,10 +144,8 @@ function WakeTest({
     setVerdict("idle");
     setHeard("");
     setNote("Listening… say Popp Bot.");
-    const client = new WhisperClient(() => undefined);
     const mic = new MicLoop();
     try {
-      await client.load();
       await new Promise<void>((resolve, reject) => {
         const timer = window.setTimeout(() => resolve(), 8000);
         void mic
@@ -155,7 +153,11 @@ function WakeTest({
             onLevel: () => undefined,
             onStart: () => undefined,
             onSegment: (pcm) => {
-              void client.transcribe(pcm, 16000).then((text) => {
+              const bytes = new Uint8Array(encodeInt16(pcm).buffer);
+              let binary = "";
+              for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+              void getBridge().transcribeXai(btoa(binary)).then((result) => {
+                const text = result.text;
                 const line = text.trim();
                 if (!line) return;
                 setHeard(line);
