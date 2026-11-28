@@ -1,0 +1,34 @@
+name: Test installer
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Build the NSIS installer
+        shell: pwsh
+        run: |
+          $nsis = "C:\Program Files (x86)\NSIS"
+          if (-not (Test-Path "$nsis\makensis.exe")) { choco install nsis -y }
+          $env:Path = "$nsis;" + $env:Path
+          $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
+          npm run installer:win
+          Copy-Item "release\GrokBotUI-Setup-1.0.8.exe" "release\GrokBotUI-Setup-1.0.8-test.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GrokBotUI-Setup-1.0.8-test
+          path: release/GrokBotUI-Setup-1.0.8-test.exe
+          if-no-files-found: error

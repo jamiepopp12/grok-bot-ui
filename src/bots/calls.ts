@@ -95,8 +95,8 @@ export function planCallChange(
       kind: "return-to-popp",
       hangup: true,
       botId: POPP_BOT_ID,
-      botName: "Popp bot",
-      pill: "With Popp bot",
+      botName: "Popp Bot",
+      pill: "With Popp Bot",
     };
   }
   if (live) {
@@ -123,7 +123,7 @@ export function planCallChange(
       kind: "return",
       hangup: currentId !== null && currentId !== POPP_BOT_ID,
       botId: POPP_BOT_ID,
-      botName: "Popp bot",
+      botName: "Popp Bot",
       pill: "Idle — say a name",
     };
   }

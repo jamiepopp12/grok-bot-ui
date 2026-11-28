@@ -29,7 +29,7 @@ export function flapIntervalMs(amplitude: number): number {
   return Math.round(120 - level * 40);
 }
 
-/** Concentric rings run only during Popp bot speech, and they stop when motion is reduced. */
+/** Concentric rings run only during Popp Bot speech, and they stop when motion is reduced. */
 export function wavesActive(pose: AvatarPose, reducedMotion: boolean): boolean {
   return pose === "speak" && !reducedMotion;
 }

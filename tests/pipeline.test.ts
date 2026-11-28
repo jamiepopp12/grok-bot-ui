@@ -49,23 +49,23 @@ function sse(chunks: string[]): Response {
 }
 
 describe("character registry", () => {
-  it("loads Popp bot and keeps the editable persona", () => {
+  it("loads Popp Bot and keeps the editable persona", () => {
     const character = leader();
     expect(character.id).toBe("popp-bot");
     expect(character.enabled).toBe(true);
-    expect(character.name).toBe("Popp bot");
-    expect(character.wakePhrase).toBe("Popp bot");
+    expect(character.name).toBe("Popp Bot");
+    expect(character.wakePhrase).toBe("Popp Bot");
     expect(character.personaPrompt).not.toMatch(/You are Supreme Leader/);
     expect(character.personaPrompt).toMatch(/not Supreme Leader/i);
     expect(character.personaPrompt).toMatch(/transfer/i);
     const wakeMap = JSON.parse(readFileSync(new URL("../bots/wake-map.json", import.meta.url), "utf8")) as {
       bots: { id: string; name: string; wakePhrase: string; chatUrl: string }[];
     };
-    expect(wakeMap.bots.map((bot) => bot.name)).toContain("Popp bot");
+    expect(wakeMap.bots.map((bot) => bot.name)).toContain("Popp Bot");
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Homer");
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Comic Book Guy");
     expect(wakeMap.bots).toHaveLength(55);
-    expect(wakeMap.bots[0]?.wakePhrase).toBe("Popp bot");
+    expect(wakeMap.bots[0]?.wakePhrase).toBe("Popp Bot");
     expect(wakeMap.bots[0]?.id).toBe("popp-bot");
     expect(wakeMap.bots[0]?.chatUrl).toBe("");
     expect(wakeMap.bots.find((bot) => bot.id === "supreme-leader")?.chatUrl).toBe(SUPREME_APP_LINK);
@@ -77,7 +77,7 @@ describe("character registry", () => {
     expect(desk.micDeviceId).toBe("");
     expect(desk.speakerDeviceId).toBe("");
     expect(desk.sttBackend).toBe("auto");
-    expect(character.voice.xaiVoiceId).toBe("sirius");
+    expect(character.voice.xaiVoiceId).toBe("rex");
     expect(character.accent).toBe("#3ddcff");
     expect(character.personaPrompt).toMatch(/Jamie Popp/);
     expect(character.personaPrompt).toMatch(/never hateful/i);
@@ -376,7 +376,7 @@ describe("orchestrator", () => {
 
   it("runs wake, then the request, then speech", async () => {
     const { orch, spoken, session, seen } = rig({
-      transcripts: ["Popp bot what time is it"],
+      transcripts: ["Popp Bot what time is it"],
     });
     const result = await orch.onWakeSegment(new Float32Array(1600), 16000);
     expect(result.kind).toBe("awake");
@@ -389,7 +389,7 @@ describe("orchestrator", () => {
 
   it("wakes without a command, ignores an empty follow-up, and remembers the session", async () => {
     const { orch, seen, session } = rig({
-      transcripts: ["Popp bot", ""],
+      transcripts: ["Popp Bot", ""],
     });
     const awake = await orch.onWakeSegment(new Float32Array(8), 16000);
     expect(awake.kind).toBe("awake");
@@ -407,7 +407,7 @@ describe("orchestrator", () => {
   });
 
   it("mutes the microphone and still accepts typed input", async () => {
-    const { orch, sttCalls } = rig({ transcripts: ["Popp bot do the thing"] });
+    const { orch, sttCalls } = rig({ transcripts: ["Popp Bot do the thing"] });
     orch.setMuted(true);
     const blocked = await orch.onWakeSegment(new Float32Array(8), 16000);
     expect(blocked.reason).toBe("muted");
@@ -429,7 +429,7 @@ describe("orchestrator", () => {
   it("ignores a second wake during cooldown and while a reply is in flight", async () => {
     let now = 1_000;
     const { orch, sttCalls } = rig({
-      transcripts: ["Popp bot", "Popp bot"],
+      transcripts: ["Popp Bot", "Popp Bot"],
       now: () => now,
     });
     expect((await orch.onWakeSegment(new Float32Array(8), 16000)).kind).toBe("awake");
@@ -441,7 +441,7 @@ describe("orchestrator", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const busy = rig({ transcripts: ["Popp bot"], gate });
+    const busy = rig({ transcripts: ["Popp Bot"], gate });
     const pending = busy.orch.submitText("hold that thought");
     expect(busy.orch.phase).toBe("thinking");
     const ignored = await busy.orch.onWakeSegment(new Float32Array(8), 16000);

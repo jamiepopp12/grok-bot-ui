@@ -10,7 +10,12 @@ export interface OverlayEffect {
   bringPeerForward: boolean;
 }
 
-/** Call start, switch, hang-up, and silence leave both split-screen windows where they are. */
+/** A live Grok Bot call belongs in the desktop app. Popp Bot belongs in this window. */
+export function focusTarget(onCall: boolean): "grok" | "self" {
+  return onCall ? "grok" : "self";
+}
+
+/** Call start, switch, hang-up, and silence do not move or resize either window. */
 export function overlayEffect(gesture: CallGesture): OverlayEffect {
   if (gesture === "manual-minimize") {
     return { minimize: true, hide: false, focusOverlay: false, move: false, resize: false, alwaysOnTop: false, bringPeerForward: false };

@@ -11,12 +11,12 @@ import {
 import { hangupPhrasesNeedBye, withBye } from "../src/main/persona-migrate";
 import { defaultSettings, parseSettings } from "../src/core/settings";
 
-describe("Popp bot listen timeout", () => {
+describe("Popp Bot listen timeout", () => {
   it("parses number words, units, and never", () => {
     expect(parseListenCommand("set timeout to sixty seconds")).toEqual({ type: "set", seconds: 60 });
     expect(parseListenCommand("set timeout to two minutes")).toEqual({ type: "set", seconds: 120 });
     expect(parseListenCommand("change the timeout to 45 seconds")).toEqual({ type: "set", seconds: 45 });
-    expect(parseListenCommand("Popp bot set timeout to 90")).toEqual({ type: "set", seconds: 90 });
+    expect(parseListenCommand("Popp Bot set timeout to 90")).toEqual({ type: "set", seconds: 90 });
     expect(parseListenCommand("set timeout to never")).toEqual({ type: "set", seconds: 0 });
     expect(parseListenCommand("no timeout")).toEqual({ type: "set", seconds: 0 });
     expect(parseListenCommand("keep listening")).toEqual({ type: "keep" });
@@ -57,7 +57,7 @@ describe("Popp bot listen timeout", () => {
     expect(hangupPhrasesNeedBye("end call\ncustom line")).toBe(false);
   });
 
-  it("does not return to Popp bot on a partial or outside a call", () => {
+  it("does not return to Popp Bot on a partial or outside a call", () => {
     expect(planCallChange("homer", "bye").kind).toBe("return-to-popp");
     expect(planCallChange("popp-bot", "bye").kind).toBe("none");
     expect(planCallChange("homer", "call Homer").kind).toBe("none");

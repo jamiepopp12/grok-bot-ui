@@ -27,10 +27,10 @@ export function micLabel(state: MicViz, callName = ""): string {
   if (state === "off") return "Mic off";
   if (state === "muted") return "Mic muted";
   if (state === "passive") return callName ? `Passive, call with ${callName}` : "Passive, call active";
-  if (state === "asleep") return "Waiting for Popp bot";
+  if (state === "asleep") return "Waiting for Popp Bot";
   if (state === "keeping") return "Keep listening";
   if (state === "wake") return "Wake word";
-  if (state === "capturing") return "Popp bot listening";
+  if (state === "capturing") return "Popp Bot listening";
   if (state === "jamie") return "Jamie speaking";
   return "Mic live";
 }

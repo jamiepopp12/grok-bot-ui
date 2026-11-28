@@ -22,7 +22,7 @@ function faceFor(bot: DeskBot): string {
 }
 
 const STATUS: Record<Phase, string> = {
-  idle: "Listening for “Popp bot”",
+  idle: "Listening for “Popp Bot”",
   listening: "Listening",
   transcribing: "Taking that down",
   thinking: "Considering",
@@ -85,6 +85,7 @@ export function LiveStation({
         exchange={desk.exchange}
         fullscreen={fullscreen}
         callLabel={desk.callLabel}
+        statusHint={desk.statusHint}
         onSwitch={() => setPickerOpen(true)}
         onHangUp={() => desk.hangUp()}
         onMessage={() => desk.armMessage()}
@@ -104,13 +105,11 @@ export function LiveStation({
         inputLevel={desk.inputLevel}
         hint={desk.hint}
         hangupIn={desk.hangupIn}
-        showComposer={false}
-        onHalf={() => {
-          const side: "left" | "right" = settings.halfSide === "right" ? "right" : "left";
-          const next = { ...settings, halfSide: side, compactMode: false };
+        chatOpen={settings.chatOpen}
+        onChatOpen={(open) => {
+          const next = { ...settings, chatOpen: open };
           onSettings(next);
           void getBridge().saveSettings(next);
-          if (settings.halfSide === side) void getBridge().snapHalf(side, desk.activeBot.name);
         }}
         onToggleMute={desk.toggleMute}
         onSubmit={desk.submit}
@@ -148,7 +147,15 @@ export function LiveStation({
   );
 }
 
-export function ShotStation({ character, shot }: { character: Character; shot: "idle" | "listening" | "talking" }) {
+export function ShotStation({
+  character,
+  shot,
+  chatOpen = true,
+}: {
+  character: Character;
+  shot: "idle" | "listening" | "talking";
+  chatOpen?: boolean;
+}) {
   const levelRef = { current: shot === "talking" ? 0.72 : shot === "listening" ? 0.4 : 0.12 };
   const phase: Phase = shot === "talking" ? "speaking" : shot === "listening" ? "listening" : "idle";
   const messages: ChatLine[] =
@@ -179,9 +186,11 @@ export function ShotStation({ character, shot }: { character: Character; shot: "
       lineSpeaking={shot === "talking"}
       micState={shot === "listening" ? "capturing" : shot === "talking" ? "live" : "live"}
       inputLevel={levelRef.current}
-      voiceNote="xAI speech · sirius"
-      bot={{ id: "popp-bot", name: "Popp bot", wakePhrase: "Popp bot", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "sirius", xaiSpeed: 1.18, useSpeechTags: true, offlinePitch: 0.9, offlineRate: 1.05, offlineVoiceHints: [] } }}
+      voiceNote="xAI Rex, or a calm offline voice"
+      chatOpen={chatOpen}
+      bot={{ id: "popp-bot", name: "Popp Bot", wakePhrase: "Popp Bot", aliases: [], wakeThreshold: 0.84, chatUrl: "", accent: character.accent, accentSecondary: character.accentSecondary, voice: { xaiVoiceId: "rex", xaiSpeed: 0.96, useSpeechTags: false, offlinePitch: 0.94, offlineRate: 0.96, offlineVoiceHints: [] } }}
       avatarSrc={leaderAvatar}
+      callLabel={shot === "listening" ? "Listening" : shot === "talking" ? "Speaking" : "Idle"}
       exchange={
         shot === "talking"
           ? { raw: "uh what's still open today", cleaned: "What's still open today?" }
@@ -217,7 +226,8 @@ function DeskView({
   avatarSrc,
   exchange,
   fullscreen,
-  callLabel = "Idle — say a name",
+  callLabel = "Idle",
+  statusHint = 'Say "Hey Popp Bot"',
   onSwitch,
   onHangUp,
   onMessage,
@@ -228,8 +238,8 @@ function DeskView({
   inputLevel = 0,
   hint = null,
   hangupIn = null,
-  showComposer = true,
-  onHalf,
+  chatOpen = true,
+  onChatOpen,
   onToggleMute,
   onSubmit,
   onStop,
@@ -254,6 +264,7 @@ function DeskView({
   exchange: { raw: string; cleaned: string } | null;
   fullscreen: boolean;
   callLabel?: string;
+  statusHint?: string;
   onSwitch?: () => void;
   onHangUp?: () => void;
   onMessage?: () => void;
@@ -264,8 +275,8 @@ function DeskView({
   inputLevel?: number;
   hint?: string | null;
   hangupIn?: number | null;
-  showComposer?: boolean;
-  onHalf?: () => void;
+  chatOpen?: boolean;
+  onChatOpen?: (open: boolean) => void;
   onToggleMute: () => void;
   onSubmit: (text: string) => void;
   onStop: () => void;
@@ -274,6 +285,12 @@ function DeskView({
   onWindow: (action: "minimize" | "close" | "fullscreen") => void;
 }) {
   const [text, setText] = useState("");
+  const [chatVisible, setChatVisible] = useState(chatOpen);
+  useEffect(() => setChatVisible(chatOpen), [chatOpen]);
+  const setChat = (open: boolean) => {
+    setChatVisible(open);
+    onChatOpen?.(open);
+  };
   const busy = phase === "thinking" || phase === "speaking" || phase === "transcribing";
   const send = () => {
     const value = text.trim();
@@ -289,11 +306,14 @@ function DeskView({
     >
       <div className="horizon" />
       <header className="relative z-10 flex items-center justify-between gap-3 px-4 py-4 sm:px-8">
-        <div>
-          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Grok Bot UI</p>
-          <p className="text-xs text-white/45">Personal station</p>
+        <div className="brand-block">
+          <p className="text-[11px] tracking-[0.28em] text-[var(--accent)] uppercase">Grok Bot UI</p>
+          <p className="mt-1 text-xs text-white/55">Personal station</p>
           <p className="call-state" data-testid="call-state">
             {callLabel}
+          </p>
+          <p className="status-hint" data-testid="status-hint">
+            {statusHint}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -326,11 +346,6 @@ function DeskView({
           <Button variant="ghost" data-testid="minimize" onClick={() => onWindow("minimize")}>
             Minimize
           </Button>
-          {onHalf ? (
-            <Button variant="ghost" data-testid="half-screen" onClick={onHalf}>
-              Half screen
-            </Button>
-          ) : null}
           <Button variant="ghost" size="icon" onClick={onOpenSettings} aria-label="Settings">
             <SettingsIcon className="h-5 w-5" />
           </Button>
@@ -356,45 +371,93 @@ function DeskView({
         </div>
       ) : null}
 
-      <section className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 pt-2 pb-6">
-        <p className="text-[11px] tracking-[0.38em] text-white/45 uppercase">{character.tagline}</p>
-        <h1 className="font-display mt-2 text-center text-4xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
-        <div className="mt-2 grid w-full flex-1 grid-cols-1 items-center gap-6 lg:grid-cols-[minmax(260px,440px)_minmax(0,1fr)]">
-          <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} />
-        <div className="mic-viz" data-testid="mic-viz" data-state={micState}>
-          <span>{micLabel(micState, onCall ? bot.name : "")}</span>
-          {micState === "jamie" || micState === "live" ? (
-            <span className="mic-bars" aria-hidden>
-              {[0, 1, 2, 3, 4].map((bar) => (
-                <span key={bar} style={{ height: `${Math.max(3, Math.min(16, 4 + inputLevel * 18 * ((bar + 1) / 5)))}px` }} />
-              ))}
-            </span>
-          ) : null}
-        </div>
-          <div className="glass flex h-[min(52dvh,560px)] min-h-[240px] min-w-0 flex-col overflow-hidden rounded-3xl">
-            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
-              <p className="text-xs tracking-[0.22em] text-white/50 uppercase">{bot.name}</p>
+      <section className="desk-stage relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col items-center px-4 pt-2 pb-6">
+        <p className="text-[11px] tracking-[0.32em] text-white/45 uppercase">{character.tagline}</p>
+        <h1 className="font-display mt-3 text-center text-5xl leading-none text-[#f4f7fb] sm:text-6xl">{bot.name}</h1>
+        <div className="mt-8 flex w-full flex-col items-center">
+          <AvatarStage name={bot.name} src={avatarSrc} botId={bot.id} phase={phase} onCall={onCall} lineSpeaking={lineSpeaking} levelRef={levelRef} accent={bot.accent || character.accent} hangupIn={hangupIn} showName={false} />
+          <div className="mic-viz mic-viz-centered" data-testid="mic-viz" data-state={micState}>
+            <span>{micLabel(micState, onCall ? bot.name : "")}</span>
+            {micState === "jamie" || micState === "live" ? (
+              <span className="mic-bars" aria-hidden>
+                {[0, 1, 2, 3, 4].map((bar) => (
+                  <span key={bar} style={{ height: `${Math.max(3, Math.min(16, 4 + inputLevel * 18 * ((bar + 1) / 5)))}px` }} />
+                ))}
+              </span>
+            ) : null}
+          </div>
+          {chatVisible ? (
+            <div className="reply-panel glass mt-6 flex w-full max-w-xl flex-col overflow-hidden rounded-3xl" data-testid="chat-panel">
+              <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+                <p className="text-[10px] tracking-[0.22em] text-white/55 uppercase">Chat</p>
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="ghost" size="sm" onClick={() => void getBridge().openGrokBot()}>
+                    Open Grok Bot
+                  </Button>
+                  <Button type="button" variant="quiet" size="icon" aria-label="Hide chat" data-testid="hide-chat" onClick={() => setChat(false)}>
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+              {hint ? (
+                <p className="border-b border-white/10 px-4 py-3 text-sm text-white/80" data-testid="call-hint">
+                  {hint}
+                </p>
+              ) : null}
+              {exchange ? (
+                <div data-testid="exchange" className="space-y-1 border-b border-white/10 px-4 py-3 text-sm">
+                  <p className="text-white/50">
+                    Heard <span className="text-white/85">{exchange.raw}</span>
+                  </p>
+                  <p className="text-white/50">
+                    Sending <span className="text-white">{exchange.cleaned}</span>
+                  </p>
+                </div>
+              ) : null}
+              <ShotChat messages={messages} draft={draft} phase={phase} name={bot.name} />
+              <form
+                className="flex items-end gap-2 border-t border-white/10 p-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (busy) onStop();
+                  else send();
+                }}
+              >
+                <Textarea
+                  value={text}
+                  rows={1}
+                  placeholder={muted ? "The room is muted. Type anyway." : "Type to Popp Bot"}
+                  aria-label="Message Popp Bot"
+                  data-testid="composer"
+                  onChange={(event) => setText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      if (!busy) send();
+                    }
+                  }}
+                />
+                {busy ? (
+                  <Button type="button" variant="ghost" size="icon" onClick={onStop} aria-label="Stop">
+                    <Square className="h-4 w-4" />
+                  </Button>
+                ) : (
+                  <Button type="submit" size="icon" aria-label="Send" data-testid="send">
+                    <Send className="h-4 w-4" />
+                  </Button>
+                )}
+              </form>
+            </div>
+          ) : (
+            <div className="mt-6 flex items-center gap-2">
+              <Button type="button" variant="ghost" data-testid="show-chat" onClick={() => setChat(true)}>
+                Show chat
+              </Button>
               <Button type="button" variant="ghost" size="sm" onClick={() => void getBridge().openGrokBot()}>
                 Open Grok Bot
               </Button>
             </div>
-            {hint ? (
-              <p className="border-b border-white/10 px-4 py-3 text-sm text-white/80" data-testid="call-hint">
-                {hint}
-              </p>
-            ) : null}
-            {exchange ? (
-              <div data-testid="exchange" className="space-y-1 border-b border-white/10 px-4 py-3 text-sm">
-                <p className="text-white/50">
-                  Heard <span className="text-white/85">{exchange.raw}</span>
-                </p>
-                <p className="text-white/50">
-                  Sending <span className="text-white">{exchange.cleaned}</span>
-                </p>
-              </div>
-            ) : null}
-            <ShotChat messages={messages} draft={draft} phase={phase} name={bot.name} />
-          </div>
+          )}
         </div>
         <p className="min-h-7 text-lg text-white/80" aria-live="polite" data-testid="status">
           {STATUS[phase]}
@@ -409,40 +472,6 @@ function DeskView({
           </div>
         ) : null}
 
-        {showComposer ? (
-        <form
-            className="glass mt-4 flex w-full items-end gap-2 rounded-3xl p-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (busy) onStop();
-              else send();
-            }}
-          >
-            <Textarea
-              value={text}
-              rows={1}
-              placeholder={muted ? "The room is muted. Type anyway." : "Type a request"}
-              aria-label="Request"
-              data-testid="composer"
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  if (!busy) send();
-                }
-              }}
-            />
-            {busy ? (
-              <Button type="button" variant="ghost" size="icon" onClick={onStop} aria-label="Stop">
-                <Square className="h-4 w-4" />
-              </Button>
-            ) : (
-              <Button type="submit" size="icon" aria-label="Send" data-testid="send">
-                <Send className="h-4 w-4" />
-              </Button>
-            )}
-          </form>
-        ) : null}
         <p className="mt-4 text-center text-[11px] tracking-wide text-white/35">
           {voiceNote} · {sttNote}
         </p>
@@ -480,8 +509,8 @@ function ShotChat({
   return (
     <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4" data-testid="transcript">
       {messages.length === 0 && !draft ? (
-        <p className="px-2 py-8 text-center text-sm leading-6 text-white/50">
-          Say a name, or “transfer to Homer”. “end call”, “hang up”, “end the call”, “goodbye”, or “that's all” hangs up.
+        <p className="px-4 py-6 text-center text-sm leading-6 text-white/55">
+          Say "Hey Popp Bot" to start. Nothing here yet.
         </p>
       ) : null}
       {messages.map((message, index) => (

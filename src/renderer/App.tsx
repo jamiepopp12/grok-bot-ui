@@ -11,9 +11,10 @@ import { LiveStation, ShotStation } from "./components/Station";
 const bundled = parseCharacter(leaderJson, "popp-bot.json");
 
 export function App() {
-  const shot = new URLSearchParams(window.location.search).get("shot");
+  const params = new URLSearchParams(window.location.search);
+  const shot = params.get("shot");
   if (shot === "idle" || shot === "listening" || shot === "talking") {
-    return <ShotStation character={bundled} shot={shot} />;
+    return <ShotStation character={bundled} shot={shot} chatOpen={params.get("chat") !== "closed"} />;
   }
   return <Boot />;
 }

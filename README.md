@@ -1,8 +1,8 @@
 # Grok Bot UI
 
-A personal voice desk for Jamie Popp. Popp bot is the assistant in this window and answers with Grok. Saying a teammate's name, or a transfer phrase, announces the handoff, opens that bot's chat in the Grok Bot app, and presses Call. Ending the call tells that bot it is handing back, hangs up, and Popp bot says you are back. The overlay stays in its split-screen place.
+A personal voice desk for Jamie Popp. Popp Bot is the assistant in this window and answers with Grok. Saying a teammate's name, or a transfer phrase, announces the handoff, opens that bot's chat in the Grok Bot app, and presses Call. Ending the call tells that bot it is handing back, hangs up, and Popp Bot says you are back. The overlay stays in its split-screen place.
 
-This copy is for Jamie's machine. Supreme Leader is one of the Grok Bot agents you can transfer to. Popp bot is not that agent. The xAI key is typed in the app and stored on the PC. It is not in this repository.
+This copy is for Jamie's machine. Supreme Leader is one of the Grok Bot agents you can transfer to. Popp Bot is not that agent. The xAI key is typed in the app and stored on the PC. It is not in this repository.
 
 ## Rollback
 
@@ -18,7 +18,7 @@ Sign-in opens `grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8` i
 
 ## Saying a name
 
-A bare name works only as the first word: `Homer`, `Popp bot`, `Comic`. `Popp` by itself matches nobody.
+A bare name works only as the first word: `Homer`, `Popp Bot`, `Comic`. `Popp` by itself matches nobody.
 
 These prefixes work anywhere in the sentence. The name after them can be the wake phrase or an alias:
 

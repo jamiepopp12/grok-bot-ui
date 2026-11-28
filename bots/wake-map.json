@@ -2,8 +2,8 @@
   "bots": [
     {
       "id": "popp-bot",
-      "name": "Popp bot",
-      "wakePhrase": "Popp bot",
+      "name": "Popp Bot",
+      "wakePhrase": "Popp Bot",
       "aliases": [
         "pop bot",
         "Popbot",
@@ -16,16 +16,16 @@
       "accent": "#3ddcff",
       "accentSecondary": "#2f6bff",
       "voice": {
-        "xaiVoiceId": "sirius",
-        "xaiSpeed": 1.18,
-        "useSpeechTags": true,
-        "offlinePitch": 0.9,
-        "offlineRate": 1.05,
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 0.96,
+        "useSpeechTags": false,
+        "offlinePitch": 0.94,
+        "offlineRate": 0.96,
         "offlineVoiceHints": [
-          "Microsoft Ryan Online (Natural) - English (United Kingdom)",
-          "Microsoft Thomas Online (Natural)",
-          "Microsoft George - English (United Kingdom)",
-          "Microsoft Hazel"
+          "Microsoft Guy Online (Natural) - English (United States)",
+          "Microsoft Christopher Online (Natural) - English (United States)",
+          "Microsoft Ryan Online (Natural) - English (United States)",
+          "Microsoft David"
         ]
       }
     },
