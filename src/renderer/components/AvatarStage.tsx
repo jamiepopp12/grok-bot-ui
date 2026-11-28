@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Phase } from "../../core/types";
 import { POPP_BOT_ID } from "../../bots/handoff";
-import { avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, showThumbsUp, wavesActive } from "../avatar-pose";
+import { avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, wavesActive } from "../avatar-pose";
 import { PoppFigure } from "./PoppFigure";
 import type { Quip } from "../figure-motion";
 export function AvatarStage({
@@ -105,7 +105,6 @@ export function AvatarStage({
   const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const cue = listenCue(pose, reduced);
   const waves = wavesActive(pose, reduced);
-  const cheer = showThumbsUp({ onCall, lineSpeaking, phase, wake, success });
   const projected = projectionActive(pose);
 
   return (
@@ -140,12 +139,6 @@ export function AvatarStage({
           </span>
         ) : null}
         <span className={`listen-ring${cue.ring ? " on" : ""}`} />
-        {cheer ? (
-          <span className="thumbs-up" data-testid="thumbs-up" aria-hidden>
-            <span className="thumb-up" />
-            <span className="thumb-palm" />
-          </span>
-        ) : null}
         {pose === "wander" ? <span className="home-ring" aria-hidden /> : null}
         {hangupIn ? (
           <div className="hangup-ring" data-testid="hangup-ring" aria-hidden>

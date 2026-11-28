@@ -28,12 +28,13 @@ export interface Joints {
   eyes: number;
 }
 
+/** Zero arm angles match the photographed hands-on-hips rest. Poses are deltas from that. */
 const REST: Joints = {
   head: 0,
-  lua: 8,
-  lla: 6,
-  rua: -8,
-  rla: -6,
+  lua: 0,
+  lla: 0,
+  rua: 0,
+  rla: 0,
   tx: 0,
   ty: 0,
   squash: 1,
@@ -43,16 +44,16 @@ const REST: Joints = {
 
 const POSES: Record<FigurePose, Joints> = {
   idle: REST,
-  listen: { ...REST, head: -16, lua: 14, rua: -12 },
-  think: { ...REST, head: -10, lua: -36, lla: -78, ty: 2 },
-  speak: { ...REST, head: -4, lua: 28, lla: -24, rua: -34, rla: 18, mouth: 0.75 },
-  salute: { ...REST, head: -6, rua: -148, rla: -28, squash: 0.96 },
-  laugh: { ...REST, head: 14, lua: 46, rua: -46, ty: -6, squash: 0.88, mouth: 1 },
-  wave: { ...REST, head: -8, rua: -158, rla: -8, ty: -4, squash: 0.94 },
-  thumbsup: { ...REST, head: -4, rua: -78, rla: -88, squash: 0.97 },
-  shrug: { ...REST, head: 6, lua: -24, lla: -36, rua: 24, rla: 36, ty: -3 },
-  sleep: { ...REST, head: 26, ty: 4, eyes: 1, lua: 18, rua: -18 },
-  bored: { ...REST, head: 4, tx: 0 },
+  listen: { ...REST, head: -14 },
+  think: { ...REST, head: -8, lua: 96, ty: 2 },
+  speak: { ...REST, head: -4, lua: 8, rua: -8, mouth: 0.8 },
+  salute: { ...REST, head: -6, rua: -78, squash: 0.97 },
+  laugh: { ...REST, head: 10, lua: 88, rua: -88, ty: -5, squash: 0.92, mouth: 1 },
+  wave: { ...REST, head: -8, rua: -108, ty: -3, squash: 0.96 },
+  thumbsup: { ...REST, head: -4, rua: -92, squash: 0.97 },
+  shrug: { ...REST, head: 8, lua: 26, rua: -26, ty: -3 },
+  sleep: { ...REST, head: 22, ty: 3, eyes: 1 },
+  bored: { ...REST, head: 2, ty: -10 },
 };
 
 export function poseTargets(pose: FigurePose): Joints {

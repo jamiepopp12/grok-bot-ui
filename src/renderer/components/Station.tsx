@@ -120,7 +120,7 @@ export function ShotStation({
   chatOpen = true,
 }: {
   character: Character;
-  shot: "idle" | "listening" | "talking" | "thinking" | "wave" | "laugh" | "salute" | "sleep";
+  shot: "idle" | "listening" | "talking" | "thinking" | "wave" | "laugh" | "salute" | "sleep" | "fly";
   chatOpen?: boolean;
 }) {
   const levelRef = { current: shot === "talking" ? 0.72 : shot === "listening" ? 0.4 : 0.12 };

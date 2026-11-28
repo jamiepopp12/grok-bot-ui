@@ -1,6 +1,10 @@
 import { useEffect, useRef } from "react";
 import type { Phase } from "../../core/types";
 import { IDLE_WANDER_AFTER_MS, WANDER_MS } from "../avatar-pose";
+import bodyUrl from "../../../assets/characters/popp-bot/parts/body.png";
+import headUrl from "../../../assets/characters/popp-bot/parts/head.png";
+import armLUrl from "../../../assets/characters/popp-bot/parts/arm-l.png";
+import armRUrl from "../../../assets/characters/popp-bot/parts/arm-r.png";
 import {
   boredOffset,
   dampJoints,
@@ -11,6 +15,32 @@ import {
   type Joints,
   type Quip,
 } from "../figure-motion";
+
+const SOURCE_W = 446;
+const SOURCE_H = 1005;
+const SCALE = 162 / SOURCE_H;
+const OX = 120 - (SOURCE_W * SCALE) / 2;
+const OY = 16;
+
+const LEFT_SHOULDER = { x: 152, y: 252 };
+const RIGHT_SHOULDER = { x: 296, y: 252 };
+const NECK = { x: 223, y: 218 };
+const CHEST = { x: 223, y: 390 };
+
+type FaceName = "happy" | "laugh" | "wink" | "think" | "sleep" | "talk";
+
+function faceFor(pose: FigurePose): FaceName {
+  if (pose === "laugh") return "laugh";
+  if (pose === "thumbsup") return "wink";
+  if (pose === "think") return "think";
+  if (pose === "sleep") return "sleep";
+  if (pose === "speak") return "talk";
+  return "happy";
+}
+
+function around(x: number, y: number, angle: number): string {
+  return `translate(${x} ${y}) rotate(${angle.toFixed(2)}) translate(${-x} ${-y})`;
+}
 
 export function PoppFigure({
   phase,
@@ -35,18 +65,20 @@ export function PoppFigure({
   const head = useRef<SVGGElement>(null);
   const torso = useRef<SVGGElement>(null);
   const lua = useRef<SVGGElement>(null);
-  const lla = useRef<SVGGElement>(null);
   const rua = useRef<SVGGElement>(null);
-  const rla = useRef<SVGGElement>(null);
-  const mouth = useRef<SVGPathElement>(null);
-  const eyeL = useRef<SVGEllipseElement>(null);
-  const eyeR = useRef<SVGEllipseElement>(null);
-  const wink = useRef<SVGPathElement>(null);
-  const zzz = useRef<SVGTextElement>(null);
-  const thumb = useRef<SVGGElement>(null);
   const flames = useRef<SVGGElement>(null);
-  const reactor = useRef<SVGCircleElement>(null);
-  const visorGlow = useRef<SVGPathElement>(null);
+  const reactor = useRef<SVGEllipseElement>(null);
+  const visorGlow = useRef<SVGEllipseElement>(null);
+  const mouth = useRef<SVGPathElement>(null);
+  const faces = useRef<Record<FaceName, SVGGElement | null>>({
+    happy: null,
+    laugh: null,
+    wink: null,
+    think: null,
+    sleep: null,
+    talk: null,
+  });
+  const zzz = useRef<SVGTextElement>(null);
   const joints = useRef<Joints>(poseTargets("idle"));
   const bored = useRef(false);
   const boredStarted = useRef(0);
@@ -55,6 +87,7 @@ export function PoppFigure({
     let raf = 0;
     let last = performance.now();
     let idleFor = 0;
+    const forceFly = new URLSearchParams(window.location.search).get("shot") === "fly";
     const draw = (now: number) => {
       const dt = Math.min(48, now - last);
       last = now;
@@ -67,13 +100,16 @@ export function PoppFigure({
         quip,
         bored: bored.current,
       });
-      if (pose === "idle" && !reduced) idleFor += dt;
+      if (forceFly) {
+        bored.current = true;
+        boredStarted.current = now - WANDER_MS * 0.5;
+      } else if (pose === "idle" && !reduced) idleFor += dt;
       else if (pose !== "bored") idleFor = 0;
       if (!bored.current && idleFor > IDLE_WANDER_AFTER_MS) {
         bored.current = true;
         boredStarted.current = now;
       }
-      if (bored.current && now - boredStarted.current > WANDER_MS) {
+      if (!forceFly && bored.current && now - boredStarted.current > WANDER_MS) {
         bored.current = false;
         idleFor = 0;
       }
@@ -82,63 +118,62 @@ export function PoppFigure({
       const progress = bored.current ? (now - boredStarted.current) / WANDER_MS : 0;
       if (live === "bored") {
         target.tx = reduced ? 0 : boredOffset(progress);
-        target.ty = reduced ? 0 : -Math.sin(progress * Math.PI) * 18;
-        target.lua = -30;
-        target.rua = 30;
+        target.ty = reduced ? 0 : -Math.sin(progress * Math.PI) * 22;
       }
       joints.current = dampJoints(joints.current, target, reduced ? 0 : dt, reduced);
       const motion = secondaryMotion(now, live, levelRef.current, reduced);
       const j = joints.current;
-      const squash = j.squash + (live === "laugh" ? Math.sin(now / 120) * 0.05 : 0);
-      const hover = live === "bored" ? 0 : Math.sin(now / 900) * (reduced ? 0 : 1.2);
+      const squash = j.squash + (live === "laugh" ? Math.sin(now / 120) * 0.06 : 0);
+      const hover = live === "bored" ? 0 : Math.sin(now / 900) * (reduced ? 0 : 1.4);
       figure.current?.setAttribute("transform", `translate(${j.tx.toFixed(2)} ${(j.ty + hover).toFixed(2)})`);
       torso.current?.setAttribute(
         "transform",
-        `translate(120 128) scale(${(1 + (1 - squash) * 0.45).toFixed(3)} ${(squash + motion.breath).toFixed(3)}) translate(-120 -128)`,
+        `translate(${CHEST.x} ${CHEST.y}) scale(1 ${(squash + motion.breath).toFixed(3)}) translate(${-CHEST.x} ${-CHEST.y})`,
       );
-      head.current?.setAttribute("transform", `rotate(${(j.head + motion.look).toFixed(2)} 120 78)`);
-      lua.current?.setAttribute("transform", `translate(98 112) rotate(${(j.lua - motion.gesture).toFixed(2)})`);
-      lla.current?.setAttribute("transform", `translate(0 22) rotate(${j.lla.toFixed(2)})`);
-      rua.current?.setAttribute("transform", `translate(142 112) rotate(${(j.rua + motion.gesture + motion.wave).toFixed(2)})`);
-      rla.current?.setAttribute("transform", `translate(0 22) rotate(${(j.rla - motion.wave * 0.35).toFixed(2)})`);
-      const smile = live === "laugh" || live === "wave" || live === "thumbsup" || live === "salute";
-      const open = j.mouth + (live === "speak" ? Math.abs(Math.sin(now / 140)) * Math.max(0.4, levelRef.current) : 0);
-      mouth.current?.setAttribute("d", smile || open > 0.35
-        ? `M112 90 Q120 ${96 + open * 8} 128 90`
-        : "M114 91 H126");
-      const lookX = motion.look * 0.12;
-      eyeL.current?.setAttribute("cx", (112 + lookX).toFixed(2));
-      eyeR.current?.setAttribute("cx", (128 + lookX).toFixed(2));
-      wink.current?.setAttribute("opacity", live === "thumbsup" ? "1" : "0");
+      head.current?.setAttribute("transform", `rotate(${(j.head + motion.look).toFixed(2)} ${NECK.x} ${NECK.y})`);
+      lua.current?.setAttribute("transform", around(LEFT_SHOULDER.x, LEFT_SHOULDER.y, j.lua + j.lla * 0.25 - motion.gesture));
+      rua.current?.setAttribute(
+        "transform",
+        around(RIGHT_SHOULDER.x, RIGHT_SHOULDER.y, j.rua + j.rla * 0.25 + motion.gesture + motion.wave),
+      );
+      const shown = faceFor(live);
+      (Object.keys(faces.current) as FaceName[]).forEach((name) => {
+        faces.current[name]?.setAttribute("opacity", name === shown ? "1" : "0");
+      });
+      const open = 0.35 + Math.abs(Math.sin(now / 140)) * Math.max(0.35, levelRef.current);
+      const mouthY = 158 + open * 16;
+      mouth.current?.setAttribute("d", `M196 160 Q224 ${mouthY.toFixed(1)} 252 160`);
       zzz.current?.setAttribute("opacity", live === "sleep" ? "1" : "0");
-      thumb.current?.setAttribute("opacity", live === "thumbsup" ? "1" : "0");
-      flames.current?.setAttribute("opacity", live === "bored" ? (0.65 + Math.abs(Math.sin(now / 70)) * 0.35).toFixed(2) : "0");
-      const pulse = 0.35 + Math.sin(now / 520) * 0.12 + (live === "speak" ? 0.35 + levelRef.current * 0.25 : 0);
-      reactor.current?.setAttribute("opacity", reduced ? "0.55" : Math.min(1, pulse).toFixed(2));
-      visorGlow.current?.setAttribute("opacity", reduced ? "0.45" : (0.35 + Math.sin(now / 800) * 0.1 + (live === "speak" ? 0.25 : 0)).toFixed(2));
+      const flying = live === "bored" && !reduced;
+      flames.current?.setAttribute("opacity", flying ? (0.72 + Math.abs(Math.sin(now / 70)) * 0.28).toFixed(2) : "0");
+      const pulse = 0.28 + Math.sin(now / 520) * 0.1 + (live === "speak" ? 0.38 + levelRef.current * 0.22 : 0);
+      reactor.current?.setAttribute("opacity", reduced ? "0.4" : Math.min(0.95, pulse).toFixed(2));
+      visorGlow.current?.setAttribute(
+        "opacity",
+        reduced ? "0.4" : (0.35 + Math.sin(now / 800) * 0.12 + (live === "speak" ? 0.28 : 0)).toFixed(2),
+      );
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
   }, [asleep, levelRef, lineSpeaking, onCall, phase, quip, reduced, wake]);
 
+  const setFace = (name: FaceName) => (node: SVGGElement | null) => {
+    faces.current[name] = node;
+  };
+
   return (
     <svg className="popp-figure" viewBox="0 0 240 240" data-testid="popp-figure" aria-hidden>
       <defs>
-        <linearGradient id="chrome" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#d7e7f6" />
-          <stop offset="0.45" stopColor="#6f97c4" />
-          <stop offset="1" stopColor="#1d3e68" />
-        </linearGradient>
-        <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#8eb4dc" />
-          <stop offset="0.5" stopColor="#3d6ea8" />
-          <stop offset="1" stopColor="#1a3a66" />
-        </linearGradient>
-        <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#ffe7a3" />
-          <stop offset="0.5" stopColor="#e2b34a" />
-          <stop offset="1" stopColor="#a87422" />
+        <radialGradient id="popp-core" cx="50%" cy="50%" r="50%">
+          <stop offset="0" stopColor="#e9fbff" stopOpacity="0.95" />
+          <stop offset="0.45" stopColor="#3ee0ff" stopOpacity="0.55" />
+          <stop offset="1" stopColor="#3ee0ff" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id="popp-flame" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0" stopColor="#ff9a3c" stopOpacity="0" />
+          <stop offset="0.45" stopColor="#ffd27a" />
+          <stop offset="1" stopColor="#7ee7ff" />
         </linearGradient>
       </defs>
       <g className="popp-ring">
@@ -150,62 +185,63 @@ export function PoppFigure({
         </text>
       </g>
       <g ref={figure}>
-        <g ref={flames} opacity="0">
-          <ellipse cx="104" cy="188" rx="6" ry="10" fill="#ffb347" opacity="0.9" />
-          <ellipse cx="136" cy="188" rx="6" ry="10" fill="#7ee7ff" opacity="0.8" />
-        </g>
-        <g>
-          <path d="M104 150 l-8 18 6 8 10-16z" fill="url(#plate)" stroke="#10243f" strokeWidth="1.4" />
-          <circle cx="102" cy="166" r="4" fill="url(#gold)" stroke="#10243f" strokeWidth="1" />
-          <path d="M136 150 l8 18 -6 8 -10-16z" fill="url(#plate)" stroke="#10243f" strokeWidth="1.4" />
-          <circle cx="138" cy="166" r="4" fill="url(#gold)" stroke="#10243f" strokeWidth="1" />
-          <path d="M98 176 h12 v8 h-14z" fill="#f7fbff" stroke="#10243f" strokeWidth="1.2" />
-          <path d="M130 176 h12 v8 h-14z" fill="#f7fbff" stroke="#10243f" strokeWidth="1.2" />
-        </g>
-        <g ref={lua}>
-          <rect x="-7" y="0" width="14" height="20" rx="6" fill="url(#plate)" stroke="#10243f" strokeWidth="1.3" />
-          <circle cx="0" cy="0" r="5" fill="url(#gold)" stroke="#10243f" strokeWidth="1" />
-          <g ref={lla}>
-            <rect x="-6" y="0" width="12" height="16" rx="5" fill="#f4f8fc" stroke="#10243f" strokeWidth="1.2" />
-            <circle cx="0" cy="0" r="4" fill="url(#gold)" stroke="#10243f" strokeWidth="1" />
+        <g transform={`translate(${OX} ${OY}) scale(${SCALE})`}>
+          <g ref={flames} opacity="0">
+            <ellipse cx="112" cy="955" rx="28" ry="46" fill="url(#popp-flame)" />
+            <ellipse cx="318" cy="962" rx="28" ry="46" fill="url(#popp-flame)" />
+            <ellipse cx="112" cy="930" rx="14" ry="22" fill="#fff6d8" />
+            <ellipse cx="318" cy="936" rx="14" ry="22" fill="#e7fbff" />
           </g>
-        </g>
-        <g ref={rua}>
-          <rect x="-7" y="0" width="14" height="20" rx="6" fill="url(#plate)" stroke="#10243f" strokeWidth="1.3" />
-          <circle cx="0" cy="0" r="5" fill="url(#gold)" stroke="#10243f" strokeWidth="1" />
-          <g ref={rla}>
-            <rect x="-6" y="0" width="12" height="16" rx="5" fill="#f4f8fc" stroke="#10243f" strokeWidth="1.2" />
-            <circle cx="0" cy="0" r="4" fill="url(#gold)" stroke="#10243f" strokeWidth="1" />
-            <g ref={thumb}>
-              <rect x="2" y="-2" width="5" height="12" rx="2.5" fill="#f7fbff" stroke="#10243f" strokeWidth="1" />
+          <g ref={torso}>
+            <image href={bodyUrl} x="0" y="0" width={SOURCE_W} height={SOURCE_H} />
+            <ellipse ref={reactor} cx="214" cy="338" rx="52" ry="46" fill="url(#popp-core)" opacity="0.45" />
+          <g ref={lua}>
+            <image href={armLUrl} x="0" y="0" width={SOURCE_W} height={SOURCE_H} />
+          </g>
+          <g ref={rua}>
+            <image href={armRUrl} x="0" y="0" width={SOURCE_W} height={SOURCE_H} />
+          </g>
+          <g ref={head}>
+            <image href={headUrl} x="0" y="0" width={SOURCE_W} height={SOURCE_H} />
+            <ellipse ref={visorGlow} cx="224" cy="142" rx="60" ry="52" fill="none" stroke="#7ee7ff" strokeWidth="3" opacity="0.4" />
+            <g ref={setFace("happy")} stroke="#5ef0ff" strokeWidth="8" fill="none" strokeLinecap="round">
+              <path d="M190 128 Q206 108 222 128" />
+              <path d="M230 128 Q246 108 262 128" />
+              <path d="M198 162 Q224 182 250 162" />
             </g>
+            <g ref={setFace("laugh")} opacity="0" stroke="#5ef0ff" strokeWidth="8" fill="none" strokeLinecap="round">
+              <path d="M188 124 Q206 112 222 130" />
+              <path d="M230 130 Q246 112 264 124" />
+              <path d="M192 158 Q224 196 256 158" strokeWidth="7" />
+              <path d="M200 164 Q224 184 248 164" stroke="#0a1424" strokeWidth="5" />
+            </g>
+            <g ref={setFace("wink")} opacity="0" stroke="#5ef0ff" strokeWidth="8" fill="none" strokeLinecap="round">
+              <path d="M192 126 Q206 120 220 128" />
+              <path d="M230 128 Q246 108 262 128" />
+              <path d="M198 162 Q224 180 250 162" />
+            </g>
+            <g ref={setFace("think")} opacity="0" stroke="#5ef0ff" strokeWidth="7" fill="none" strokeLinecap="round">
+              <path d="M194 118 Q208 108 220 120" />
+              <path d="M232 118 Q246 108 260 120" />
+              <path d="M214 166 H234" />
+            </g>
+            <g ref={setFace("sleep")} opacity="0" stroke="#5ef0ff" strokeWidth="7" fill="none" strokeLinecap="round">
+              <path d="M192 128 H220" />
+              <path d="M232 128 H260" />
+              <path d="M208 166 Q224 174 240 166" />
+            </g>
+            <g ref={setFace("talk")} opacity="0" stroke="#5ef0ff" strokeWidth="8" fill="none" strokeLinecap="round">
+              <path d="M190 128 Q206 108 222 128" />
+              <path d="M230 128 Q246 108 262 128" />
+              <path ref={mouth} d="M196 160 Q224 176 252 160" />
+            </g>
+            <text ref={zzz} x="300" y="78" fill="#e2b34a" fontSize="64" fontWeight="700" opacity="0" fontFamily="Outfit, sans-serif">
+              z z
+            </text>
           </g>
-        </g>
-        <g ref={torso}>
-          <path d="M100 108 h40 v36 a10 10 0 0 1-10 10 h-20 a10 10 0 0 1-10-10z" fill="url(#chrome)" stroke="#10243f" strokeWidth="1.6" />
-          <path d="M108 116 h24" stroke="#d7e7f6" strokeWidth="1.2" opacity="0.8" />
-          <path d="M104 128 h32" stroke="#10243f" strokeWidth="1" opacity="0.35" />
-          <circle ref={reactor} cx="120" cy="126" r="11" fill="#7ee7ff" opacity="0.5" />
-          <path d="M114 118 h12 l-6 14z" fill="url(#gold)" stroke="#10243f" strokeWidth="1" />
-          <text x="120" y="128" textAnchor="middle" fill="#10243f" fontSize="8" fontWeight="700">P</text>
-        </g>
-        <g ref={head}>
-          <rect x="100" y="58" width="40" height="40" rx="16" fill="#f7fbff" stroke="#10243f" strokeWidth="1.6" />
-          <circle cx="102" cy="78" r="6" fill="url(#gold)" stroke="#10243f" strokeWidth="1" />
-          <circle cx="138" cy="78" r="6" fill="url(#gold)" stroke="#10243f" strokeWidth="1" />
-          <rect x="117" y="46" width="6" height="14" rx="3" fill="#d7e2ee" stroke="#10243f" strokeWidth="1" />
-          <circle cx="120" cy="44" r="4.5" fill="url(#gold)" stroke="#10243f" strokeWidth="1" />
-          <path d="M106 70 h28 a12 12 0 0 1 0 20 h-28 a12 12 0 0 1 0-20z" fill="#0e1c30" />
-          <path ref={visorGlow} d="M108 72 h24" stroke="#7ee7ff" strokeWidth="1.6" opacity="0.5" />
-          <ellipse ref={eyeL} cx="112" cy="80" rx="3.4" ry="4" fill="#3ee0ff" />
-          <ellipse ref={eyeR} cx="128" cy="80" rx="3.4" ry="4" fill="#3ee0ff" />
-          <path ref={wink} d="M108 80 q4 -5 9 0" fill="none" stroke="#3ee0ff" strokeWidth="1.6" opacity="0" />
-          <path ref={mouth} d="M114 91 H126" fill="none" stroke="#7ee7ff" strokeWidth="1.8" strokeLinecap="round" />
+          </g>
         </g>
       </g>
-      <text ref={zzz} x="162" y="62" fill="#e2b34a" fontSize="14" fontWeight="700" opacity="0">
-        z z
-      </text>
     </svg>
   );
 }
