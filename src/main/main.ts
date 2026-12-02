@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray } from "electron";
 import { collectJsonEntries, loadRegistry } from "../core/characters";
 import { testElevenKey } from "../core/elevenlabs";
 import { synthesizeEleven } from "../core/elevenlabs";
@@ -28,6 +28,10 @@ import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
 import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, shouldReplacePersona, withBye } from "./persona-migrate";
+import { secretaryChrome } from "../secretary/chrome";
+import { driveCall, parseActions } from "../secretary/drive";
+import { migrateSilenceDefault } from "../secretary/silence";
+import { createHostPort, UiaHost } from "./uia-host";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
 
 const vault = new SecretVault();
@@ -40,6 +44,7 @@ let sidecarReady = false;
 let sidecarDevice = "none";
 let sidecarQueue: Promise<unknown> = Promise.resolve();
 let pythonBin = "";
+const uiaHost = new UiaHost(() => resource("windows", "uia-host.ps1"), log);
 
 app.setName("Grok Bot UI");
 app.setAppUserModelId("com.jamiepopp.grokui");
@@ -78,6 +83,8 @@ function readSettings(): Settings {
       listenWindowExtended?: unknown;
       listenForced60?: unknown;
       transferPhrases?: unknown;
+      silenceSeconds?: unknown;
+      silenceDefault60?: unknown;
     };
     let migrated = raw;
     let changed = false;
@@ -98,6 +105,15 @@ function readSettings(): Settings {
     const release = migrateRelease1016(migrated as { listenSeconds?: unknown; listenForced60?: unknown });
     if (release.changed) {
       migrated = { ...migrated, listenSeconds: release.listenSeconds, listenForced60: true };
+      changed = true;
+    }
+    const silence = migrateSilenceDefault(migrated);
+    if (silence.changed) {
+      migrated = {
+        ...migrated,
+        ...(silence.silenceSeconds !== undefined ? { silenceSeconds: silence.silenceSeconds } : {}),
+        silenceDefault60: true,
+      };
       changed = true;
     }
     if (raw.listenSeconds === undefined) changed = true;
@@ -169,16 +185,54 @@ function listCharacters() {
   return loadRegistry(collectJsonEntries(files));
 }
 
+function applyOverlayLayout(mode: "character" | "panel"): void {
+  if (!win) return;
+  const area = screen.getPrimaryDisplay().workArea;
+  if (mode === "panel") {
+    const width = Math.min(960, area.width);
+    const height = Math.min(760, area.height);
+    win.setBounds({
+      x: area.x + Math.round((area.width - width) / 2),
+      y: area.y + Math.round((area.height - height) / 2),
+      width,
+      height,
+    });
+    return;
+  }
+  const width = 420;
+  const height = 640;
+  win.setBounds({
+    x: area.x + area.width - width - 24,
+    y: area.y + area.height - height - 24,
+    width,
+    height,
+  });
+}
+
+function openSettingsFromTray(): void {
+  if (!win) return;
+  win.setIgnoreMouseEvents(false);
+  applyOverlayLayout("panel");
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+  win.webContents.send("tray-settings");
+}
+
 function createWindow(): void {
+  const chrome = secretaryChrome();
   win = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 880,
-    minHeight: 640,
+    width: 960,
+    height: 760,
     show: false,
-    backgroundColor: "#05060a",
+    frame: chrome.frame,
+    transparent: chrome.transparent,
+    backgroundColor: "#00000000",
+    alwaysOnTop: chrome.alwaysOnTop,
+    hasShadow: false,
+    resizable: false,
     autoHideMenuBar: true,
-    title: "Grok Bot UI",
+    title: "Popp Bot",
     icon: path.join(app.getAppPath(), "build", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -189,13 +243,11 @@ function createWindow(): void {
       backgroundThrottling: false,
     },
   });
+  if (chrome.alwaysOnTop) win.setAlwaysOnTop(true, "screen-saver");
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.once("ready-to-show", () => {
-    const settings = readSettings();
-    if (settings.compactMode) applyCompact(true);
-    else {
-      win?.show();
-      win?.setFullScreen(true);
-    }
+    applyOverlayLayout("panel");
+    win?.show();
     ensureTray();
   });
   const dev = process.env.GROK_UI_DEV_SERVER;
@@ -309,9 +361,10 @@ function ensureTray(): void {
   const image = nativeImage.createFromPath(iconPath);
   if (image.isEmpty()) return;
   tray = new Tray(image.resize({ width: 16, height: 16 }));
-  tray.setToolTip("Grok Bot UI");
+  tray.setToolTip("Popp Bot");
   tray.setContextMenu(
     Menu.buildFromTemplate([
+      { label: "Settings", click: () => openSettingsFromTray() },
       { label: "Show", click: () => restoreOverlay() },
       { label: "Quit", click: () => app.quit() },
     ]),
@@ -1053,6 +1106,40 @@ function registerIpc(): void {
   ipcMain.on("chat-cancel", (_event, id: string) => chatJobs.get(id)?.abort());
   ipcMain.on("speak-cancel", (_event, id: string) => speakJobs.get(id)?.abort());
 
+  ipcMain.handle("secretary:poll", async () => {
+    try {
+      const snap = await uiaHost.request({ cmd: "snapshot" });
+      const audio = await uiaHost.request({ cmd: "audio" });
+      return {
+        ok: snap.ok || audio.ok,
+        startName: snap.startName ?? "",
+        hangupName: snap.hangupName ?? "",
+        connecting: snap.connecting === true,
+        renderPeak: audio.renderPeak ?? 0,
+        sessions: (audio.sessions ?? []).map((session) => ({ name: session.name, peak: session.peak, pid: session.pid })),
+      };
+    } catch (error) {
+      log(`secretary poll ${messageOf(error)}`);
+      return { ok: false, startName: "", hangupName: "", connecting: false, renderPeak: 0, sessions: [] };
+    }
+  });
+  ipcMain.handle("secretary:drive", async (_event, payload: unknown) => {
+    try {
+      return await driveCall(parseActions(payload), createHostPort(uiaHost));
+    } catch (error) {
+      log(`secretary drive ${messageOf(error)}`);
+      return { ok: false, clicks: [] as string[], error: "drive_failed" };
+    }
+  });
+  ipcMain.handle("overlay:interact", (_event, on: boolean) => {
+    if (!win) return;
+    if (on) win.setIgnoreMouseEvents(false);
+    else if (secretaryChrome().clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
+  });
+  ipcMain.handle("overlay:layout", (_event, mode: unknown) => {
+    applyOverlayLayout(mode === "character" ? "character" : "panel");
+  });
+
   ipcMain.handle(
     "speak",
     async (
@@ -1066,6 +1153,10 @@ function registerIpc(): void {
         pinnedVoice?: string;
       },
     ) => {
+      if (!secretaryChrome().speaks) {
+        log("speak skipped");
+        return { silent: true, provider: "none" };
+      }
       const controller = new AbortController();
       speakJobs.set(payload.id, controller);
       try {
@@ -1153,6 +1244,12 @@ if (gotLock) {
     registerIpc();
     createWindow();
     void probeSidecar();
+    uiaHost.start();
+    try {
+      globalShortcut.register("CommandOrControl+Shift+S", () => openSettingsFromTray());
+    } catch (error) {
+      log(`shortcut ${messageOf(error)}`);
+    }
     const settings = readSettings();
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.launchAtStartup });
     void setupUpdates({ packaged: app.isPackaged, log });
@@ -1161,5 +1258,11 @@ if (gotLock) {
 
 app.on("window-all-closed", () => {
   sidecar?.kill();
+  uiaHost.stop();
   app.quit();
+});
+
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+  uiaHost.stop();
 });

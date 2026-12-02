@@ -1,6 +1,24 @@
+# Popp Bot 2.0
+
+Popp Bot is a silent secretary on top of the Grok Bot desktop app. This window never speaks. Voice and conversation happen inside a Grok Bot voice call. The Grok Bot bot named PoppBot is the default voice.
+
+## How it works
+
+1. Say the wake word, "Popp Bot". The overlay brings the Grok Bot window forward, selects PoppBot in the sidebar, and presses **Start voice chat**.
+2. Popp Bot keeps listening on the microphone. A finished line goes to the xAI API with the key already saved in Settings, and the model returns an intent. The key is never shown in the window and never written to the log.
+3. "Transfer to Homer", or another transfer phrase, presses Hang up, selects that bot, starts a new voice chat, and switches the overlay to that bot's picture.
+4. When the microphone and the call audio have both been quiet for the silence setting (60 seconds by default) plus a 3 second grace, it presses Hang up and returns to the idle Popp Bot figure.
+5. The window is transparent, always on top, and click-through. The figure connects, listens, talks while call audio is playing, and idles. Ctrl+Shift+S, or the tray, opens Settings.
+
+The app's own speech, turn-taking, and the old after-call handback are off. Wake-word spotting and the voice-activity gate from the earlier desk are still what hear the room.
+
+## Rollback
+
+Quit Popp Bot and reinstall 1.0.21. The 2.0 installer upgrades the same per-user folder (`%LOCALAPPDATA%\Grok UI`) and keeps the xAI key. This repository's last published GitHub release before 2.0.0 is [v1.0.16](https://github.com/jamiepopp12/grok-bot-ui/releases/tag/v1.0.16). Use the 1.0.21 setup when that is the build on the PC.
+
 # Grok Bot UI
 
-A personal voice desk for Jamie Popp. Popp Bot is the assistant in this window and answers with Grok. Saying a teammate's name, or a transfer phrase, announces the handoff, opens that bot's chat in the Grok Bot app, and presses Call. Ending the call tells that bot it is handing back, hangs up, and Popp Bot says you are back. The overlay stays in its split-screen place.
+Earlier desks answered in this window. 2.0 does not. The notes below describe the 1.x install and the saved files.
 
 This copy is for Jamie's machine. Supreme Leader is one of the Grok Bot agents you can transfer to. Popp Bot is not that agent. The xAI key is typed in the app and stored on the PC. It is not in this repository.
 
@@ -18,7 +36,9 @@ Sign-in opens `grokbot://app/v1/agent?id=56454737-f1fe-4eeb-846f-de573520f8e8` i
 
 ## Saying a name
 
-A bare name works only as the first word: `Homer`, `Popp Bot`, `Comic`. `Popp` by itself matches nobody.
+In 2.0 these phrases only drive the Grok Bot call. The overlay does not say them out loud.
+
+A bare name works only as the first word: `Homer`, `Popp Bot`, `Comic`. `Popp` by itself matches nobody. A bare name during a live call is left for that bot. A transfer needs one of the prefixes.
 
 These prefixes work anywhere in the sentence. The name after them can be the wake phrase or an alias:
 
@@ -40,7 +60,7 @@ A hang-up is the whole sentence, not a word in the middle of talk:
 - goodbye
 - that's all
 
-`stop` and `end` by themselves do not hang up. Silence still does, after the number of seconds in Settings. Settings can edit both phrase lists. Switch opens the same transfer as the voice phrase, and Hang up is on the overlay. Neither one minimizes or moves the windows.
+`stop` and `end` by themselves do not hang up. Silence still does, after the number of seconds in Settings, and only when the microphone and the call audio are both quiet. Settings can edit both phrase lists.
 
 ## Roadmap
 

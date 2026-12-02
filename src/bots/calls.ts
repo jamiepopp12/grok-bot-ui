@@ -27,7 +27,7 @@ export function isHangupLine(transcript: string, phrases: string[] = DEFAULT_HAN
   return isStandaloneHangup(transcript, phrases);
 }
 
-function findTransfer(transcript: string, prefixes: string[]): DeskBot | null {
+export function findTransfer(transcript: string, prefixes: string[]): DeskBot | null {
   const words = speechWords(transcript);
   let i = 0;
   const leads = new Set(["hello", "hey", "hi", "hiya", "ok", "okay"]);

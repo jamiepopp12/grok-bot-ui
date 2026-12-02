@@ -36,7 +36,7 @@ describe("Popp Bot listen timeout", () => {
     expect(restarted.listenSeconds).toBe(90);
     expect(sessionAfterRestart().keepListening).toBe(false);
     expect(defaultSettings().listenSeconds).toBe(LISTEN_DEFAULT_SEC);
-    expect(defaultSettings().silenceSeconds).toBe(30);
+    expect(defaultSettings().silenceSeconds).toBe(60);
   });
 
   it("sleeps on the listen timer, not while keep-listening, and not from the call timer", () => {

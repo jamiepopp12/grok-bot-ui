@@ -97,14 +97,14 @@ export function SettingsDialog({
       >
         <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">Grok Bot UI</p>
         <DialogTitle className="mt-1">Settings</DialogTitle>
-        <DialogDescription>Popp Bot answers here. Other names transfer into Grok Bot.</DialogDescription>
+        <DialogDescription>Popp Bot 2.0 does not speak. It opens and transfers Grok Bot voice calls. Ctrl+Shift+S opens this window.</DialogDescription>
         <div className="mt-5 space-y-4">
           <section className="settings-panel flex items-center gap-4">
             <img src={poppAvatar} alt="" className="h-16 w-16 shrink-0 rounded-full object-cover object-top" />
             <div>
               <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Assistant</p>
               <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Popp Bot</h3>
-              <p className="setting-hint">Local Grok voice. Supreme Leader is a transfer, not this assistant.</p>
+              <p className="setting-hint">The overlay only listens. PoppBot in the Grok Bot app is the voice.</p>
             </div>
           </section>
 
@@ -283,7 +283,7 @@ export function SettingsDialog({
           </Panel>
 
           <Panel eyebrow="Calls" title="Transfers and hang-up">
-            <p className="setting-hint">A transfer phrase plus a bot name opens that Grok Bot call. A whole-line hang-up phrase returns to Popp Bot.</p>
+            <p className="setting-hint">A transfer phrase plus a bot name hangs up and starts that bot&apos;s voice chat. Silence hang-up waits this many seconds with no microphone speech and no call audio, then 3 more seconds.</p>
             <div>
               <div className="setting-row">
                 <Label htmlFor="silence">Silence hang-up</Label>
@@ -297,7 +297,7 @@ export function SettingsDialog({
                 step={5}
                 value={[draft.silenceSeconds]}
                 onValueChange={(value) => {
-                  const next = { ...draftRef.current, silenceSeconds: value[0] ?? 30 };
+                  const next = { ...draftRef.current, silenceSeconds: value[0] ?? 60 };
                   draftRef.current = next;
                   setDraft(next);
                 }}
@@ -354,7 +354,7 @@ export function SettingsDialog({
           </Panel>
 
           <Panel eyebrow="Keys" title="xAI">
-            <Field label="xAI API key" htmlFor="xai-key">
+            <Field label="xAI API key" htmlFor="xai-key" hint="Stored on this PC. The saved key is never shown.">
               <Input id="xai-key" type="password" autoComplete="off" value={xai} placeholder="Paste a new key to replace the saved one" onChange={(event) => setXai(event.target.value)} />
             </Field>
             <Field label="ElevenLabs key, optional" htmlFor="eleven-key">

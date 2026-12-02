@@ -13,5 +13,5 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["src/main", "src/core", "src/audio", "src/botdesk", "src/bots"]
+  "include": ["src/main", "src/core", "src/audio", "src/botdesk", "src/bots", "src/secretary"]
 }

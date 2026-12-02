@@ -800,3 +800,106 @@ html.is-hidden .popp-avatar .think-orbit {
   0% { opacity: 0.7; transform: scale(0.9); }
   100% { opacity: 0; transform: scale(calc(1.28 + var(--amp) * 0.16)); }
 }
+
+html[data-overlay="float"],
+html[data-overlay="float"] body,
+html[data-overlay="float"] #root {
+  background: transparent;
+}
+
+.secretary-panel {
+  min-height: 100vh;
+  background: #05060a;
+}
+
+.secretary {
+  display: flex;
+  min-height: 100vh;
+  align-items: flex-end;
+  justify-content: center;
+  background: transparent;
+  pointer-events: none;
+  color: #f4f7fb;
+}
+
+.secretary.is-interactive {
+  pointer-events: auto;
+  background: #05060a;
+}
+
+.secretary-stage {
+  display: flex;
+  width: min(100%, 320px);
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 18px;
+}
+
+.secretary-stage .popp-figure {
+  width: 280px;
+  height: 280px;
+}
+
+.secretary-name {
+  margin: 8px 0 0;
+  font-family: var(--font-display);
+  font-size: 28px;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.65);
+}
+
+.secretary-pose,
+.secretary-note {
+  margin: 4px 0 0;
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: white;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+
+.secretary-portrait {
+  width: 220px;
+  height: 220px;
+  object-fit: cover;
+  border-radius: 36px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+}
+
+.secretary-portrait.is-idle {
+  animation: secretary-float 4.8s ease-in-out infinite;
+}
+
+.secretary-portrait.is-listening {
+  animation: secretary-listen 1.6s ease-in-out infinite;
+}
+
+.secretary-portrait.is-talking {
+  animation: secretary-talk 0.28s ease-in-out infinite alternate;
+}
+
+.secretary-portrait.is-connecting {
+  animation: secretary-connect 0.9s ease-in-out infinite;
+}
+
+@keyframes secretary-float {
+  0%,
+  100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+@keyframes secretary-listen {
+  0%,
+  100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent); }
+}
+
+@keyframes secretary-talk {
+  from { transform: translateY(0) scale(1); }
+  to { transform: translateY(-4px) scale(1.035); }
+}
+
+@keyframes secretary-connect {
+  0%,
+  100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}

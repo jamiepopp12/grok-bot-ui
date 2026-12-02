@@ -107,8 +107,10 @@ export interface Settings {
   halfSide: "left" | "right" | "off";
   /** The chat under the avatar. Jamie can hide it; the choice is saved. */
   chatOpen: boolean;
-  /** Hang up a Grok Bot call after this many quiet seconds. 10 to 120. Not Popp Bot's listen window. */
+  /** Hang up a Grok Bot call after this many quiet seconds. 10 to 120. Default 60. Not Popp Bot's listen window. */
   silenceSeconds: number;
+  /** True after 2.0 moved a saved 30 second hang-up to the 60 second default once. */
+  silenceDefault60: boolean;
   /** Popp Bot returns to the wake word after this many quiet seconds. 0 means the listen timeout is off. */
   listenSeconds: number;
   /** True after the one-time move from the old 30 second default to 60. */

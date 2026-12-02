@@ -6,9 +6,9 @@ SetCompressorDictSize 32
 
 !include "MUI2.nsh"
 
-!define APPNAME "Grok Bot UI"
+!define APPNAME "Popp Bot"
 !define EXE "GrokBotUI.exe"
-!define VERSION "1.0.16"
+!define VERSION "2.0.0"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\GrokUI"
 
 Name "${APPNAME}"
@@ -19,9 +19,9 @@ InstallDir "$LOCALAPPDATA\Grok UI"
 !define MUI_UNICON "..\build\icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Install Grok Bot UI"
-!define MUI_WELCOMEPAGE_TEXT "Grok Bot UI V1 for Jamie Popp. This copy is not for redistribution.$\r$\n$\r$\nIt upgrades the existing install in place and keeps the saved xAI key."
+!define MUI_WELCOMEPAGE_TEXT "Popp Bot 2.0 for Jamie Popp. This copy is not for redistribution.$\r$\n$\r$\nIt is a silent overlay for Grok Bot voice calls. It upgrades the existing install in place and keeps the saved xAI key."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch Grok Bot UI"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Popp Bot"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -34,8 +34,10 @@ InstallDir "$LOCALAPPDATA\Grok UI"
 Section "Install"
   SetOutPath "$INSTDIR"
   Delete "$DESKTOP\Grok UI.lnk"
+  Delete "$DESKTOP\Grok Bot UI.lnk"
   Delete "$INSTDIR\GrokUI.exe"
   RMDir /r "$SMPROGRAMS\Grok UI"
+  RMDir /r "$SMPROGRAMS\Grok Bot UI"
   File /r "..\release\win-unpacked\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
@@ -56,6 +58,7 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$DESKTOP\Grok UI.lnk"
+  Delete "$DESKTOP\Grok Bot UI.lnk"
   Delete "$DESKTOP\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\Uninstall.lnk"

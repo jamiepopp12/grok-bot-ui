@@ -78,6 +78,26 @@ export interface DeskBridge {
   checkForUpdates(): Promise<UpdateStatus>;
   installUpdate(): Promise<void>;
   onUpdateStatus(onStatus: (status: UpdateStatus) => void): () => void;
+  secretaryPoll(): Promise<SecretaryPoll>;
+  secretaryDrive(actions: unknown): Promise<SecretaryDriveResult>;
+  setOverlayInteractive(on: boolean): Promise<void>;
+  setOverlayLayout(mode: "character" | "panel"): Promise<void>;
+  onTraySettings(onOpen: () => void): () => void;
+}
+
+export interface SecretaryPoll {
+  ok: boolean;
+  startName: string;
+  hangupName: string;
+  connecting: boolean;
+  renderPeak: number;
+  sessions: { name: string; peak: number; pid?: number }[];
+}
+
+export interface SecretaryDriveResult {
+  ok: boolean;
+  clicks: string[];
+  error?: string;
 }
 
 export interface UpdateStatus {
@@ -279,6 +299,21 @@ const previewBridge: DeskBridge = {
     return;
   },
   onUpdateStatus() {
+    return () => undefined;
+  },
+  async secretaryPoll() {
+    return { ok: false, startName: "", hangupName: "", connecting: false, renderPeak: 0, sessions: [] };
+  },
+  async secretaryDrive() {
+    return { ok: false, clicks: [], error: "not_windows" };
+  },
+  async setOverlayInteractive() {
+    return;
+  },
+  async setOverlayLayout() {
+    return;
+  },
+  onTraySettings() {
     return () => undefined;
   },
 };

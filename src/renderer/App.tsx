@@ -6,7 +6,8 @@ import { parseSettings } from "../core/settings";
 import type { Character, Settings } from "../core/types";
 import leaderJson from "../../public/characters/popp-bot.json";
 import { Onboarding } from "./components/Onboarding";
-import { LiveStation, ShotStation } from "./components/Station";
+import { SecretaryOverlay } from "./components/SecretaryOverlay";
+import { ShotStation } from "./components/Station";
 
 const bundled = parseCharacter(leaderJson, "popp-bot.json");
 
@@ -26,6 +27,9 @@ function Boot() {
 
   useEffect(() => {
     const bridge = getBridge();
+    document.documentElement.dataset.overlay = "panel";
+    void bridge.setOverlayLayout("panel");
+    void bridge.setOverlayInteractive(true);
     void bridge.getSettings().then((loaded) => setSettings(parseSettings(loaded)));
     void bridge.listCharacters().then((registry) => {
       const active = activeCharacter(registry.characters) ?? bundled;
@@ -54,13 +58,17 @@ function Boot() {
   }
 
   if (!settings.onboardingComplete) {
-    return <Onboarding character={character} settings={settings} onDone={setSettings} />;
+    return (
+      <div className="secretary-panel">
+        <Onboarding character={character} settings={settings} onDone={setSettings} />
+      </div>
+    );
   }
 
   return (
     <>
       {problem ? <p className="sr-only">{problem}</p> : null}
-      <LiveStation character={character} settings={settings} onSettings={setSettings} />
+      <SecretaryOverlay character={character} settings={settings} onSettings={setSettings} />
     </>
   );
 }
