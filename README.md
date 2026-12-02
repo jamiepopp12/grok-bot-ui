@@ -12,9 +12,13 @@ Popp Bot is a silent secretary on top of the Grok Bot desktop app. This window n
 
 The app's own speech, turn-taking, and the old after-call handback are off. Wake-word spotting and the voice-activity gate from the earlier desk are still what hear the room.
 
-## Rollback
+## Upgrade and rollback
 
-Quit Popp Bot and reinstall 1.0.21. The 2.0 installer upgrades the same per-user folder (`%LOCALAPPDATA%\Grok UI`) and keeps the xAI key. This repository's last published GitHub release before 2.0.0 is [v1.0.16](https://github.com/jamiepopp12/grok-bot-ui/releases/tag/v1.0.16). Use the 1.0.21 setup when that is the build on the PC.
+2.0.0 installs over 1.0.21. The app id stays `com.jamiepopp.grokui`, the uninstall key stays `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GrokUI`, and the folder stays `%LOCALAPPDATA%\Grok UI`. It does not ask for a new folder, so it does not leave a second copy. The xAI key stays in Credential Manager (`GrokUI/xai`) and settings stay in `%APPDATA%\Grok UI`.
+
+The pull request's Windows job uploads the installer as the artifact `GrokBotUI-Setup-2.0.0` (file `GrokBotUI-Setup-2.0.0.exe`).
+
+Quit the app and reinstall 1.0.21 to roll back. This repository's last published GitHub release before 2.0.0 is [v1.0.16](https://github.com/jamiepopp12/grok-bot-ui/releases/tag/v1.0.16). Use the 1.0.21 setup when that is the build on the PC.
 
 # Grok Bot UI
 
