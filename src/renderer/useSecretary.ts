@@ -1,0 +1,170 @@
+import { useEffect, useRef, useState } from "react";
+import { int16Bytes } from "../core/pcm";
+import { callAudioActive, callAudioFromHost } from "../secretary/audio";
+import { interpretCall } from "../secretary/buttons";
+import { poppAddress } from "../bots/handoff";
+import { classifyIntent } from "../secretary/intent";
+import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
+import type { Settings } from "../core/types";
+import { MicLoop } from "./audio/mic";
+import { getBridge } from "./bridge";
+import { WhisperClient } from "./stt/whisperClient";
+
+const INTENT_GUARD_MS = 3000;
+const MIC_TAIL_MS = 800;
+
+export function useSecretary(settings: Settings): {
+  state: SecretaryState;
+  levelRef: { current: number };
+  micReady: boolean;
+  note: string | null;
+} {
+  const bridge = getBridge();
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const stateRef = useRef<SecretaryState>(createSecretary());
+  const [state, setState] = useState<SecretaryState>(stateRef.current);
+  const [micReady, setMicReady] = useState(true);
+  const [note, setNote] = useState<string | null>(null);
+  const levelRef = useRef(0);
+  const callAudioRef = useRef(false);
+  const speakingRef = useRef(false);
+  const micUntilRef = useRef(0);
+  const connectedAtRef = useRef(0);
+  const chainRef = useRef(Promise.resolve());
+
+  const apply = (event: SecretaryEvent, now = Date.now()) => {
+    const previous = stateRef.current.phase;
+    const next = reduceSecretary(stateRef.current, event, now, { timeoutSec: settingsRef.current.silenceSeconds });
+    if (next.phase === "calling" && previous !== "calling") connectedAtRef.current = now;
+    stateRef.current = { ...next, actions: [] };
+    setState(next);
+    if (!next.actions.length) return;
+    const actions = next.actions;
+    chainRef.current = chainRef.current.then(async () => {
+      try {
+        const report = await bridge.secretaryDrive(actions);
+        if (!report.ok) {
+          bridge.deskLog(`secretary drive ${report.error ?? "failed"}`);
+          setNote(report.error === "no_window" ? "Open Grok Bot, then say Popp Bot again." : "Grok Bot did not take the call click.");
+          apply({ type: "failed" });
+          return;
+        }
+        setNote(null);
+        bridge.deskLog(`secretary ${actions.map((action) => action.type).join(" ")}`);
+      } catch (error) {
+        bridge.deskLog(`secretary drive ${error instanceof Error ? error.message : "failed"}`);
+        apply({ type: "failed" });
+      }
+    });
+  };
+  const applyRef = useRef(apply);
+  applyRef.current = apply;
+
+  useEffect(() => {
+    const whisper = new WhisperClient(() => undefined);
+    let stopped = false;
+    const loop = new MicLoop();
+    const transcribe = async (pcm: Float32Array) => {
+      if (settingsRef.current.sttBackend !== "browser") {
+        const sidecar = await bridge.transcribeSidecar(bytesToBase64(int16Bytes(pcm)));
+        if (sidecar.ok) return sidecar.text;
+      }
+      return whisper.transcribe(pcm, 16000);
+    };
+    const onSegment = async (pcm: Float32Array) => {
+      speakingRef.current = false;
+      micUntilRef.current = Date.now() + MIC_TAIL_MS;
+      let text = "";
+      try {
+        text = (await transcribe(pcm)).trim();
+      } catch {
+        return;
+      }
+      if (stopped || !text) return;
+      const phase = stateRef.current.phase;
+      if (phase === "idle" && poppAddress(text).matched) {
+        applyRef.current({ type: "wake" });
+        return;
+      }
+      if (phase !== "calling") return;
+      if (callAudioRef.current) return;
+      if (Date.now() - connectedAtRef.current < INTENT_GUARD_MS) return;
+      try {
+        const intent = await classifyIntent(text, async (messages) => {
+          let body = "";
+          await bridge.streamChat(
+            { messages, model: settingsRef.current.model, reasoningEffort: "low" },
+            (token) => {
+              body += token;
+            },
+          );
+          return body;
+        });
+        if (!stopped && intent.type !== "none") applyRef.current({ type: "intent", intent });
+      } catch {
+        // A failed model call still had the local phrase path inside classifyIntent.
+      }
+    };
+    void loop
+      .start(settingsRef.current.micDeviceId, {
+        onStart() {
+          speakingRef.current = true;
+        },
+        onSegment(pcm) {
+          void onSegment(pcm);
+        },
+        onLevel(value) {
+          levelRef.current = value;
+        },
+      })
+      .then(() => {
+        if (!stopped) setMicReady(true);
+      })
+      .catch(() => {
+        if (!stopped) setMicReady(false);
+      });
+    let polling = false;
+    const timer = setInterval(() => {
+      if (polling || stopped) return;
+      polling = true;
+      void bridge
+        .secretaryPoll()
+        .then((poll) => {
+          if (stopped) return;
+          const audio = callAudioFromHost(poll);
+          callAudioRef.current = callAudioActive(audio.peak);
+          const call = interpretCall({
+            startName: poll.startName,
+            hangupName: poll.hangupName,
+            connecting: poll.connecting,
+          });
+          applyRef.current({
+            type: "observe",
+            call,
+            micSpeech: speakingRef.current || Date.now() < micUntilRef.current,
+            callAudio: callAudioRef.current,
+          });
+        })
+        .finally(() => {
+          polling = false;
+        });
+    }, 700);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      void loop.stop();
+    };
+  }, [bridge]);
+
+  return { state, levelRef, micReady, note };
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const size = 8192;
+  for (let index = 0; index < bytes.length; index += size) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + size));
+  }
+  return btoa(binary);
+}

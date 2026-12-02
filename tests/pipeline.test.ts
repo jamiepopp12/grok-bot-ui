@@ -73,7 +73,7 @@ describe("character registry", () => {
     const desk = defaultSettings();
     expect(desk.wakeSensitivity).toBe("loose");
     expect(desk.polishTranscripts).toBe(false);
-    expect(desk.silenceSeconds).toBe(30);
+    expect(desk.silenceSeconds).toBe(60);
     expect(desk.micDeviceId).toBe("");
     expect(desk.speakerDeviceId).toBe("");
     expect(desk.sttBackend).toBe("auto");

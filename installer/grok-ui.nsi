@@ -6,25 +6,27 @@ SetCompressorDictSize 32
 
 !include "MUI2.nsh"
 
+; 2.0.0 replaces 1.0.21 in place. appId, product key, exe name, and install dir stay put.
+!define APP_ID "com.jamiepopp.grokui"
 !define APPNAME "Grok Bot UI"
 !define EXE "GrokBotUI.exe"
-!define VERSION "1.0.16"
+!define VERSION "2.0.0"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\GrokUI"
 
 Name "${APPNAME}"
 OutFile "..\release\GrokBotUI-Setup-${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Grok UI"
+InstallDirRegKey HKCU "${REGKEY}" "InstallLocation"
 
 !define MUI_ICON "..\build\icon.ico"
 !define MUI_UNICON "..\build\icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Install Grok Bot UI"
-!define MUI_WELCOMEPAGE_TEXT "Grok Bot UI V1 for Jamie Popp. This copy is not for redistribution.$\r$\n$\r$\nIt upgrades the existing install in place and keeps the saved xAI key."
+!define MUI_WELCOMEPAGE_TEXT "Popp Bot 2.0 for Jamie Popp. This copy is not for redistribution.$\r$\n$\r$\nIt replaces the installed Grok Bot UI in the same folder and keeps the saved xAI key."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Grok Bot UI"
 
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -33,9 +35,12 @@ InstallDir "$LOCALAPPDATA\Grok UI"
 
 Section "Install"
   SetOutPath "$INSTDIR"
+  SetOverwrite on
   Delete "$DESKTOP\Grok UI.lnk"
+  Delete "$DESKTOP\Popp Bot.lnk"
   Delete "$INSTDIR\GrokUI.exe"
   RMDir /r "$SMPROGRAMS\Grok UI"
+  RMDir /r "$SMPROGRAMS\Popp Bot"
   File /r "..\release\win-unpacked\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
@@ -43,6 +48,7 @@ Section "Install"
   CreateShortcut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
   CreateShortcut "$SMPROGRAMS\${APPNAME}\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${REGKEY}" "DisplayName" "${APPNAME}"
+  WriteRegStr HKCU "${REGKEY}" "AppId" "${APP_ID}"
   WriteRegStr HKCU "${REGKEY}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
   WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "${REGKEY}" "Publisher" "Jamie Popp"
@@ -56,6 +62,7 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$DESKTOP\Grok UI.lnk"
+  Delete "$DESKTOP\Popp Bot.lnk"
   Delete "$DESKTOP\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\Uninstall.lnk"

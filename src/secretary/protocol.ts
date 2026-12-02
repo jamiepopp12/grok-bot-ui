@@ -1,0 +1,77 @@
+import { redactSecrets } from "../core/errors";
+
+export interface HostCommand {
+  id: number;
+  cmd: "ping" | "snapshot" | "audio" | "focus" | "click";
+  target?: "start-voice-chat" | "hang-up" | "sidebar";
+  queries?: string[];
+}
+
+export interface HostSession {
+  name: string;
+  peak: number;
+  pid?: number;
+}
+
+export interface HostResponse {
+  id: number;
+  ok: boolean;
+  error?: string;
+  ready?: boolean;
+  call?: string;
+  connecting?: boolean;
+  startName?: string;
+  hangupName?: string;
+  name?: string;
+  renderPeak?: number;
+  micPeak?: number;
+  sessionCount?: number;
+  sessions?: HostSession[];
+}
+
+/** Commands carry button names only. The API key is not a field on this channel. */
+export function encodeCommand(command: HostCommand): string {
+  return JSON.stringify({
+    id: command.id,
+    cmd: command.cmd,
+    target: command.target,
+    queries: command.queries,
+  });
+}
+
+export function parseHostLine(line: string): HostResponse | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as Partial<HostResponse>;
+    if (!parsed || typeof parsed !== "object" || typeof parsed.id !== "number") return null;
+    return {
+      id: parsed.id,
+      ok: parsed.ok === true,
+      error: typeof parsed.error === "string" ? parsed.error : undefined,
+      ready: parsed.ready === true,
+      call: typeof parsed.call === "string" ? parsed.call : undefined,
+      connecting: parsed.connecting === true,
+      startName: typeof parsed.startName === "string" ? parsed.startName : undefined,
+      hangupName: typeof parsed.hangupName === "string" ? parsed.hangupName : undefined,
+      name: typeof parsed.name === "string" ? parsed.name : undefined,
+      renderPeak: typeof parsed.renderPeak === "number" ? parsed.renderPeak : undefined,
+      micPeak: typeof parsed.micPeak === "number" ? parsed.micPeak : undefined,
+      sessionCount: typeof parsed.sessionCount === "number" ? parsed.sessionCount : undefined,
+      sessions: Array.isArray(parsed.sessions)
+        ? parsed.sessions.flatMap((session) => {
+            if (!session || typeof session !== "object") return [];
+            const row = session as { name?: unknown; peak?: unknown; pid?: unknown };
+            if (typeof row.name !== "string" || typeof row.peak !== "number") return [];
+            return [{ name: row.name, peak: row.peak, pid: typeof row.pid === "number" ? row.pid : undefined }];
+          })
+        : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function publicHostLog(line: string): string {
+  return redactSecrets(line).slice(0, 300);
+}

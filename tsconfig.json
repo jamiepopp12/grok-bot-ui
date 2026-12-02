@@ -15,5 +15,5 @@
     "isolatedModules": true,
     "types": ["vite/client"]
   },
-  "include": ["src/renderer", "src/core", "src/audio"]
+  "include": ["src/renderer", "src/core", "src/audio", "src/secretary"]
 }

@@ -1,0 +1,673 @@
+# Persistent UI Automation and audio helper for Popp Bot 2.0.
+# Stays running. One JSON command per stdin line, one JSON result per stdout line.
+# Read-only except Focus, Start voice chat, Hang up, and a sidebar bot button.
+# Does not read chat text and does not log secrets.
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
+$csharp = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+namespace SecretaryHost
+{
+    public class SessionPeak
+    {
+        public string Name;
+        public float Peak;
+        public int Pid;
+    }
+
+    public class AudioRead
+    {
+        public float RenderPeak;
+        public float MicPeak;
+        public int SessionCount;
+        public int SessionHr;
+        public SessionPeak[] Sessions;
+    }
+
+    public static class Native
+    {
+        public const int DeviceStateActive = 1;
+        public const int DataFlowRender = 0;
+        public const int DataFlowCapture = 1;
+        public const int RoleMultimedia = 1;
+        public const int RoleCommunications = 2;
+        public const int ClsCtxAll = 23;
+
+        public static readonly Guid IID_IAudioSessionManager2 = new Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
+        public static readonly Guid IID_IAudioMeterInformation = new Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064");
+
+        [DllImport("ole32.dll")]
+        public static extern int CoInitializeEx(IntPtr reserved, uint coinit);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumProc lpEnumFunc, IntPtr lParam);
+        public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int cmd);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetCursorPos(out POINT pt);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetCursorPos(int x, int y);
+
+        [DllImport("user32.dll")]
+        public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+
+        public struct POINT { public int X; public int Y; }
+
+        public static void Click(int x, int y)
+        {
+            POINT before;
+            GetCursorPos(out before);
+            SetCursorPos(x, y);
+            mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+            mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+            SetCursorPos(before.X, before.Y);
+        }
+
+        public static void Release(object com)
+        {
+            if (com == null) return;
+            try { Marshal.ReleaseComObject(com); } catch { }
+        }
+    }
+
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    public class MMDeviceEnumerator { }
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IMMDeviceEnumerator
+    {
+        [PreserveSig] int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IMMDeviceCollection ppDevices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
+        [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice ppDevice);
+        [PreserveSig] int RegisterEndpointNotificationCallback(IntPtr client);
+        [PreserveSig] int UnregisterEndpointNotificationCallback(IntPtr client);
+    }
+
+    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387C5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IMMDeviceCollection
+    {
+        [PreserveSig] int GetCount(out int count);
+        [PreserveSig] int Item(int index, out IMMDevice device);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IMMDevice
+    {
+        [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object instance);
+        [PreserveSig] int OpenPropertyStore(int access, out IntPtr store);
+        [PreserveSig] int GetId(out IntPtr id);
+        [PreserveSig] int GetState(out int state);
+    }
+
+    [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IAudioSessionManager2
+    {
+        [PreserveSig] int GetAudioSessionControl(IntPtr sessionGuid, int flags, out IntPtr sessionControl);
+        [PreserveSig] int GetSimpleAudioVolume(IntPtr sessionGuid, int flags, out IntPtr volume);
+        [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator enumerator);
+        [PreserveSig] int RegisterSessionNotification(IntPtr notification);
+        [PreserveSig] int UnregisterSessionNotification(IntPtr notification);
+        [PreserveSig] int RegisterDuckNotification(IntPtr sessionId, IntPtr notification);
+        [PreserveSig] int UnregisterDuckNotification(IntPtr notification);
+    }
+
+    [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IAudioSessionEnumerator
+    {
+        [PreserveSig] int GetCount(out int count);
+        [PreserveSig] int GetSession(int index, out IAudioSessionControl session);
+    }
+
+    [ComImport, Guid("F4B1A599-7266-4319-A8BA-D2B174FD9CEA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IAudioSessionControl
+    {
+        [PreserveSig] int GetState(out int state);
+        [PreserveSig] int GetDisplayName(out IntPtr name);
+        [PreserveSig] int SetDisplayName(IntPtr value, IntPtr context);
+        [PreserveSig] int GetIconPath(out IntPtr path);
+        [PreserveSig] int SetIconPath(IntPtr value, IntPtr context);
+        [PreserveSig] int GetGroupingParam(out Guid grouping);
+        [PreserveSig] int SetGroupingParam(IntPtr grouping, IntPtr context);
+        [PreserveSig] int RegisterAudioSessionNotification(IntPtr notification);
+        [PreserveSig] int UnregisterAudioSessionNotification(IntPtr notification);
+    }
+
+    [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IAudioSessionControl2
+    {
+        [PreserveSig] int GetState(out int state);
+        [PreserveSig] int GetDisplayName(out IntPtr name);
+        [PreserveSig] int SetDisplayName(IntPtr value, IntPtr context);
+        [PreserveSig] int GetIconPath(out IntPtr path);
+        [PreserveSig] int SetIconPath(IntPtr value, IntPtr context);
+        [PreserveSig] int GetGroupingParam(out Guid grouping);
+        [PreserveSig] int SetGroupingParam(IntPtr grouping, IntPtr context);
+        [PreserveSig] int RegisterAudioSessionNotification(IntPtr notification);
+        [PreserveSig] int UnregisterAudioSessionNotification(IntPtr notification);
+        [PreserveSig] int GetSessionIdentifier(out IntPtr id);
+        [PreserveSig] int GetSessionInstanceIdentifier(out IntPtr id);
+        [PreserveSig] int GetProcessId(out uint pid);
+        [PreserveSig] int IsSystemSoundsSession();
+        [PreserveSig] int SetDuckingPreference(int optOut);
+    }
+
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IAudioMeterInformation
+    {
+        [PreserveSig] int GetPeakValue(out float peak);
+        [PreserveSig] int GetMeteringChannelCount(out int channels);
+        [PreserveSig] int GetChannelsPeakValues(int count, [Out] float[] peaks);
+        [PreserveSig] int QueryHardwareSupport(out int mask);
+    }
+
+    public static class Audio
+    {
+        public static AudioRead Read()
+        {
+            AudioRead result = new AudioRead();
+            result.Sessions = new SessionPeak[0];
+            Exception failed = null;
+            Thread thread = new Thread(() =>
+            {
+                Native.CoInitializeEx(IntPtr.Zero, 0);
+                try { result = ReadOnThread(); }
+                catch (Exception ex) { failed = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.MTA);
+            thread.Start();
+            if (!thread.Join(2000))
+            {
+                result.SessionHr = -1;
+                return result;
+            }
+            if (failed != null) result.SessionHr = -1;
+            if (result.Sessions == null) result.Sessions = new SessionPeak[0];
+            return result;
+        }
+
+        static AudioRead ReadOnThread()
+        {
+            AudioRead result = new AudioRead();
+            result.RenderPeak = Math.Max(EndpointPeak(Native.DataFlowRender, Native.RoleMultimedia), EndpointPeak(Native.DataFlowRender, Native.RoleCommunications));
+            result.MicPeak = Math.Max(EndpointPeak(Native.DataFlowCapture, Native.RoleMultimedia), EndpointPeak(Native.DataFlowCapture, Native.RoleCommunications));
+            List<SessionPeak> rows = new List<SessionPeak>();
+            IMMDeviceEnumerator enumerator = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                CollectDefault(enumerator, Native.RoleMultimedia, rows, result);
+                CollectDefault(enumerator, Native.RoleCommunications, rows, result);
+                CollectAll(enumerator, rows, result);
+            }
+            catch
+            {
+                if (result.SessionHr == 0) result.SessionHr = -1;
+            }
+            finally
+            {
+                Native.Release(enumerator);
+            }
+            result.Sessions = Dedupe(rows);
+            result.SessionCount = rows.Count;
+            return result;
+        }
+
+        static void CollectDefault(IMMDeviceEnumerator enumerator, int role, List<SessionPeak> rows, AudioRead result)
+        {
+            IMMDevice device = null;
+            try
+            {
+                int hr = enumerator.GetDefaultAudioEndpoint(Native.DataFlowRender, role, out device);
+                if (hr < 0 || device == null) return;
+                CollectSessions(device, rows, result);
+            }
+            finally
+            {
+                Native.Release(device);
+            }
+        }
+
+        static void CollectAll(IMMDeviceEnumerator enumerator, List<SessionPeak> rows, AudioRead result)
+        {
+            IMMDeviceCollection collection = null;
+            try
+            {
+                int hr = enumerator.EnumAudioEndpoints(Native.DataFlowRender, Native.DeviceStateActive, out collection);
+                if (hr < 0 || collection == null) return;
+                int count;
+                if (collection.GetCount(out count) < 0) return;
+                for (int i = 0; i < count; i++)
+                {
+                    IMMDevice device = null;
+                    try
+                    {
+                        if (collection.Item(i, out device) < 0 || device == null) continue;
+                        CollectSessions(device, rows, result);
+                    }
+                    finally
+                    {
+                        Native.Release(device);
+                    }
+                }
+            }
+            finally
+            {
+                Native.Release(collection);
+            }
+        }
+
+        static void CollectSessions(IMMDevice device, List<SessionPeak> rows, AudioRead result)
+        {
+            IAudioSessionManager2 manager = null;
+            IAudioSessionEnumerator enumerator = null;
+            try
+            {
+                Guid iid = Native.IID_IAudioSessionManager2;
+                object instance;
+                int hr = device.Activate(ref iid, Native.ClsCtxAll, IntPtr.Zero, out instance);
+                if (hr < 0 || instance == null)
+                {
+                    result.SessionHr = hr;
+                    return;
+                }
+                manager = (IAudioSessionManager2)instance;
+                IntPtr touched;
+                manager.GetAudioSessionControl(IntPtr.Zero, 0, out touched);
+                if (touched != IntPtr.Zero) Marshal.Release(touched);
+                hr = manager.GetSessionEnumerator(out enumerator);
+                result.SessionHr = hr;
+                if (hr < 0 || enumerator == null) return;
+                int count;
+                if (enumerator.GetCount(out count) < 0 || count < 0) return;
+                for (int i = 0; i < count; i++)
+                {
+                    IAudioSessionControl control = null;
+                    try
+                    {
+                        if (enumerator.GetSession(i, out control) < 0 || control == null) continue;
+                        SessionPeak row = new SessionPeak();
+                        row.Name = "";
+                        row.Peak = 0f;
+                        row.Pid = 0;
+                        try
+                        {
+                            IAudioSessionControl2 control2 = (IAudioSessionControl2)control;
+                            uint pid;
+                            if (control2.GetProcessId(out pid) >= 0) row.Pid = (int)pid;
+                            row.Name = ProcessName(row.Pid);
+                        }
+                        catch
+                        {
+                            row.Name = "";
+                        }
+                        try
+                        {
+                            IAudioMeterInformation meter = (IAudioMeterInformation)control;
+                            float peak;
+                            if (meter.GetPeakValue(out peak) >= 0) row.Peak = peak;
+                        }
+                        catch
+                        {
+                            row.Peak = 0f;
+                        }
+                        rows.Add(row);
+                    }
+                    catch
+                    {
+                    }
+                    finally
+                    {
+                        Native.Release(control);
+                    }
+                }
+            }
+            catch
+            {
+                if (result.SessionHr == 0) result.SessionHr = -1;
+            }
+            finally
+            {
+                Native.Release(enumerator);
+                Native.Release(manager);
+            }
+        }
+
+        static SessionPeak[] Dedupe(List<SessionPeak> rows)
+        {
+            Dictionary<int, SessionPeak> byPid = new Dictionary<int, SessionPeak>();
+            List<SessionPeak> anonymous = new List<SessionPeak>();
+            foreach (SessionPeak row in rows)
+            {
+                if (row.Pid <= 0)
+                {
+                    anonymous.Add(row);
+                    continue;
+                }
+                SessionPeak prior;
+                if (!byPid.TryGetValue(row.Pid, out prior) || row.Peak > prior.Peak) byPid[row.Pid] = row;
+            }
+            List<SessionPeak> all = new List<SessionPeak>(byPid.Values);
+            all.AddRange(anonymous);
+            return all.ToArray();
+        }
+
+        static string ProcessName(int pid)
+        {
+            if (pid <= 0) return "";
+            try
+            {
+                using (Process process = Process.GetProcessById(pid))
+                {
+                    return process.ProcessName ?? "";
+                }
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        static float EndpointPeak(int dataFlow, int role)
+        {
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice device = null;
+            IAudioMeterInformation meter = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                if (enumerator.GetDefaultAudioEndpoint(dataFlow, role, out device) < 0 || device == null) return 0f;
+                Guid iid = Native.IID_IAudioMeterInformation;
+                object instance;
+                if (device.Activate(ref iid, Native.ClsCtxAll, IntPtr.Zero, out instance) < 0 || instance == null) return 0f;
+                meter = (IAudioMeterInformation)instance;
+                float peak;
+                if (meter.GetPeakValue(out peak) < 0) return 0f;
+                return peak;
+            }
+            catch
+            {
+                return 0f;
+            }
+            finally
+            {
+                Native.Release(meter);
+                Native.Release(device);
+                Native.Release(enumerator);
+            }
+        }
+    }
+
+    public static class Window
+    {
+        public static IntPtr FindGrok()
+        {
+            IntPtr found = IntPtr.Zero;
+            int best = 0;
+            Native.EnumWindows((hwnd, lparam) =>
+            {
+                if (!Native.IsWindowVisible(hwnd)) return true;
+                StringBuilder title = new StringBuilder(512);
+                Native.GetWindowText(hwnd, title, title.Capacity);
+                string text = title.ToString();
+                if (string.IsNullOrWhiteSpace(text)) return true;
+                if (text.IndexOf("Grok Bot UI", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (text.IndexOf("Popp Bot", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                int score = 0;
+                if (string.Equals(text, "Grok Bot", StringComparison.OrdinalIgnoreCase)) score = 100;
+                else if (text.IndexOf("Grok Bot", StringComparison.OrdinalIgnoreCase) >= 0) score = 40;
+                if (score == 0) return true;
+                uint pid;
+                Native.GetWindowThreadProcessId(hwnd, out pid);
+                string process = "";
+                try { process = Process.GetProcessById((int)pid).ProcessName ?? ""; } catch { process = ""; }
+                if (!process.Equals("Grok Bot", StringComparison.OrdinalIgnoreCase)) return true;
+                if (score > best) { best = score; found = hwnd; }
+                return true;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        public static bool Focus()
+        {
+            IntPtr hwnd = FindGrok();
+            if (hwnd == IntPtr.Zero) return false;
+            Native.ShowWindow(hwnd, 9);
+            Native.keybd_event(0x12, 0, 0, UIntPtr.Zero);
+            Native.keybd_event(0x12, 0, 2, UIntPtr.Zero);
+            return Native.SetForegroundWindow(hwnd);
+        }
+    }
+}
+'@
+
+Add-Type -TypeDefinition $csharp -Language CSharp
+
+function Write-Reply($payload) {
+  Write-Output ($payload | ConvertTo-Json -Compress -Depth 5)
+}
+
+function Get-GrokRoot {
+  $root = [System.Windows.Automation.AutomationElement]::RootElement
+  $name = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::NameProperty,
+    "Grok Bot"
+  )
+  $window = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $name)
+  if (-not $window) { return $null }
+  try {
+    $process = (Get-Process -Id $window.Current.ProcessId -ErrorAction Stop).ProcessName
+    if ($process -ne "Grok Bot") { return $null }
+  } catch {
+    return $null
+  }
+  return $window
+}
+
+function Get-Buttons($window) {
+  $button = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button
+  )
+  return @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $button))
+}
+
+function Get-ButtonName($element) {
+  try { return [string]$element.Current.Name } catch { return "" }
+}
+
+function Test-Connecting($window) {
+  $bar = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::ProgressBar
+  )
+  foreach ($element in @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $bar))) {
+    $name = ""
+    try { $name = [string]$element.Current.Name } catch { $name = "" }
+    if ($name -like "Connecting*") { return $true }
+  }
+  return $false
+}
+
+function Test-HangupName([string]$name) {
+  $label = $name.Trim().ToLowerInvariant()
+  return $label -eq "hang up" -or $label -eq "end call" -or $label -eq "end voice chat"
+}
+
+function Test-StartName([string]$name) {
+  return $name.Trim().ToLowerInvariant() -eq "start voice chat"
+}
+
+# Same prefix rules as src/secretary/sidebar.ts. First equal score stays, so the sidebar wins over a later message button.
+function Get-SidebarScore([string]$label, [string]$query) {
+  if (-not $label -or -not $query) { return 0 }
+  $name = ([regex]::Replace($label, "\s+", " ")).Trim().ToLowerInvariant()
+  $want = ([regex]::Replace($query, "\s+", " ")).Trim().ToLowerInvariant()
+  if (-not $name -or -not $want) { return 0 }
+  if ($name -eq $want) { return 1000 + $want.Length }
+  $compactName = -join ([regex]::Matches($name, "[a-z0-9]") | ForEach-Object { $_.Value })
+  $compactWant = -join ([regex]::Matches($want, "[a-z0-9]") | ForEach-Object { $_.Value })
+  if ($compactWant -and $compactName -eq $compactWant) { return 900 + $want.Length }
+  foreach ($prefix in @("$want ", "$want,", "$want -", "$want-")) {
+    if ($name.StartsWith($prefix)) { return 800 + $want.Length }
+  }
+  return 0
+}
+
+function Find-Sidebar($buttons, $queries) {
+  $best = $null
+  $bestScore = 0
+  foreach ($element in @($buttons)) {
+    $label = Get-ButtonName $element
+    $score = 0
+    foreach ($query in @($queries)) {
+      $one = Get-SidebarScore $label $query
+      if ($one -gt $score) { $score = $one }
+    }
+    if ($score -gt $bestScore) {
+      $best = $element
+      $bestScore = $score
+    }
+  }
+  return $best
+}
+
+function Invoke-Allowed($element) {
+  $label = Get-ButtonName $element
+  $pattern = $null
+  $ok = $false
+  try { $ok = $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
+  if ($ok -and $pattern) {
+    $pattern.Invoke()
+    return $true
+  }
+  $rect = $element.Current.BoundingRectangle
+  if ($rect.Width -lt 2 -or $rect.Height -lt 2) { return $false }
+  $x = [int]($rect.X + ($rect.Width / 2))
+  $y = [int]($rect.Y + ($rect.Height / 2))
+  [SecretaryHost.Native]::Click($x, $y)
+  return $true
+}
+
+function Get-Snapshot($id) {
+  $window = Get-GrokRoot
+  if (-not $window) { return @{ id = $id; ok = $false; error = "no_window"; call = "unknown"; connecting = $false; startName = ""; hangupName = "" } }
+  $startName = ""
+  $hangupName = ""
+  foreach ($element in @(Get-Buttons $window)) {
+    $label = Get-ButtonName $element
+    if ((Test-StartName $label) -and -not $startName) { $startName = "Start voice chat" }
+    if ((Test-HangupName $label) -and -not $hangupName) { $hangupName = $label.Trim() }
+  }
+  $connecting = Test-Connecting $window
+  $call = "unknown"
+  if ($hangupName -and $connecting) { $call = "connecting" }
+  elseif ($hangupName) { $call = "live" }
+  elseif ($startName) { $call = "idle" }
+  return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName }
+}
+
+function Invoke-Click($id, $target, $queries) {
+  $window = Get-GrokRoot
+  if (-not $window) { return @{ id = $id; ok = $false; error = "no_window" } }
+  $buttons = @(Get-Buttons $window)
+  $chosen = $null
+  if ($target -eq "start-voice-chat") {
+    foreach ($element in $buttons) {
+      $label = Get-ButtonName $element
+      if ($label.Trim().ToLowerInvariant() -eq "send message") { continue }
+      if (Test-StartName $label) { $chosen = $element; break }
+    }
+    if (-not $chosen) { return @{ id = $id; ok = $false; error = "start-not-available"; name = "" } }
+  } elseif ($target -eq "hang-up") {
+    foreach ($element in $buttons) {
+      if (Test-HangupName (Get-ButtonName $element)) { $chosen = $element; break }
+    }
+    if (-not $chosen) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
+  } elseif ($target -eq "sidebar") {
+    $chosen = Find-Sidebar $buttons $queries
+    if (-not $chosen) { return @{ id = $id; ok = $false; error = "sidebar-miss"; name = "" } }
+  } else {
+    return @{ id = $id; ok = $false; error = "refused" }
+  }
+  $name = Get-ButtonName $chosen
+  if ($target -eq "start-voice-chat" -and -not (Test-StartName $name)) { return @{ id = $id; ok = $false; error = "refused"; name = "" } }
+  if ($target -eq "hang-up" -and -not (Test-HangupName $name)) { return @{ id = $id; ok = $false; error = "refused"; name = "" } }
+  $invoked = Invoke-Allowed $chosen
+  if (-not $invoked) { return @{ id = $id; ok = $false; error = "click-failed"; name = $name } }
+  return @{ id = $id; ok = $true; name = $name }
+}
+
+Write-Reply @{ id = 0; ok = $true; ready = $true }
+
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) { break }
+  $line = $line.Trim()
+  if (-not $line) { continue }
+  $id = 0
+  try {
+    $command = $line | ConvertFrom-Json
+    if ($command.id -ne $null) { $id = [int]$command.id }
+    $cmd = [string]$command.cmd
+    if ($cmd -eq "ping") {
+      Write-Reply @{ id = $id; ok = $true }
+    } elseif ($cmd -eq "focus") {
+      $focused = [SecretaryHost.Window]::Focus()
+      if ($focused) { Write-Reply @{ id = $id; ok = $true } } else { Write-Reply @{ id = $id; ok = $false; error = "no_window" } }
+    } elseif ($cmd -eq "snapshot") {
+      Write-Reply (Get-Snapshot $id)
+    } elseif ($cmd -eq "audio") {
+      $audio = [SecretaryHost.Audio]::Read()
+      $sessions = @()
+      foreach ($session in @($audio.Sessions)) {
+        if (-not $session) { continue }
+        $sessions += @{ name = [string]$session.Name; peak = [double]$session.Peak; pid = [int]$session.Pid }
+      }
+      Write-Reply @{
+        id = $id
+        ok = $true
+        renderPeak = [double]$audio.RenderPeak
+        micPeak = [double]$audio.MicPeak
+        sessionCount = [int]$audio.SessionCount
+        sessions = $sessions
+      }
+    } elseif ($cmd -eq "click") {
+      $queries = @()
+      if ($command.queries) { $queries = @($command.queries) }
+      Write-Reply (Invoke-Click $id ([string]$command.target) $queries)
+    } else {
+      Write-Reply @{ id = $id; ok = $false; error = "refused" }
+    }
+  } catch {
+    Write-Reply @{ id = $id; ok = $false; error = "bad_command" }
+  }
+}

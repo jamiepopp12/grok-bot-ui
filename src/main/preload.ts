@@ -100,4 +100,13 @@ contextBridge.exposeInMainWorld("desk", {
     ipcRenderer.on("update-status", listener);
     return () => ipcRenderer.removeListener("update-status", listener);
   },
+  secretaryPoll: () => ipcRenderer.invoke("secretary:poll"),
+  secretaryDrive: (actions: unknown) => ipcRenderer.invoke("secretary:drive", actions),
+  setOverlayInteractive: (on: boolean) => ipcRenderer.invoke("overlay:interact", on),
+  setOverlayLayout: (mode: "character" | "panel") => ipcRenderer.invoke("overlay:layout", mode),
+  onTraySettings: (onOpen: () => void) => {
+    const listener = () => onOpen();
+    ipcRenderer.on("tray-settings", listener);
+    return () => ipcRenderer.removeListener("tray-settings", listener);
+  },
 });

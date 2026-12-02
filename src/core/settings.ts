@@ -23,7 +23,9 @@ const settingsSchema = z.object({
   mirrorChat: z.boolean().default(false),
   compactMode: z.boolean().default(false),
   halfSide: z.enum(["left", "right", "off"]).default("off"),
-  silenceSeconds: z.number().int().min(10).max(120).default(30),
+  silenceSeconds: z.number().int().min(10).max(120).default(60),
+  /** True after the one-time move from the old 30 second hang-up to 60. */
+  silenceDefault60: z.boolean().default(false),
   listenSeconds: z.number().int().min(0).max(600).default(60),
   /** Set when a saved 30 second window was moved to the 60 second default. */
   listenWindowExtended: z.boolean().default(false),

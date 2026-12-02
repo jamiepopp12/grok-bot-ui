@@ -1,8 +1,8 @@
 {
   "name": "grok-ui",
-  "version": "1.0.16",
+  "version": "2.0.0",
   "private": true,
-  "description": "Personal desk voice station for Jamie Popp. Not for redistribution.",
+  "description": "Popp Bot 2.0 silent secretary overlay for Jamie Popp. Not for redistribution.",
   "author": "Jamie Popp",
   "main": "dist-electron/main.cjs",
   "type": "module",
