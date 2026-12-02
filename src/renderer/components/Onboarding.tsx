@@ -58,8 +58,8 @@ export function Onboarding({
     >
       <div className="relative z-10 mx-auto grid min-h-dvh max-w-6xl items-center gap-10 px-5 py-10 lg:grid-cols-[1.1fr_0.9fr]">
         <div>
-          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Grok Bot UI</p>
-          <h1 className="font-display mt-4 text-5xl leading-[0.95] text-[#f6f1e6] sm:text-7xl">{character.name}</h1>
+          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">PopBot</p>
+          <h1 className="font-display mt-4 text-5xl leading-[0.95] text-[#f6f1e6] sm:text-7xl">PopBot</h1>
           <p className="mt-5 max-w-xl text-lg leading-relaxed text-white/70">
             Paste the xAI key, sign in to Grok Bot once, and the desk is ready. The microphone and speakers stay on the Windows defaults.
           </p>
@@ -82,7 +82,7 @@ export function Onboarding({
             <div className="space-y-4">
               <h2 className="font-display text-3xl">xAI key</h2>
               <p className="text-sm leading-relaxed text-white/60">
-                Used for Popp Bot's answers and speech cleanup. Create a key at{" "}
+                Used by PopBot to understand a transfer. The saved key stays on this PC and is never shown. Create one at{" "}
                 <a className="text-[var(--accent)] underline" href="https://console.x.ai/team/default/api-keys" target="_blank" rel="noreferrer">
                   console.x.ai
                 </a>
@@ -108,10 +108,10 @@ export function Onboarding({
             <div className="space-y-5">
               <h2 className="font-display text-3xl">Sign in to Grok Bot</h2>
               <p className="text-sm leading-relaxed text-white/65">
-                Open Popp Bot in the Grok Bot app and sign in once. The password stays there. This desk never stores it.
+                Sign in to the Grok Bot app once. The password stays there. PopBot never stores it.
               </p>
               <Button variant="ghost" onClick={() => void bridge.openGrokBot()}>
-                Open Popp Bot
+                Open Grok Bot
               </Button>
               <WakeTest phrase={character.wakePhrase} sensitivity={settings.wakeSensitivity} micId={settings.micDeviceId} />
               <Button size="lg" onClick={() => void finish()}>

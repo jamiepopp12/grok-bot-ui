@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0
+
+PopBot is a normal window again. The name on the window, tray, installer, and Start menu is PopBot. The install folder, app id, and saved xAI key stay where 2.0.0 left them.
+
+The 2.0 window was stuck above other programs because `secretaryChrome()` set `alwaysOnTop`, and `createWindow` applied that with `setAlwaysOnTop(true, "screen-saver")`. Call actions then set it again at the `floating` level. 2.1.0 turns that off. The window has a title bar, and it can be moved, resized, minimized, and maximized.
+
+The CI artifact is `GrokBotUI-Setup-2.1.0`.
+
 ## 2.0.0
 
 Popp Bot no longer speaks. It opens, transfers, and hangs up voice calls in the Grok Bot desktop app, and shows a click-through overlay.

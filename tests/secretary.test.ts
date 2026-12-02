@@ -59,6 +59,13 @@ describe("secretary state machine", () => {
     expect(state.pose).toBe("idle");
     expect(secretaryChrome().speaks).toBe(false);
     expect(secretaryChrome().handback).toBe(false);
+    expect(secretaryChrome().alwaysOnTop).toBe(false);
+    expect(secretaryChrome().frame).toBe(true);
+    expect(secretaryChrome().transparent).toBe(false);
+    expect(secretaryChrome().clickThrough).toBe(false);
+    expect(secretaryChrome().resizable).toBe(true);
+    expect(secretaryChrome().minimizable).toBe(true);
+    expect(secretaryChrome().skipTaskbar).toBe(false);
 
     state = reduceSecretary(state, { type: "wake" }, 1_000, { timeoutSec: TIMEOUT });
     expect(state.phase).toBe("waking");

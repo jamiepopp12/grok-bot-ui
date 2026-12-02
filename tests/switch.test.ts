@@ -121,8 +121,8 @@ describe("split screen stays put", () => {
       expect(effect.hide).toBe(false);
       expect(effect.move).toBe(false);
       expect(effect.resize).toBe(false);
-      expect(effect.focusOverlay).toBe(true);
-      expect(effect.alwaysOnTop).toBe(true);
+      expect(effect.focusOverlay).toBe(false);
+      expect(effect.alwaysOnTop).toBe(false);
     }
     expect(overlayEffect("manual-minimize").minimize).toBe(true);
     expect(focusTarget(true)).toBe("self");

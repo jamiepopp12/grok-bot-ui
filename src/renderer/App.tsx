@@ -28,8 +28,6 @@ function Boot() {
   useEffect(() => {
     const bridge = getBridge();
     document.documentElement.dataset.overlay = "panel";
-    void bridge.setOverlayLayout("panel");
-    void bridge.setOverlayInteractive(true);
     void bridge.getSettings().then((loaded) => setSettings(parseSettings(loaded)));
     void bridge.listCharacters().then((registry) => {
       const active = activeCharacter(registry.characters) ?? bundled;
@@ -41,7 +39,7 @@ function Boot() {
   if (!settings || (!character && !problem)) {
     return (
       <main className="desk grid min-h-dvh place-items-center">
-        <p className="text-xs tracking-[0.42em] text-[var(--accent)] uppercase">Grok Bot UI</p>
+        <p className="text-xs tracking-[0.42em] text-[var(--accent)] uppercase">PopBot</p>
       </main>
     );
   }
