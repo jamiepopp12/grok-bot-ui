@@ -1,6 +1,6 @@
-# Popp Bot 2.0
+# PopBot 2.1.0
 
-Popp Bot is a silent secretary on top of the Grok Bot desktop app. This window never speaks. Voice and conversation happen inside a Grok Bot voice call. The Grok Bot bot named PoppBot is the default voice.
+PopBot is a silent secretary for the Grok Bot desktop app. This window never speaks. Voice and conversation happen inside a Grok Bot voice call. The Grok Bot bot named PoppBot is the default voice. The window is a normal desktop window: it has a title bar, and it is not pinned above other programs.
 
 ## How it works
 
@@ -8,15 +8,15 @@ Popp Bot is a silent secretary on top of the Grok Bot desktop app. This window n
 2. Popp Bot keeps listening on the microphone. A finished line goes to the xAI API with the key already saved in Settings, and the model returns an intent. The key is never shown in the window and never written to the log.
 3. "Transfer to Homer", or another transfer phrase, presses Hang up, selects that bot, starts a new voice chat, and switches the overlay to that bot's picture.
 4. When the microphone and the call audio have both been quiet for the silence setting (60 seconds by default) plus a 3 second grace, it presses Hang up and returns to the idle Popp Bot figure.
-5. The window is transparent, always on top, and click-through. The figure connects, listens, talks while call audio is playing, and idles. Ctrl+Shift+S, or the tray, opens Settings.
+5. The window shows the current bot. It connects, listens, talks while call audio is playing, and idles. Settings, or Ctrl+Shift+S, is where the xAI key is replaced. The saved key is not shown.
 
 The app's own speech, turn-taking, and the old after-call handback are off. Wake-word spotting and the voice-activity gate from the earlier desk are still what hear the room.
 
 ## Upgrade and rollback
 
-2.0.0 installs over 1.0.21. The app id stays `com.jamiepopp.grokui`, the uninstall key stays `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GrokUI`, and the folder stays `%LOCALAPPDATA%\Grok UI`. It does not ask for a new folder, so it does not leave a second copy. The xAI key stays in Credential Manager (`GrokUI/xai`) and settings stay in `%APPDATA%\Grok UI`.
+2.1.0 installs over 2.0.0 and 1.0.21. The app id stays `com.jamiepopp.grokui`, the uninstall key stays `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GrokUI`, and the folder stays `%LOCALAPPDATA%\Grok UI`. It does not ask for a new folder, so it does not leave a second copy. The xAI key stays in Credential Manager (`GrokUI/xai`) and settings stay in `%APPDATA%\Grok UI`.
 
-The pull request's Windows job uploads the installer as the artifact `GrokBotUI-Setup-2.0.0` (file `GrokBotUI-Setup-2.0.0.exe`).
+The pull request's Windows job uploads the installer as the artifact `GrokBotUI-Setup-2.1.0` (file `GrokBotUI-Setup-2.1.0.exe`).
 
 Quit the app and reinstall 1.0.21 to roll back. This repository's last published GitHub release before 2.0.0 is [v1.0.16](https://github.com/jamiepopp12/grok-bot-ui/releases/tag/v1.0.16). Use the 1.0.21 setup when that is the build on the PC.
 

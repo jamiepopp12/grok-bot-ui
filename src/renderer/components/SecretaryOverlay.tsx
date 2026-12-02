@@ -1,8 +1,10 @@
+import { Settings as SettingsIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { POPP_BOT_ID } from "../../bots/handoff";
 import { BOTS } from "../../bots/map";
-import type { Character, Settings } from "../../core/types";
+import { APP_VISIBLE_NAME } from "../../secretary/chrome";
 import { figurePhase } from "../../secretary/pose";
+import type { Character, Settings } from "../../core/types";
 import { getBridge } from "../bridge";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
@@ -27,14 +29,19 @@ export function SecretaryOverlay({
   const accent = bot?.accent || character.accent;
   const figure = figurePhase(desk.state.pose);
   const portrait = bot ? (PORTRAITS[bot.id] ?? monogramUrl(name, accent)) : "";
+  const poseLabel =
+    desk.state.pose === "talking"
+      ? "Talking"
+      : desk.state.pose === "listening"
+        ? "Listening"
+        : desk.state.pose === "connecting"
+          ? "Connecting"
+          : "Idle";
 
   useEffect(() => {
-    document.title = "Popp Bot";
-    const float = !settingsOpen;
-    document.documentElement.dataset.overlay = float ? "float" : "panel";
-    void bridge.setOverlayLayout(float ? "character" : "panel");
-    void bridge.setOverlayInteractive(!float);
-  }, [bridge, settingsOpen]);
+    document.title = APP_VISIBLE_NAME;
+    document.documentElement.dataset.overlay = "panel";
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -52,33 +59,37 @@ export function SecretaryOverlay({
   }, [bridge]);
 
   return (
-    <main className={`secretary${settingsOpen ? " is-interactive" : ""}`} data-pose={desk.state.pose} data-phase={desk.state.phase} style={{ ["--accent" as string]: accent }}>
-      <div className="secretary-stage">
-        {desk.state.botId === POPP_BOT_ID ? (
-          <PoppFigure
-            phase={figure.phase}
-            onCall={false}
-            lineSpeaking={figure.lineSpeaking}
-            asleep={false}
-            levelRef={desk.levelRef}
-          />
-        ) : (
-          <img className={`secretary-portrait is-${desk.state.pose}`} src={portrait} alt="" />
-        )}
-        <p className="secretary-name">{name}</p>
-        <p className="secretary-pose">
-          {desk.state.pose === "talking"
-            ? "Talking"
-            : desk.state.pose === "listening"
-              ? "Listening"
-              : desk.state.pose === "connecting"
-                ? "Connecting"
-                : "Idle"}
-          {desk.state.hangupIn != null ? ` · ${desk.state.hangupIn}s` : ""}
-        </p>
-        {desk.note ? <p className="secretary-note">{desk.note}</p> : null}
-        {!desk.micReady ? <p className="secretary-note">The microphone is not available.</p> : null}
-      </div>
+    <main
+      className="desk flex min-h-dvh flex-col"
+      data-pose={desk.state.pose}
+      data-phase={desk.state.phase}
+      style={{ ["--accent" as string]: accent, ["--accent-2" as string]: bot?.accentSecondary || character.accentSecondary }}
+    >
+      <header className="relative z-10 flex items-center justify-between gap-3 px-4 py-4 sm:px-8">
+        <div>
+          <p className="text-[11px] tracking-[0.28em] text-[var(--accent)] uppercase">{APP_VISIBLE_NAME}</p>
+          <p className="status-light" data-tone={desk.state.phase === "idle" ? "green" : "wake"}>
+            <i />
+            {poseLabel}
+            {desk.state.hangupIn != null ? ` · ${desk.state.hangupIn}s` : ""}
+          </p>
+        </div>
+        <button type="button" className="window-btn window-gear" data-testid="settings" aria-label="Settings" onClick={() => setSettingsOpen(true)}>
+          <SettingsIcon className="h-4 w-4" />
+        </button>
+      </header>
+      <section className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-10">
+        <div className="secretary-stage">
+          {desk.state.botId === POPP_BOT_ID ? (
+            <PoppFigure phase={figure.phase} onCall={false} lineSpeaking={figure.lineSpeaking} asleep={false} levelRef={desk.levelRef} />
+          ) : (
+            <img className={`secretary-portrait is-${desk.state.pose}`} src={portrait} alt="" />
+          )}
+        </div>
+        <h1 className="desk-title font-display mt-4 text-center text-5xl text-[#f4f7fb]">{name}</h1>
+        {desk.note ? <p className="mt-3 max-w-md text-center text-sm text-white/75">{desk.note}</p> : null}
+        {!desk.micReady ? <p className="mt-3 text-center text-sm text-white/75">The microphone is not available.</p> : null}
+      </section>
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

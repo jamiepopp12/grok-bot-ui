@@ -10,12 +10,12 @@ export interface OverlayEffect {
   bringPeerForward: boolean;
 }
 
-/** Popp Bot stays the foreground window. Grok Bot is focused only by an explicit ask. */
+/** The desk does not cover other windows. Grok Bot is focused only by an explicit ask. */
 export function focusTarget(_onCall: boolean): "self" {
   return "self";
 }
 
-/** Call start, switch, hang-up, and silence do not move or resize either window. */
+/** Call start, switch, hang-up, and silence do not move, resize, or pin the window. */
 export function overlayEffect(gesture: CallGesture): OverlayEffect {
   if (gesture === "manual-minimize") {
     return { minimize: true, hide: false, focusOverlay: false, move: false, resize: false, alwaysOnTop: false, bringPeerForward: false };
@@ -23,5 +23,5 @@ export function overlayEffect(gesture: CallGesture): OverlayEffect {
   if (gesture === "half-screen") {
     return { minimize: false, hide: false, focusOverlay: false, move: true, resize: true, alwaysOnTop: false, bringPeerForward: false };
   }
-  return { minimize: false, hide: false, focusOverlay: true, move: false, resize: false, alwaysOnTop: true, bringPeerForward: false };
+  return { minimize: false, hide: false, focusOverlay: false, move: false, resize: false, alwaysOnTop: false, bringPeerForward: false };
 }

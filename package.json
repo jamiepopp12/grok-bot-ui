@@ -1,8 +1,8 @@
 {
   "name": "grok-ui",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
-  "description": "Popp Bot 2.0 silent secretary overlay for Jamie Popp. Not for redistribution.",
+  "description": "PopBot for Jamie Popp. Not for redistribution.",
   "author": "Jamie Popp",
   "main": "dist-electron/main.cjs",
   "type": "module",

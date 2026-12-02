@@ -46,7 +46,7 @@ let sidecarQueue: Promise<unknown> = Promise.resolve();
 let pythonBin = "";
 const uiaHost = new UiaHost(() => resource("windows", "uia-host.ps1"), log);
 
-app.setName("Grok Bot UI");
+app.setName("PopBot");
 app.setAppUserModelId("com.jamiepopp.grokui");
 // Folder name stays so an in-place upgrade keeps the saved key and settings.
 app.setPath("userData", path.join(app.getPath("appData"), "Grok UI"));
@@ -185,34 +185,10 @@ function listCharacters() {
   return loadRegistry(collectJsonEntries(files));
 }
 
-function applyOverlayLayout(mode: "character" | "panel"): void {
-  if (!win) return;
-  const area = screen.getPrimaryDisplay().workArea;
-  if (mode === "panel") {
-    const width = Math.min(960, area.width);
-    const height = Math.min(760, area.height);
-    win.setBounds({
-      x: area.x + Math.round((area.width - width) / 2),
-      y: area.y + Math.round((area.height - height) / 2),
-      width,
-      height,
-    });
-    return;
-  }
-  const width = 420;
-  const height = 640;
-  win.setBounds({
-    x: area.x + area.width - width - 24,
-    y: area.y + area.height - height - 24,
-    width,
-    height,
-  });
-}
-
 function openSettingsFromTray(): void {
   if (!win) return;
+  win.setAlwaysOnTop(false);
   win.setIgnoreMouseEvents(false);
-  applyOverlayLayout("panel");
   if (win.isMinimized()) win.restore();
   if (!win.isVisible()) win.show();
   win.focus();
@@ -222,17 +198,22 @@ function openSettingsFromTray(): void {
 function createWindow(): void {
   const chrome = secretaryChrome();
   win = new BrowserWindow({
-    width: 960,
-    height: 760,
+    width: 1100,
+    height: 800,
+    minWidth: 880,
+    minHeight: 640,
     show: false,
     frame: chrome.frame,
     transparent: chrome.transparent,
-    backgroundColor: "#00000000",
+    backgroundColor: "#05060a",
     alwaysOnTop: chrome.alwaysOnTop,
-    hasShadow: false,
-    resizable: false,
+    resizable: chrome.resizable,
+    minimizable: chrome.minimizable,
+    maximizable: chrome.maximizable,
+    fullscreenable: true,
+    skipTaskbar: chrome.skipTaskbar,
     autoHideMenuBar: true,
-    title: "Popp Bot",
+    title: "PopBot",
     icon: path.join(app.getAppPath(), "build", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -243,10 +224,8 @@ function createWindow(): void {
       backgroundThrottling: false,
     },
   });
-  if (chrome.alwaysOnTop) win.setAlwaysOnTop(true, "screen-saver");
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.setAlwaysOnTop(false);
   win.once("ready-to-show", () => {
-    applyOverlayLayout("panel");
     win?.show();
     ensureTray();
   });
@@ -260,8 +239,8 @@ function createWindow(): void {
 
 function keepOverlayVisible(): void {
   const effect = overlayEffect("switch");
-  if (!win || effect.minimize || effect.move || effect.resize || effect.hide) return;
-  if (effect.alwaysOnTop) win.setAlwaysOnTop(true, "floating");
+  if (!win || effect.alwaysOnTop) return;
+  win.setAlwaysOnTop(false);
 }
 
 function restoreOverlay(): void {
@@ -289,16 +268,10 @@ async function focusGrokWindow(): Promise<boolean> {
 
 function focusOwnWindow(): void {
   if (!win) return;
+  win.setAlwaysOnTop(false);
   if (win.isMinimized()) win.restore();
   if (!win.isVisible()) win.show();
-  // screen-saver lifts the window above the Grok Bot window that SetForegroundWindow just raised,
-  // then floating keeps the desk in front without covering the taskbar permanently.
-  win.setAlwaysOnTop(true, "screen-saver");
-  win.show();
-  win.moveTop();
-  win.focus();
-  win.setAlwaysOnTop(true, "floating");
-  log("focus grok bot ui");
+  log("show popbot");
 }
 
 function applyHalf(side: "left" | "right") {
@@ -344,9 +317,9 @@ function applyCompact(on: boolean): void {
   if (!win) return;
   if (on) {
     if (win.isFullScreen()) win.setFullScreen(false);
-    win.setAlwaysOnTop(true, "floating");
-    win.setMinimumSize(360, 520);
-    win.setSize(420, 720);
+    win.setAlwaysOnTop(false);
+    win.setMinimumSize(880, 640);
+    win.setSize(1100, 800);
   } else {
     win.setAlwaysOnTop(false);
     win.setMinimumSize(880, 640);
@@ -361,7 +334,7 @@ function ensureTray(): void {
   const image = nativeImage.createFromPath(iconPath);
   if (image.isEmpty()) return;
   tray = new Tray(image.resize({ width: 16, height: 16 }));
-  tray.setToolTip("Popp Bot");
+  tray.setToolTip("PopBot");
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Settings", click: () => openSettingsFromTray() },
@@ -1131,13 +1104,14 @@ function registerIpc(): void {
       return { ok: false, clicks: [] as string[], error: "drive_failed" };
     }
   });
-  ipcMain.handle("overlay:interact", (_event, on: boolean) => {
+  ipcMain.handle("overlay:interact", () => {
     if (!win) return;
-    if (on) win.setIgnoreMouseEvents(false);
-    else if (secretaryChrome().clickThrough) win.setIgnoreMouseEvents(true, { forward: true });
+    win.setAlwaysOnTop(false);
+    win.setIgnoreMouseEvents(false);
   });
-  ipcMain.handle("overlay:layout", (_event, mode: unknown) => {
-    applyOverlayLayout(mode === "character" ? "character" : "panel");
+  ipcMain.handle("overlay:layout", () => {
+    if (!win) return;
+    win.setAlwaysOnTop(false);
   });
 
   ipcMain.handle(
