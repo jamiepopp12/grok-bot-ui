@@ -3,13 +3,14 @@ import { useEffect, useState } from "react";
 import { POPP_BOT_ID } from "../../bots/handoff";
 import { BOTS } from "../../bots/map";
 import { APP_VISIBLE_NAME } from "../../secretary/chrome";
-import { figurePhase } from "../../secretary/pose";
 import type { Character, Settings } from "../../core/types";
 import { getBridge } from "../bridge";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { useSecretary } from "../useSecretary";
-import { PoppFigure } from "./PoppFigure";
+import { EmotePlayer } from "../emotes/EmotePlayer";
+import { popbotLibrary } from "../emotes/library";
+import { emoteForPose, resolveClip } from "../emotes/manifest";
 import { SettingsDialog } from "./SettingsDialog";
 
 export function SecretaryOverlay({
@@ -27,8 +28,10 @@ export function SecretaryOverlay({
   const bot = BOTS.find((item) => item.id === desk.state.botId) ?? BOTS[0];
   const name = bot?.name ?? "Popp Bot";
   const accent = bot?.accent || character.accent;
-  const figure = figurePhase(desk.state.pose);
+  const library = popbotLibrary();
+  const popbotClip = resolveClip(library.manifest, emoteForPose(desk.state.pose), library.urls);
   const portrait = bot ? (PORTRAITS[bot.id] ?? monogramUrl(name, accent)) : "";
+  const caption = desk.state.botId === POPP_BOT_ID ? APP_VISIBLE_NAME : name;
   const poseLabel =
     desk.state.pose === "talking"
       ? "Talking"
@@ -81,12 +84,12 @@ export function SecretaryOverlay({
       <section className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-10">
         <div className="secretary-stage">
           {desk.state.botId === POPP_BOT_ID ? (
-            <PoppFigure phase={figure.phase} onCall={false} lineSpeaking={figure.lineSpeaking} asleep={false} levelRef={desk.levelRef} />
+            <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} />
           ) : (
             <img className={`secretary-portrait is-${desk.state.pose}`} src={portrait} alt="" />
           )}
         </div>
-        <h1 className="desk-title font-display mt-4 text-center text-5xl text-[#f4f7fb]">{name}</h1>
+        <h1 className="desk-title font-display mt-4 text-center text-5xl text-[#f4f7fb]">{caption}</h1>
         {desk.note ? <p className="mt-3 max-w-md text-center text-sm text-white/75">{desk.note}</p> : null}
         {!desk.micReady ? <p className="mt-3 text-center text-sm text-white/75">The microphone is not available.</p> : null}
       </section>

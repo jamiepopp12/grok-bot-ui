@@ -1,0 +1,66 @@
+[
+  {
+    "name": "idle",
+    "file_webm": "emotes/idle.webm",
+    "file_mp4": "emotes/idle.mp4",
+    "loop": true,
+    "durationMs": 6000,
+    "state": "idle"
+  },
+  {
+    "name": "listening",
+    "file_webm": "emotes/listening.webm",
+    "file_mp4": "emotes/listening.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "listening"
+  },
+  {
+    "name": "talking",
+    "file_webm": "emotes/talking.webm",
+    "file_mp4": "emotes/talking.mp4",
+    "loop": true,
+    "durationMs": 6000,
+    "state": "speaking"
+  },
+  {
+    "name": "thinking",
+    "file_webm": "emotes/thinking.webm",
+    "file_mp4": "emotes/thinking.mp4",
+    "loop": false,
+    "durationMs": 5000,
+    "state": "thinking"
+  },
+  {
+    "name": "wave",
+    "file_webm": "emotes/wave.webm",
+    "file_mp4": "emotes/wave.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture"
+  },
+  {
+    "name": "thumbsup",
+    "file_webm": "emotes/thumbsup.webm",
+    "file_mp4": "emotes/thumbsup.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture"
+  },
+  {
+    "name": "laugh",
+    "file_webm": "emotes/laugh.webm",
+    "file_mp4": "emotes/laugh.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture"
+  },
+  {
+    "name": "sleep",
+    "file_webm": "emotes/sleep.webm",
+    "file_mp4": "emotes/sleep.mp4",
+    "loop": false,
+    "durationMs": 5000,
+    "state": "idle"
+  }
+]
