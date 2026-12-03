@@ -185,14 +185,23 @@ function listCharacters() {
   return loadRegistry(collectJsonEntries(files));
 }
 
-function openSettingsFromTray(): void {
+function applyTopmost(): void {
   if (!win) return;
-  win.setAlwaysOnTop(false);
+  win.setAlwaysOnTop(readSettings().alwaysOnTop);
+}
+
+function reveal(channel?: string): void {
+  if (!win) return;
+  applyTopmost();
   win.setIgnoreMouseEvents(false);
   if (win.isMinimized()) win.restore();
   if (!win.isVisible()) win.show();
   win.focus();
-  win.webContents.send("tray-settings");
+  if (channel) win.webContents.send(channel);
+}
+
+function openSettingsFromTray(): void {
+  reveal("tray-settings");
 }
 
 function createWindow(): void {
@@ -213,6 +222,7 @@ function createWindow(): void {
     fullscreenable: true,
     skipTaskbar: chrome.skipTaskbar,
     autoHideMenuBar: true,
+    titleBarStyle: "hidden",
     title: "PopBot",
     icon: path.join(app.getAppPath(), "build", "icon.png"),
     webPreferences: {
@@ -224,7 +234,8 @@ function createWindow(): void {
       backgroundThrottling: false,
     },
   });
-  win.setAlwaysOnTop(false);
+  applyTopmost();
+  win.setMenu(null);
   win.once("ready-to-show", () => {
     win?.show();
     ensureTray();
@@ -240,7 +251,7 @@ function createWindow(): void {
 function keepOverlayVisible(): void {
   const effect = overlayEffect("switch");
   if (!win || effect.alwaysOnTop) return;
-  win.setAlwaysOnTop(false);
+  applyTopmost();
 }
 
 function restoreOverlay(): void {
@@ -268,7 +279,7 @@ async function focusGrokWindow(): Promise<boolean> {
 
 function focusOwnWindow(): void {
   if (!win) return;
-  win.setAlwaysOnTop(false);
+  applyTopmost();
   if (win.isMinimized()) win.restore();
   if (!win.isVisible()) win.show();
   log("show popbot");
@@ -277,7 +288,7 @@ function focusOwnWindow(): void {
 function applyHalf(side: "left" | "right") {
   if (!win) return null;
   if (win.isFullScreen()) win.setFullScreen(false);
-  win.setAlwaysOnTop(false);
+  applyTopmost();
   const layout = halfLayout(screen.getDisplayMatching(win.getBounds()).workArea, side);
   win.setBounds(layout.ours);
   win.show();
@@ -317,11 +328,11 @@ function applyCompact(on: boolean): void {
   if (!win) return;
   if (on) {
     if (win.isFullScreen()) win.setFullScreen(false);
-    win.setAlwaysOnTop(false);
+    applyTopmost();
     win.setMinimumSize(880, 640);
     win.setSize(1100, 800);
   } else {
-    win.setAlwaysOnTop(false);
+    applyTopmost();
     win.setMinimumSize(880, 640);
   }
   win.show();
@@ -335,14 +346,51 @@ function ensureTray(): void {
   if (image.isEmpty()) return;
   tray = new Tray(image.resize({ width: 16, height: 16 }));
   tray.setToolTip("PopBot");
+  refreshTray();
+  tray.on("click", () => restoreOverlay());
+}
+
+function refreshTray(): void {
+  if (!tray) return;
+  const settings = readSettings();
+  const toggle = (partial: Partial<Settings>) => {
+    const next = writeSettings({ ...readSettings(), ...partial });
+    if (partial.launchAtStartup !== undefined && app.isPackaged) {
+      app.setLoginItemSettings({ openAtLogin: next.launchAtStartup });
+    }
+    applyTopmost();
+    refreshTray();
+    win?.webContents.send("tray-patch", partial);
+  };
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Settings", click: () => openSettingsFromTray() },
+      { label: "xAI key", click: () => reveal("tray-key") },
+      { label: "Emotes", click: () => reveal("tray-emotes") },
+      {
+        label: "Always on top",
+        type: "checkbox",
+        checked: settings.alwaysOnTop,
+        click: (item) => toggle({ alwaysOnTop: item.checked }),
+      },
+      {
+        label: "Start with Windows",
+        type: "checkbox",
+        checked: settings.launchAtStartup,
+        click: (item) => toggle({ launchAtStartup: item.checked }),
+      },
+      {
+        label: "Random fun emote while idle",
+        type: "checkbox",
+        checked: settings.funEmotes,
+        click: (item) => toggle({ funEmotes: item.checked }),
+      },
+      { label: "About", click: () => reveal("tray-about") },
+      { type: "separator" },
       { label: "Show", click: () => restoreOverlay() },
       { label: "Quit", click: () => app.quit() },
     ]),
   );
-  tray.on("click", () => restoreOverlay());
 }
 
 function appDeskPaths() {
@@ -875,8 +923,23 @@ function registerIpc(): void {
       window.minimize();
     }
     if (action === "close") window.close();
+    if (action === "maximize") {
+      if (window.isMaximized()) window.unmaximize();
+      else window.maximize();
+    }
     if (action === "fullscreen") window.setFullScreen(!window.isFullScreen());
-    return window.isFullScreen();
+    return window.isFullScreen() || window.isMaximized();
+  });
+  ipcMain.handle("window:topmost", (_event, on: boolean) => {
+    if (!win) return false;
+    win.setAlwaysOnTop(Boolean(on));
+    return Boolean(on);
+  });
+  ipcMain.handle("app:quit", () => {
+    app.quit();
+  });
+  ipcMain.handle("tray:sync", () => {
+    refreshTray();
   });
   ipcMain.handle("grok:open", async () => {
     log("open grok bot clicked");
@@ -1106,12 +1169,12 @@ function registerIpc(): void {
   });
   ipcMain.handle("overlay:interact", () => {
     if (!win) return;
-    win.setAlwaysOnTop(false);
+    applyTopmost();
     win.setIgnoreMouseEvents(false);
   });
   ipcMain.handle("overlay:layout", () => {
     if (!win) return;
-    win.setAlwaysOnTop(false);
+    applyTopmost();
   });
 
   ipcMain.handle(

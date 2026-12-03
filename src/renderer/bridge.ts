@@ -55,7 +55,10 @@ export interface DeskBridge {
   transcribeSidecar(pcmB64: string): Promise<{ ok: boolean; text: string; error?: string }>;
   openCharactersFolder(): Promise<void>;
   setLaunchAtStartup(on: boolean): Promise<void>;
-  windowControl(action: "minimize" | "close" | "fullscreen"): Promise<boolean>;
+  windowControl(action: "minimize" | "close" | "maximize" | "fullscreen"): Promise<boolean>;
+  setAlwaysOnTop(on: boolean): Promise<boolean>;
+  quit(): Promise<void>;
+  syncTray(): Promise<void>;
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
   callWatch(): Promise<{ ok: boolean; window: boolean; state: "live" | "idle" | "unknown"; names: string[] }>;
   summonBot(url: string): Promise<{ ok: boolean; started: boolean; message: string }>;
@@ -83,6 +86,10 @@ export interface DeskBridge {
   setOverlayInteractive(on: boolean): Promise<void>;
   setOverlayLayout(mode: "character" | "panel"): Promise<void>;
   onTraySettings(onOpen: () => void): () => void;
+  onTrayKey(onOpen: () => void): () => void;
+  onTrayEmotes(onOpen: () => void): () => void;
+  onTrayAbout(onOpen: () => void): () => void;
+  onTrayPatch(onPatch: (partial: Partial<Settings>) => void): () => void;
 }
 
 export interface SecretaryPoll {
@@ -228,6 +235,15 @@ const previewBridge: DeskBridge = {
   async windowControl() {
     return false;
   },
+  async setAlwaysOnTop() {
+    return false;
+  },
+  async quit() {
+    return;
+  },
+  async syncTray() {
+    return;
+  },
   async openGrokBot() {
     return { ok: false, message: "Grok Bot opens from the installed app." };
   },
@@ -314,6 +330,18 @@ const previewBridge: DeskBridge = {
     return;
   },
   onTraySettings() {
+    return () => undefined;
+  },
+  onTrayKey() {
+    return () => undefined;
+  },
+  onTrayEmotes() {
+    return () => undefined;
+  },
+  onTrayAbout() {
+    return () => undefined;
+  },
+  onTrayPatch() {
     return () => undefined;
   },
 };

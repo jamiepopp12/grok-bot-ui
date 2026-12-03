@@ -5,7 +5,8 @@
     "file_mp4": "emotes/idle.mp4",
     "loop": true,
     "durationMs": 6000,
-    "state": "idle"
+    "state": "idle",
+    "category": "core"
   },
   {
     "name": "listening",
@@ -13,7 +14,8 @@
     "file_mp4": "emotes/listening.mp4",
     "loop": false,
     "durationMs": 4000,
-    "state": "listening"
+    "state": "listening",
+    "category": "core"
   },
   {
     "name": "talking",
@@ -21,7 +23,8 @@
     "file_mp4": "emotes/talking.mp4",
     "loop": true,
     "durationMs": 6000,
-    "state": "speaking"
+    "state": "speaking",
+    "category": "core"
   },
   {
     "name": "thinking",
@@ -29,7 +32,8 @@
     "file_mp4": "emotes/thinking.mp4",
     "loop": false,
     "durationMs": 5000,
-    "state": "thinking"
+    "state": "thinking",
+    "category": "core"
   },
   {
     "name": "wave",
@@ -37,7 +41,8 @@
     "file_mp4": "emotes/wave.mp4",
     "loop": false,
     "durationMs": 4000,
-    "state": "gesture"
+    "state": "gesture",
+    "category": "gesture"
   },
   {
     "name": "thumbsup",
@@ -45,7 +50,8 @@
     "file_mp4": "emotes/thumbsup.mp4",
     "loop": false,
     "durationMs": 4000,
-    "state": "gesture"
+    "state": "gesture",
+    "category": "gesture"
   },
   {
     "name": "laugh",
@@ -53,7 +59,8 @@
     "file_mp4": "emotes/laugh.mp4",
     "loop": false,
     "durationMs": 4000,
-    "state": "gesture"
+    "state": "gesture",
+    "category": "gesture"
   },
   {
     "name": "sleep",
@@ -61,6 +68,7 @@
     "file_mp4": "emotes/sleep.mp4",
     "loop": false,
     "durationMs": 5000,
-    "state": "idle"
+    "state": "idle",
+    "category": "gesture"
   }
 ]

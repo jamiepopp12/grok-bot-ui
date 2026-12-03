@@ -25,6 +25,7 @@ export function SettingsDialog({
   onTestVoice,
   onTrainVoice,
   keepListening = false,
+  focusKey = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -36,6 +37,7 @@ export function SettingsDialog({
   onTestVoice: (preview: { poppVoice: string; roboticEffect: number }) => void;
   onTrainVoice?: () => void;
   keepListening?: boolean;
+  focusKey?: boolean;
 }) {
   const bridge = getBridge();
   const [xai, setXai] = useState("");
@@ -69,6 +71,12 @@ export function SettingsDialog({
       })
       .catch(() => undefined);
   }, [open, settings, bridge]);
+
+  useEffect(() => {
+    if (!open || !focusKey) return;
+    const timer = window.setTimeout(() => document.getElementById("xai-key")?.focus(), 40);
+    return () => window.clearTimeout(timer);
+  }, [open, focusKey]);
 
   useEffect(() => {
     if (!toast) return;

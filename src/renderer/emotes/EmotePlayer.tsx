@@ -4,9 +4,11 @@ import type { ResolvedClip } from "./manifest";
 const FADE_MS = 280;
 
 /** Two hardware-decoded videos. The visible one fades in; the other pauses after the fade. */
-export function EmotePlayer({ clip, label }: { clip: ResolvedClip; label: string }) {
+export function EmotePlayer({ clip, label, onEnded }: { clip: ResolvedClip; label: string; onEnded?: () => void }) {
   const layerRef = useRef<Array<HTMLVideoElement | null>>([null, null]);
   const shownRef = useRef(0);
+  const endedRef = useRef(onEnded);
+  endedRef.current = onEnded;
   const [shown, setShown] = useState(0);
   const [failed, setFailed] = useState(false);
 
@@ -27,6 +29,9 @@ export function EmotePlayer({ clip, label }: { clip: ResolvedClip; label: string
       }, FADE_MS);
     };
     video.loop = clip.loop;
+    video.onended = () => {
+      if (!clip.loop) endedRef.current?.();
+    };
     const same = video.currentSrc.endsWith(clip.src) || video.src.endsWith(clip.src);
     if (!same) {
       video.src = clip.src;

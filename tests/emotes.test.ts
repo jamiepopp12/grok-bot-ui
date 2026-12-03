@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { emoteForPose, indexClipUrls, parseEmoteManifest, resolveClip } from "../src/renderer/emotes/manifest";
+import { emoteForPose, groupEmotes, indexClipUrls, parseEmoteManifest, pickFunEmote, resolveClip } from "../src/renderer/emotes/manifest";
 
 describe("emote clips", () => {
   const manifest = parseEmoteManifest({
@@ -30,7 +30,7 @@ describe("emote clips", () => {
       avatar: "still.jpg",
       emotes: [{ name: "Laugh", file: "emotes/laugh.webm", loop: false }],
     });
-    expect(listed.clips).toEqual([{ id: "laugh", src: "emotes/laugh.webm", fallback: "", loop: false }]);
+    expect(listed.clips).toEqual([{ id: "laugh", src: "emotes/laugh.webm", fallback: "", loop: false, category: "gesture", durationMs: 4000 }]);
   });
 
   it("maps call states onto clips and falls back to the still when a clip is missing", () => {
@@ -59,5 +59,13 @@ describe("emote clips", () => {
     expect(resolveClip(shipped, "sleep", urls)).toMatchObject({ src: "/idle.webm", loop: true, poster: "/poster.jpg" });
     expect(resolveClip(shipped, "speaking", urls)).toMatchObject({ src: "/talking.webm", loop: true });
     expect(emoteForPose("connecting")).toBe("thinking");
+    expect(shipped.clips.find((clip) => clip.id === "wave")?.category).toBe("gesture");
+    expect(shipped.clips.find((clip) => clip.id === "idle")?.category).toBe("core");
+    const fun = pickFunEmote(shipped.clips, () => 0);
+    expect(fun?.category).not.toBe("core");
+    expect(groupEmotes(shipped.clips).map((group) => group.category)).toEqual(["core", "gesture"]);
+    const dance = parseEmoteManifest([{ name: "spin", file_webm: "emotes/spin.webm", category: "dance", loop: false }]);
+    expect(groupEmotes(dance.clips).map((group) => group.category)).toEqual(["dance"]);
+    expect(dance.clips[0]?.category).toBe("dance");
   });
 });
