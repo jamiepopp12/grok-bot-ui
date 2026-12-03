@@ -1,6 +1,7 @@
 export interface EmoteClip {
   id: string;
   src: string;
+  fallback: string;
   loop: boolean;
 }
 
@@ -46,38 +47,53 @@ function loopOf(id: string, row: Record<string, unknown>): boolean {
   return !ONE_SHOT.has(id.toLowerCase());
 }
 
-function pushClip(clips: EmoteClip[], id: string, src: string, loop: boolean): void {
+function sourcesOf(row: Record<string, unknown>): { src: string; fallback: string } {
+  const webm = textField(row, ["file_webm", "webm"]);
+  const mp4 = textField(row, ["file_mp4", "mp4"]);
+  const generic = textField(row, ["src", "file", "path", "url"]);
+  const src = webm || generic || mp4;
+  const fallback = mp4 && mp4 !== src ? mp4 : "";
+  return { src, fallback };
+}
+
+function pushClip(clips: EmoteClip[], id: string, src: string, fallback: string, loop: boolean): void {
   const key = id.trim().toLowerCase();
   if (!key || !src) return;
   if (clips.some((clip) => clip.id === key)) return;
-  clips.push({ id: key, src, loop });
+  clips.push({ id: key, src, fallback, loop });
+}
+
+function clipsFromRows(rows: unknown[]): EmoteClip[] {
+  const clips: EmoteClip[] = [];
+  for (const item of rows) {
+    const row = recordOf(item);
+    if (!row) continue;
+    const id = textField(row, ["id", "name", "emote"]);
+    const sources = sourcesOf(row);
+    pushClip(clips, id, sources.src, sources.fallback, loopOf(id, row));
+  }
+  return clips;
 }
 
 /** Read the emote manifest whichever shape the asset drop used. */
 export function parseEmoteManifest(raw: unknown): EmoteManifest {
+  if (Array.isArray(raw)) return { poster: "poppbot-new.jpg", clips: clipsFromRows(raw) };
   const record = recordOf(raw) ?? {};
-  const poster = textField(record, ["poster", "avatar", "still", "image"]);
-  const clips: EmoteClip[] = [];
+  const poster = textField(record, ["poster", "avatar", "still", "image"]) || "poppbot-new.jpg";
   const bag = record.clips ?? record.emotes ?? record.states ?? record.animations;
-  if (Array.isArray(bag)) {
-    for (const item of bag) {
-      const row = recordOf(item);
-      if (!row) continue;
-      const id = textField(row, ["id", "name", "state", "emote"]);
-      pushClip(clips, id, textField(row, ["src", "file", "path", "url"]), loopOf(id, row));
-    }
-  } else {
-    const table = recordOf(bag);
-    if (table) {
-      for (const [id, value] of Object.entries(table)) {
-        if (typeof value === "string") {
-          pushClip(clips, id, value, !ONE_SHOT.has(id.toLowerCase()));
-          continue;
-        }
-        const row = recordOf(value);
-        if (!row) continue;
-        pushClip(clips, id, textField(row, ["src", "file", "path", "url"]), loopOf(id, row));
+  if (Array.isArray(bag)) return { poster, clips: clipsFromRows(bag) };
+  const clips: EmoteClip[] = [];
+  const table = recordOf(bag);
+  if (table) {
+    for (const [id, value] of Object.entries(table)) {
+      if (typeof value === "string") {
+        pushClip(clips, id, value, "", !ONE_SHOT.has(id.toLowerCase()));
+        continue;
       }
+      const row = recordOf(value);
+      if (!row) continue;
+      const sources = sourcesOf(row);
+      pushClip(clips, id, sources.src, sources.fallback, loopOf(id, row));
     }
   }
   return { poster, clips };
@@ -105,11 +121,14 @@ export function lookupClipUrl(index: Map<string, string>, src: string): string |
 /** The clip for this state, or the still poster when that clip is not in the manifest. */
 export function resolveClip(manifest: EmoteManifest, state: string, urls: Map<string, string>): ResolvedClip {
   const poster = manifest.poster ? lookupClipUrl(urls, manifest.poster) : null;
-  const keys = STATE_KEYS[state] ?? [state.toLowerCase()];
+  let requested = state.toLowerCase();
+  if (requested === "sleep" || requested === "asleep") requested = "idle";
+  if (requested === "speaking" || requested === "speak") requested = "talking";
+  const keys = STATE_KEYS[requested] ?? [requested];
   for (const key of keys) {
     const clip = manifest.clips.find((item) => item.id === key);
     if (!clip) continue;
-    const src = lookupClipUrl(urls, clip.src);
+    const src = lookupClipUrl(urls, clip.src) ?? (clip.fallback ? lookupClipUrl(urls, clip.fallback) : null);
     if (src) return { src, loop: clip.loop, poster };
   }
   return { src: null, loop: false, poster };
