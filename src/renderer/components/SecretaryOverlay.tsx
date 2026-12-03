@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { POPP_BOT_ID } from "../../bots/handoff";
 import { BOTS } from "../../bots/map";
 import type { Character, Settings } from "../../core/types";
@@ -169,31 +170,6 @@ export function SecretaryOverlay({
           </button>
         </div>
       </header>
-      {menuOpen ? (
-        <AppMenu
-          settings={settings}
-          onSettings={() => {
-            setFocusKey(false);
-            setSettingsOpen(true);
-            setMenuOpen(false);
-          }}
-          onKey={() => {
-            setFocusKey(true);
-            setSettingsOpen(true);
-            setMenuOpen(false);
-          }}
-          onEmotes={() => {
-            setEmotesOpen(true);
-            setMenuOpen(false);
-          }}
-          onAbout={() => {
-            setAboutOpen(true);
-            setMenuOpen(false);
-          }}
-          onPatch={(partial) => void patch(partial)}
-          onQuit={() => void bridge.quit()}
-        />
-      ) : null}
       <section className="popbot-stage" onClick={closeMenus}>
         <div
           className="secretary-stage"
@@ -218,59 +194,102 @@ export function SecretaryOverlay({
         {desk.note ? <p className="popbot-note">{desk.note}</p> : null}
         {!desk.micReady ? <p className="popbot-note">The microphone is not available.</p> : null}
       </section>
-      {contextAt ? (
-        <div className="popbot-menu is-context" style={{ left: contextAt.x, top: contextAt.y }} role="menu" data-testid="avatar-menu">
-          <MenuList
-            settings={settings}
-            onSettings={() => {
-              setFocusKey(false);
-              setSettingsOpen(true);
-              setContextAt(null);
-            }}
-            onKey={() => {
-              setFocusKey(true);
-              setSettingsOpen(true);
-              setContextAt(null);
-            }}
-            onEmotes={() => {
-              setEmotesOpen(true);
-              setContextAt(null);
-            }}
-            onAbout={() => {
-              setAboutOpen(true);
-              setContextAt(null);
-            }}
-            onPatch={(partial) => {
-              void patch(partial);
-              setContextAt(null);
-            }}
-            onQuit={() => void bridge.quit()}
-          />
-        </div>
-      ) : null}
-      {emotesOpen ? (
-        <EmotePicker
-          clips={library.manifest.clips}
-          urls={library.urls}
-          poster={popbotClip.poster}
-          onPick={(id) => {
-            setPicked(id);
-            setEmotesOpen(false);
-          }}
-          onClose={() => setEmotesOpen(false)}
-        />
-      ) : null}
-      {aboutOpen ? (
-        <div className="popbot-sheet is-about" role="dialog" aria-label="About" data-testid="about">
-          <p className="popbot-kicker">About</p>
-          <h2>{APP_VISIBLE_NAME}</h2>
-          <p>Version {version || "2.3.0"}</p>
-          <p className="popbot-note">PopBot listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
-          <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
-            Close
-          </button>
-        </div>
-      ) : null}
+      {menuOpen || contextAt || emotesOpen || aboutOpen
+        ? createPortal(
+            <div className="popbot-overlay-root">
+              {emotesOpen || aboutOpen ? (
+                <button
+                  type="button"
+                  className="popbot-backdrop"
+                  aria-label="Close"
+                  onClick={() => {
+                    setEmotesOpen(false);
+                    setAboutOpen(false);
+                  }}
+                />
+              ) : null}
+              {menuOpen ? (
+                <AppMenu
+                  settings={settings}
+                  onSettings={() => {
+                    setFocusKey(false);
+                    setSettingsOpen(true);
+                    setMenuOpen(false);
+                  }}
+                  onKey={() => {
+                    setFocusKey(true);
+                    setSettingsOpen(true);
+                    setMenuOpen(false);
+                  }}
+                  onEmotes={() => {
+                    setEmotesOpen(true);
+                    setMenuOpen(false);
+                  }}
+                  onAbout={() => {
+                    setAboutOpen(true);
+                    setMenuOpen(false);
+                  }}
+                  onPatch={(partial) => void patch(partial)}
+                  onQuit={() => void bridge.quit()}
+                />
+              ) : null}
+              {contextAt ? (
+                <div className="popbot-menu is-context" style={{ left: contextAt.x, top: contextAt.y }} role="menu" data-testid="avatar-menu">
+                  <MenuList
+                    settings={settings}
+                    onSettings={() => {
+                      setFocusKey(false);
+                      setSettingsOpen(true);
+                      setContextAt(null);
+                    }}
+                    onKey={() => {
+                      setFocusKey(true);
+                      setSettingsOpen(true);
+                      setContextAt(null);
+                    }}
+                    onEmotes={() => {
+                      setEmotesOpen(true);
+                      setContextAt(null);
+                    }}
+                    onAbout={() => {
+                      setAboutOpen(true);
+                      setContextAt(null);
+                    }}
+                    onPatch={(partial) => {
+                      void patch(partial);
+                      setContextAt(null);
+                    }}
+                    onQuit={() => void bridge.quit()}
+                  />
+                </div>
+              ) : null}
+              {emotesOpen ? (
+                <EmotePicker
+                  clips={library.manifest.clips}
+                  urls={library.urls}
+                  poster={popbotClip.poster}
+                  onPick={(id) => {
+                    setPicked(id);
+                    setEmotesOpen(false);
+                  }}
+                  onClose={() => setEmotesOpen(false)}
+                />
+              ) : null}
+              {aboutOpen ? (
+                <div className="popbot-sheet is-about" role="dialog" aria-label="About" data-testid="about">
+                  <p className="popbot-kicker">About</p>
+                  <h2>{APP_VISIBLE_NAME}</h2>
+                  <p>Version {version || "2.3.0"}</p>
+                  <p className="popbot-note">PopBot listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
+                  <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
+                    Close
+                  </button>
+                </div>
+              ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={(open) => {
@@ -311,37 +330,123 @@ function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onPatch, onQ
   return (
     <>
       <button type="button" role="menuitem" onClick={onSettings}>
-        Settings
+        <MenuIcon name="settings" />
+        <span>Settings</span>
       </button>
       <button type="button" role="menuitem" data-testid="menu-key" onClick={onKey}>
-        xAI key
+        <MenuIcon name="key" />
+        <span>xAI key</span>
       </button>
       <button type="button" role="menuitem" data-testid="menu-emotes" onClick={onEmotes}>
-        Emotes
+        <MenuIcon name="emotes" />
+        <span>Emotes</span>
       </button>
       <button type="button" role="menuitemcheckbox" aria-checked={settings.alwaysOnTop} onClick={() => onPatch({ alwaysOnTop: !settings.alwaysOnTop })}>
-        Always on top
-        <i>{settings.alwaysOnTop ? "On" : "Off"}</i>
+        <MenuIcon name="pin" />
+        <span>Always on top</span>
+        <Switch on={settings.alwaysOnTop} />
       </button>
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={settings.launchAtStartup}
-        onClick={() => onPatch({ launchAtStartup: !settings.launchAtStartup })}
-      >
-        Start with Windows
-        <i>{settings.launchAtStartup ? "On" : "Off"}</i>
+      <button type="button" role="menuitemcheckbox" aria-checked={settings.launchAtStartup} onClick={() => onPatch({ launchAtStartup: !settings.launchAtStartup })}>
+        <MenuIcon name="windows" />
+        <span>Start with Windows</span>
+        <Switch on={settings.launchAtStartup} />
       </button>
       <button type="button" role="menuitemcheckbox" aria-checked={settings.funEmotes} onClick={() => onPatch({ funEmotes: !settings.funEmotes })}>
-        Random fun emote while idle
-        <i>{settings.funEmotes ? "On" : "Off"}</i>
+        <MenuIcon name="spark" />
+        <span>Random fun emote while idle</span>
+        <Switch on={settings.funEmotes} />
       </button>
       <button type="button" role="menuitem" data-testid="menu-about" onClick={onAbout}>
-        About
+        <MenuIcon name="about" />
+        <span>About</span>
       </button>
       <button type="button" role="menuitem" className="is-quit" onClick={onQuit}>
-        Quit
+        <MenuIcon name="quit" />
+        <span>Quit</span>
       </button>
     </>
+  );
+}
+
+function Switch({ on }: { on: boolean }) {
+  return (
+    <span className="popbot-switch" data-on={on ? "true" : "false"}>
+      <span />
+    </span>
+  );
+}
+
+function MenuIcon({ name }: { name: "settings" | "key" | "emotes" | "pin" | "windows" | "spark" | "about" | "quit" }) {
+  const common = {
+    width: 16,
+    height: 16,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+  if (name === "settings") {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6" />
+      </svg>
+    );
+  }
+  if (name === "key") {
+    return (
+      <svg {...common}>
+        <circle cx="8" cy="14" r="3.2" />
+        <path d="M11 14h10l-2 2M17 14l2-2" />
+      </svg>
+    );
+  }
+  if (name === "emotes") {
+    return (
+      <svg {...common}>
+        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      </svg>
+    );
+  }
+  if (name === "pin") {
+    return (
+      <svg {...common}>
+        <path d="M9 4h6l-1 6h3l-7 10 1.2-6H8L9 4z" />
+      </svg>
+    );
+  }
+  if (name === "windows") {
+    return (
+      <svg {...common}>
+        <rect x="4" y="5" width="16" height="12" rx="1.5" />
+        <path d="M4 9h16" />
+      </svg>
+    );
+  }
+  if (name === "spark") {
+    return (
+      <svg {...common}>
+        <path d="M12 3l1.4 5.2L18 10l-4.6 1.8L12 17l-1.4-5.2L6 10l4.6-1.8L12 3zM18 15l.6 2 2 .6-2 .6-.6 2-.6-2-2-.6 2-.6.6-2z" />
+      </svg>
+    );
+  }
+  if (name === "about") {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 11v5M12 8h.01" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
   );
 }

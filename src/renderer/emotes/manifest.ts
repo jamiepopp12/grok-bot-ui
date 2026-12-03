@@ -196,9 +196,11 @@ export function thumbFor(clip: EmoteClip, urls: Map<string, string>): string | n
   return lookupClipUrl(urls, `thumbs/${clip.id}.jpg`);
 }
 
+const FUN_CATEGORIES = new Set<EmoteCategory>(["gesture", "dance", "hero"]);
+
 /** Gesture, dance, and hero clips. Core call states stay out of the idle surprise. */
 export function pickFunEmote(clips: EmoteClip[], random: () => number = Math.random): EmoteClip | null {
-  const pool = clips.filter((clip) => clip.category !== "core");
+  const pool = clips.filter((clip) => FUN_CATEGORIES.has(clip.category));
   if (!pool.length) return null;
   const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
   return pool[index] ?? null;

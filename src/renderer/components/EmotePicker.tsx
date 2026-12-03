@@ -8,6 +8,20 @@ const LABELS: Record<string, string> = {
   hero: "Hero",
 };
 
+function playPreview(card: HTMLElement, play: boolean) {
+  const node = card.querySelector("video");
+  if (!node) return;
+  if (!play) {
+    node.pause();
+    node.currentTime = 0;
+    return;
+  }
+  node.muted = true;
+  node.loop = true;
+  node.currentTime = 0;
+  void node.play().catch(() => undefined);
+}
+
 export function EmotePicker({
   clips,
   urls,
@@ -48,24 +62,12 @@ export function EmotePicker({
                     className="popbot-emote-card"
                     data-testid={`emote-${clip.id}`}
                     onClick={() => onPick(clip.id)}
+                    onMouseEnter={(event) => playPreview(event.currentTarget, true)}
+                    onMouseLeave={(event) => playPreview(event.currentTarget, false)}
+                    onFocus={(event) => playPreview(event.currentTarget, true)}
+                    onBlur={(event) => playPreview(event.currentTarget, false)}
                   >
-                    <video
-                      muted
-                      playsInline
-                      preload="metadata"
-                      poster={thumb}
-                      src={preview ?? undefined}
-                      onMouseEnter={(event) => {
-                        const node = event.currentTarget;
-                        node.currentTime = 0;
-                        void node.play().catch(() => undefined);
-                      }}
-                      onMouseLeave={(event) => {
-                        const node = event.currentTarget;
-                        node.pause();
-                        node.currentTime = 0;
-                      }}
-                    />
+                    <video muted playsInline preload="metadata" poster={thumb} src={preview ?? undefined} />
                     <span>{clip.id}</span>
                   </button>
                 );
@@ -74,7 +76,7 @@ export function EmotePicker({
           </section>
         ))}
         {!groups.some((group) => group.category === "dance" || group.category === "hero") ? (
-          <p className="popbot-note">Dance and hero clips show up here when they are added.</p>
+          <p className="popbot-note is-center">Dance and hero clips show up here when they are added.</p>
         ) : null}
       </div>
     </div>

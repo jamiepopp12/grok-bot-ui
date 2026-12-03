@@ -44,11 +44,19 @@ describe("emote clips", () => {
 
   it("uses the shipped manifest: webm first, speaking is talking, sleep is idle", () => {
     const shipped = parseEmoteManifest(JSON.parse(readFileSync(new URL("../assets/popbot/manifest.json", import.meta.url), "utf8")));
-    expect(shipped.clips).toHaveLength(8);
+    expect(shipped.clips).toHaveLength(23);
     expect(shipped.poster).toBe("poppbot-new.jpg");
     expect(shipped.clips.find((clip) => clip.id === "idle")).toMatchObject({ src: "emotes/idle.webm", fallback: "emotes/idle.mp4", loop: true });
     expect(shipped.clips.find((clip) => clip.id === "talking")?.loop).toBe(true);
     expect(shipped.clips.find((clip) => clip.id === "listening")?.loop).toBe(false);
+    expect(shipped.clips.filter((clip) => clip.loop).map((clip) => clip.id).sort()).toEqual([
+      "dance-groove",
+      "dance-robot",
+      "dance-shuffle",
+      "hero-hover",
+      "idle",
+      "talking",
+    ]);
     const urls = indexClipUrls({
       "/repo/assets/popbot/poppbot-new.jpg": "/poster.jpg",
       "/repo/assets/popbot/emotes/idle.webm": "/idle.webm",
@@ -63,7 +71,11 @@ describe("emote clips", () => {
     expect(shipped.clips.find((clip) => clip.id === "idle")?.category).toBe("core");
     const fun = pickFunEmote(shipped.clips, () => 0);
     expect(fun?.category).not.toBe("core");
-    expect(groupEmotes(shipped.clips).map((group) => group.category)).toEqual(["core", "gesture"]);
+    expect(groupEmotes(shipped.clips).map((group) => group.category)).toEqual(["core", "gesture", "dance", "hero"]);
+    for (let step = 0; step < shipped.clips.length; step += 1) {
+      const fun = pickFunEmote(shipped.clips, () => step / shipped.clips.length);
+      expect(["gesture", "dance", "hero"]).toContain(fun?.category);
+    }
     const dance = parseEmoteManifest([{ name: "spin", file_webm: "emotes/spin.webm", category: "dance", loop: false }]);
     expect(groupEmotes(dance.clips).map((group) => group.category)).toEqual(["dance"]);
     expect(dance.clips[0]?.category).toBe("dance");
