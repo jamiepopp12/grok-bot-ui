@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0
+
+The window, taskbar, and installer icon are Popp Bot's portrait. PopBot plays pre-rendered emote clips for idle, listening, talking, and thinking, and shows the still portrait if a clip is missing. The install folder, app id, and saved xAI key are unchanged.
+
+The CI artifact is `GrokBotUI-Setup-2.2.0`.
+
 ## 2.1.0
 
 PopBot is a normal window again. The name on the window, tray, installer, and Start menu is PopBot. The install folder, app id, and saved xAI key stay where 2.0.0 left them.

@@ -12,7 +12,7 @@ describe("2.0.0 in-place upgrade", () => {
     const workflow = read("../.github/workflows/test-installer.yml");
     const pkg = JSON.parse(read("../package.json")) as { version: string };
 
-    expect(pkg.version).toBe("2.1.0");
+    expect(pkg.version).toBe("2.2.0");
     expect(builder).toMatch(/^appId: com\.jamiepopp\.grokui$/m);
     expect(builder).toMatch(/^productName: PopBot$/m);
     expect(builder).toMatch(/^executableName: GrokBotUI$/m);
@@ -26,8 +26,8 @@ describe("2.0.0 in-place upgrade", () => {
     expect(main).toContain('app.setAppUserModelId("com.jamiepopp.grokui")');
     expect(main).toContain('path.join(app.getPath("appData"), "Grok UI")');
     expect(secrets).toContain('xai: "GrokUI/xai"');
-    expect(workflow).toContain("name: GrokBotUI-Setup-2.1.0");
-    expect(workflow).toContain("path: release/GrokBotUI-Setup-2.1.0.exe");
+    expect(workflow).toContain("name: GrokBotUI-Setup-2.2.0");
+    expect(workflow).toContain("path: release/GrokBotUI-Setup-2.2.0.exe");
     expect(main).not.toContain("setAlwaysOnTop(true");
     expect(main).toContain('title: "PopBot"');
   });
