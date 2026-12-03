@@ -1,8 +1,14 @@
 # Changelog
 
+## 2.3.0
+
+The name on the window, tray, menus, installer, and shortcuts is Popp Bot. The window has a custom title bar, an app menu, a right-click menu on the avatar, and the same choices in the tray. Settings, the xAI key, emotes, always-on-top, start with Windows, about, and quit are in each menu. Always on top stays off until it is turned on. Menus and dialogs sit above the avatar. The emote picker groups all manifest clips by category, including dance and hero. A random idle emote, off by default, plays a gesture, dance, or hero clip. Wake and call behavior are unchanged.
+
+The CI artifact is `GrokBotUI-Setup-2.3.0`.
+
 ## 2.2.0
 
-The window, taskbar, and installer icon are Popp Bot's portrait. PopBot plays pre-rendered emote clips for idle, listening, talking, and thinking, and shows the still portrait if a clip is missing. The install folder, app id, and saved xAI key are unchanged.
+The window, taskbar, and installer icon are Popp Bot's portrait. Popp Bot plays pre-rendered emote clips for idle, listening, talking, and thinking, and shows the still portrait if a clip is missing. The install folder, app id, and saved xAI key are unchanged.
 
 The CI artifact is `GrokBotUI-Setup-2.2.0`.
 

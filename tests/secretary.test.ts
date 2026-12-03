@@ -248,6 +248,8 @@ describe("intent", () => {
 describe("settings", () => {
   it("defaults the quiet hang-up to 60 seconds and moves a saved 30 once", () => {
     expect(defaultSettings().silenceSeconds).toBe(60);
+    expect(defaultSettings().alwaysOnTop).toBe(false);
+    expect(defaultSettings().funEmotes).toBe(false);
     expect(migrateSilenceDefault({ silenceSeconds: 30 })).toEqual({ silenceSeconds: 60, silenceDefault60: true, changed: true });
     expect(migrateSilenceDefault({ silenceSeconds: 30, silenceDefault60: true }).changed).toBe(false);
     expect(migrateSilenceDefault({ silenceSeconds: 45 }).silenceSeconds).toBeUndefined();

@@ -73,7 +73,10 @@ contextBridge.exposeInMainWorld("desk", {
   transcribeSidecar: (pcmB64: string) => ipcRenderer.invoke("stt:transcribe", pcmB64),
   openCharactersFolder: () => ipcRenderer.invoke("characters:open"),
   setLaunchAtStartup: (on: boolean) => ipcRenderer.invoke("startup:set", on),
-  windowControl: (action: "minimize" | "close" | "fullscreen") => ipcRenderer.invoke("window:control", action),
+  windowControl: (action: "minimize" | "close" | "maximize" | "fullscreen") => ipcRenderer.invoke("window:control", action),
+  setAlwaysOnTop: (on: boolean) => ipcRenderer.invoke("window:topmost", on),
+  quit: () => ipcRenderer.invoke("app:quit"),
+  syncTray: () => ipcRenderer.invoke("tray:sync"),
   openGrokBot: () => ipcRenderer.invoke("grok:open"),
   callWatch: () => ipcRenderer.invoke("grok:callWatch"),
   summonBot: (url: string) => ipcRenderer.invoke("grok:summon", url),
@@ -108,5 +111,25 @@ contextBridge.exposeInMainWorld("desk", {
     const listener = () => onOpen();
     ipcRenderer.on("tray-settings", listener);
     return () => ipcRenderer.removeListener("tray-settings", listener);
+  },
+  onTrayKey: (onOpen: () => void) => {
+    const listener = () => onOpen();
+    ipcRenderer.on("tray-key", listener);
+    return () => ipcRenderer.removeListener("tray-key", listener);
+  },
+  onTrayEmotes: (onOpen: () => void) => {
+    const listener = () => onOpen();
+    ipcRenderer.on("tray-emotes", listener);
+    return () => ipcRenderer.removeListener("tray-emotes", listener);
+  },
+  onTrayAbout: (onOpen: () => void) => {
+    const listener = () => onOpen();
+    ipcRenderer.on("tray-about", listener);
+    return () => ipcRenderer.removeListener("tray-about", listener);
+  },
+  onTrayPatch: (onPatch: (partial: Partial<Settings>) => void) => {
+    const listener = (_event: IpcRendererEvent, partial: Partial<Settings>) => onPatch(partial);
+    ipcRenderer.on("tray-patch", listener);
+    return () => ipcRenderer.removeListener("tray-patch", listener);
   },
 });

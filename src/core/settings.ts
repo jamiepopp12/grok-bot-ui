@@ -16,6 +16,10 @@ const settingsSchema = z.object({
   micDeviceId: z.string().default(""),
   speakerDeviceId: z.string().default(""),
   launchAtStartup: z.boolean().default(false),
+  /** Window stays above other programs only when Jamie turns this on. */
+  alwaysOnTop: z.boolean().default(false),
+  /** Every few minutes, play a gesture, dance, or hero clip while the desk is idle. */
+  funEmotes: z.boolean().default(false),
   updateFeedUrl: z.string().default(""),
   botChatUrls: z.record(z.string(), z.string()).default({}),
   polishTranscripts: z.boolean().default(false),

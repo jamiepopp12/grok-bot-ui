@@ -91,6 +91,10 @@ export interface Settings {
   micDeviceId: string;
   speakerDeviceId: string;
   launchAtStartup: boolean;
+  /** Off until Jamie asks the window to stay above other programs. */
+  alwaysOnTop: boolean;
+  /** Off until Jamie wants a surprise emote during idle. */
+  funEmotes: boolean;
   /** Generic electron-updater feed. Empty means updates stay off. */
   updateFeedUrl: string;
   /** Optional per-bot chat addresses. Empty until Jamie saves one. */
