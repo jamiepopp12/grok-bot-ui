@@ -103,20 +103,20 @@ export function SettingsDialog({
           </p>
         }
       >
-        <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">PopBot</p>
+        <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">Popp Bot</p>
         <DialogTitle className="mt-1">Settings</DialogTitle>
-        <DialogDescription>PopBot does not speak. It opens and transfers voice calls in the Grok Bot app. Paste a key below to replace the one already saved on this PC.</DialogDescription>
+        <DialogDescription>Popp Bot does not speak. It opens and transfers voice calls in the Grok Bot app. Paste a key below to replace the one already saved on this PC.</DialogDescription>
         <div className="mt-5 space-y-4">
           <section className="settings-panel flex items-center gap-4">
             <img src={poppAvatar} alt="" className="h-16 w-16 shrink-0 rounded-full object-cover object-top" />
             <div>
               <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Assistant</p>
-              <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">PopBot</h3>
+              <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Popp Bot</h3>
               <p className="setting-hint">This window only listens. PoppBot in the Grok Bot app is the voice.</p>
             </div>
           </section>
 
-          <Panel eyebrow="Voice" title="How PopBot sounds">
+          <Panel eyebrow="Voice" title="How Popp Bot sounds">
             <Field label="Windows voice" htmlFor="popp-voice">
               <select id="popp-voice" className="field" value={draft.poppVoice} onChange={(event) => void apply({ ...draft, poppVoice: event.target.value })}>
                 <option value="">Auto · Guy, Christopher, Ryan, then David. Cloud voice is Leo.</option>
@@ -201,10 +201,10 @@ export function SettingsDialog({
             </Row>
             <div>
               <div className="setting-row">
-                <Label htmlFor="listen-timeout">PopBot listen timeout</Label>
+                <Label htmlFor="listen-timeout">Popp Bot listen timeout</Label>
                 <span className="text-sm text-white/70">{draft.listenSeconds <= 0 ? "Off" : `${draft.listenSeconds}s`}</span>
               </div>
-              <p className="setting-hint">Silence before PopBot waits for his name again. Speech and replies start it over. Say “go to sleep” to end it now. The call hang-up timer below is separate.</p>
+              <p className="setting-hint">Silence before Popp Bot waits for his name again. Speech and replies start it over. Say “go to sleep” to end it now. The call hang-up timer below is separate.</p>
               <Slider
                 id="listen-timeout"
                 className="mt-3"
@@ -336,7 +336,7 @@ export function SettingsDialog({
           </Panel>
 
           <Panel eyebrow="This PC" title="Window and updates">
-            <p className="setting-hint">A live call brings the Grok Bot app forward. PopBot stays in this window. Nothing is resized.</p>
+            <p className="setting-hint">A live call brings the Grok Bot app forward. Popp Bot stays in this window. Nothing is resized.</p>
             <Row label="Launch when Windows starts">
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>

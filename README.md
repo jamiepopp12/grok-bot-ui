@@ -1,6 +1,6 @@
-# PopBot 2.3.0
+# Popp Bot 2.3.0
 
-PopBot is a silent secretary for the Grok Bot desktop app. This window never speaks. Voice and conversation happen inside a Grok Bot voice call. The Grok Bot bot named PoppBot is the default voice. The window is a normal desktop window: it can be moved, resized, minimized, and maximized, and it is not pinned above other programs unless Always on top is turned on.
+Popp Bot is a silent secretary for the Grok Bot desktop app. This window never speaks. Voice and conversation happen inside a Grok Bot voice call. The Grok Bot bot named PoppBot is the default voice. The window is a normal desktop window: it can be moved, resized, minimized, and maximized, and it is not pinned above other programs unless Always on top is turned on.
 
 The menu (and the tray, and a right-click on the avatar) opens Settings, the xAI key, the emote picker, Always on top, Start with Windows, About, and Quit.
 

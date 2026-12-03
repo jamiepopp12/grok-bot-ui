@@ -280,7 +280,7 @@ export function SecretaryOverlay({
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
                   <p>Version {version || "2.3.0"}</p>
-                  <p className="popbot-note">PopBot listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
+                  <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close
                   </button>

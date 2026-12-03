@@ -28,7 +28,7 @@ import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
 import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, shouldReplacePersona, withBye } from "./persona-migrate";
-import { secretaryChrome } from "../secretary/chrome";
+import { APP_VISIBLE_NAME, secretaryChrome } from "../secretary/chrome";
 import { driveCall, parseActions } from "../secretary/drive";
 import { migrateSilenceDefault } from "../secretary/silence";
 import { createHostPort, UiaHost } from "./uia-host";
@@ -46,7 +46,7 @@ let sidecarQueue: Promise<unknown> = Promise.resolve();
 let pythonBin = "";
 const uiaHost = new UiaHost(() => resource("windows", "uia-host.ps1"), log);
 
-app.setName("PopBot");
+app.setName(APP_VISIBLE_NAME);
 app.setAppUserModelId("com.jamiepopp.grokui");
 // Folder name stays so an in-place upgrade keeps the saved key and settings.
 app.setPath("userData", path.join(app.getPath("appData"), "Grok UI"));
@@ -223,7 +223,7 @@ function createWindow(): void {
     skipTaskbar: chrome.skipTaskbar,
     autoHideMenuBar: true,
     titleBarStyle: "hidden",
-    title: "PopBot",
+    title: APP_VISIBLE_NAME,
     icon: path.join(app.getAppPath(), "build", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -345,7 +345,7 @@ function ensureTray(): void {
   const image = nativeImage.createFromPath(iconPath);
   if (image.isEmpty()) return;
   tray = new Tray(image.resize({ width: 16, height: 16 }));
-  tray.setToolTip("PopBot");
+  tray.setToolTip(APP_VISIBLE_NAME);
   refreshTray();
   tray.on("click", () => restoreOverlay());
 }

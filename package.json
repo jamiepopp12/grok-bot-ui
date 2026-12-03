@@ -2,7 +2,7 @@
   "name": "grok-ui",
   "version": "2.3.0",
   "private": true,
-  "description": "PopBot for Jamie Popp. Not for redistribution.",
+  "description": "Popp Bot for Jamie Popp. Not for redistribution.",
   "author": "Jamie Popp",
   "main": "dist-electron/main.cjs",
   "type": "module",

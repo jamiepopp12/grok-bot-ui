@@ -987,8 +987,7 @@ html[data-overlay="float"] #root {
   font-family: var(--font-display);
   font-size: 18px;
   font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 .popbot-live {

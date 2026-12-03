@@ -8,7 +8,7 @@ SetCompressorDictSize 32
 
 ; 2.0.0 replaces 1.0.21 in place. appId, product key, exe name, and install dir stay put.
 !define APP_ID "com.jamiepopp.grokui"
-!define APPNAME "PopBot"
+!define APPNAME "Popp Bot"
 !define EXE "GrokBotUI.exe"
 !define VERSION "2.3.0"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\GrokUI"
@@ -21,10 +21,10 @@ InstallDirRegKey HKCU "${REGKEY}" "InstallLocation"
 !define MUI_ICON "..\build\icon.ico"
 !define MUI_UNICON "..\build\icon.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TITLE "Install PopBot"
-!define MUI_WELCOMEPAGE_TEXT "PopBot 2.3.0 for Jamie Popp. This copy is not for redistribution.$\r$\n$\r$\nIt replaces the installed copy in the same folder and keeps the saved xAI key."
+!define MUI_WELCOMEPAGE_TITLE "Install Popp Bot"
+!define MUI_WELCOMEPAGE_TEXT "Popp Bot 2.3.0 for Jamie Popp. This copy is not for redistribution.$\r$\n$\r$\nIt replaces the installed copy in the same folder and keeps the saved xAI key."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch PopBot"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Popp Bot"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
@@ -38,10 +38,12 @@ Section "Install"
   SetOverwrite on
   Delete "$DESKTOP\Grok UI.lnk"
   Delete "$DESKTOP\Grok Bot UI.lnk"
+  Delete "$DESKTOP\PopBot.lnk"
   Delete "$DESKTOP\Popp Bot.lnk"
   Delete "$INSTDIR\GrokUI.exe"
   RMDir /r "$SMPROGRAMS\Grok UI"
   RMDir /r "$SMPROGRAMS\Grok Bot UI"
+  RMDir /r "$SMPROGRAMS\PopBot"
   RMDir /r "$SMPROGRAMS\Popp Bot"
   File /r "..\release\win-unpacked\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -65,8 +67,10 @@ SectionEnd
 Section "Uninstall"
   Delete "$DESKTOP\Grok UI.lnk"
   Delete "$DESKTOP\Grok Bot UI.lnk"
+  Delete "$DESKTOP\PopBot.lnk"
   Delete "$DESKTOP\Popp Bot.lnk"
   Delete "$DESKTOP\${APPNAME}.lnk"
+  RMDir /r "$SMPROGRAMS\PopBot"
   Delete "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\Uninstall.lnk"
   RMDir "$SMPROGRAMS\${APPNAME}"
