@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.1
+
+The teal ring mark is gone. The portrait is used on the first-run screen, the title bar, About, Settings, and the window, tray, and installer icons. Emote clips are not force-muted, so a clip that has sound plays at the voice-volume setting. The clips shipped today have no audio track.
+
+The CI artifact is `GrokBotUI-Setup-2.3.1`.
+
 ## 2.3.0
 
 The name on the window, tray, menus, installer, and shortcuts is Popp Bot. The first-run screen shows that name once and does not tell Jamie to paste a key in a paragraph. Right-click on the title bar no longer re-raises the window, and a tray right-click does not also restore it. The window has a custom title bar, an app menu, a right-click menu on the avatar, and the same choices in the tray. Settings, the xAI key, emotes, always-on-top, start with Windows, about, and quit are in each menu. Always on top stays off until it is turned on. Menus and dialogs sit above the avatar. The emote picker groups all manifest clips by category, including dance and hero. A random idle emote, off by default, plays a gesture, dance, or hero clip. Wake and call behavior are unchanged.

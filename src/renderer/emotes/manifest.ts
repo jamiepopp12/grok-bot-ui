@@ -202,6 +202,12 @@ const FUN_CATEGORIES = new Set<EmoteCategory>(["gesture", "dance", "hero"]);
 export function pickFunEmote(clips: EmoteClip[], random: () => number = Math.random): EmoteClip | null {
   const pool = clips.filter((clip) => FUN_CATEGORIES.has(clip.category));
   if (!pool.length) return null;
-  const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
+const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
   return pool[index] ?? null;
+}
+
+/** HTML media volume is 0 to 1. The voice slider runs past 1, so it is scaled down to that range. */
+export function emoteElementVolume(voiceVolume: number): number {
+  if (!Number.isFinite(voiceVolume)) return 1;
+  return Math.min(1, Math.max(0, voiceVolume / 3));
 }

@@ -12,7 +12,7 @@ describe("2.0.0 in-place upgrade", () => {
     const workflow = read("../.github/workflows/test-installer.yml");
     const pkg = JSON.parse(read("../package.json")) as { version: string };
 
-    expect(pkg.version).toBe("2.3.0");
+    expect(pkg.version).toBe("2.3.1");
     expect(builder).toMatch(/^appId: com\.jamiepopp\.grokui$/m);
     expect(builder).toMatch(/^productName: Popp Bot$/m);
     expect(builder).toMatch(/^executableName: GrokBotUI$/m);
@@ -26,8 +26,8 @@ describe("2.0.0 in-place upgrade", () => {
     expect(main).toContain('app.setAppUserModelId("com.jamiepopp.grokui")');
     expect(main).toContain('path.join(app.getPath("appData"), "Grok UI")');
     expect(secrets).toContain('xai: "GrokUI/xai"');
-    expect(workflow).toContain("name: GrokBotUI-Setup-2.3.0");
-    expect(workflow).toContain("path: release/GrokBotUI-Setup-2.3.0.exe");
+    expect(workflow).toContain("name: GrokBotUI-Setup-2.3.1");
+    expect(workflow).toContain("path: release/GrokBotUI-Setup-2.3.1.exe");
     expect(main).toContain("system-context-menu");
     expect(main).not.toContain("setAlwaysOnTop(true");
     const onboarding = read("../src/renderer/components/Onboarding.tsx");
@@ -40,7 +40,11 @@ describe("2.0.0 in-place upgrade", () => {
     expect(webm).toHaveLength(23);
     expect(mp4).toHaveLength(23);
     expect(builder).toContain("dist/**/*");
-    expect(read("../src/renderer/emotes/library.ts")).toContain("assets/popbot/emotes/*.{webm,mp4}");
+    expect(read("../src/renderer/components/Emblem.tsx")).not.toContain("M34 72");
+    expect(read("../src/renderer/components/Emblem.tsx")).toContain("poppbot-new.jpg");
+    expect(read("../scripts/popbot-icons.mjs")).toContain("assets/popbot/poppbot-new.jpg");
+    expect(nsi).toContain('!define MUI_ICON "..\\build\\icon.ico"');
+    expect(builder).toContain("icon: build/icon.ico");
     expect(main).toContain("title: APP_VISIBLE_NAME");
     expect(main).toContain("setName(APP_VISIBLE_NAME)");
     expect(main).toContain("setToolTip(APP_VISIBLE_NAME)");

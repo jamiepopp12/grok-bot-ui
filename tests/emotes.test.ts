@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { emoteForPose, groupEmotes, indexClipUrls, parseEmoteManifest, pickFunEmote, resolveClip } from "../src/renderer/emotes/manifest";
+import { emoteElementVolume, emoteForPose, groupEmotes, indexClipUrls, parseEmoteManifest, pickFunEmote, resolveClip } from "../src/renderer/emotes/manifest";
 
 describe("emote clips", () => {
   const manifest = parseEmoteManifest({
@@ -79,5 +79,8 @@ describe("emote clips", () => {
     const dance = parseEmoteManifest([{ name: "spin", file_webm: "emotes/spin.webm", category: "dance", loop: false }]);
     expect(groupEmotes(dance.clips).map((group) => group.category)).toEqual(["dance"]);
     expect(dance.clips[0]?.category).toBe("dance");
+    expect(emoteElementVolume(3)).toBe(1);
+    expect(emoteElementVolume(0)).toBe(0);
+    expect(emoteElementVolume(Number.NaN)).toBe(1);
   });
 });

@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import type { ResolvedClip } from "./manifest";
+import { emoteElementVolume } from "./manifest";
 
 const FADE_MS = 280;
 
 /** Two hardware-decoded videos. The visible one fades in; the other pauses after the fade. */
-export function EmotePlayer({ clip, label, onEnded }: { clip: ResolvedClip; label: string; onEnded?: () => void }) {
+export function EmotePlayer({
+  clip,
+  label,
+  volume = 1,
+  onEnded,
+}: {
+  clip: ResolvedClip;
+  label: string;
+  volume?: number;
+  onEnded?: () => void;
+}) {
   const layerRef = useRef<Array<HTMLVideoElement | null>>([null, null]);
   const shownRef = useRef(0);
   const endedRef = useRef(onEnded);
@@ -29,6 +40,8 @@ export function EmotePlayer({ clip, label, onEnded }: { clip: ResolvedClip; labe
       }, FADE_MS);
     };
     video.loop = clip.loop;
+    video.muted = false;
+    video.volume = emoteElementVolume(volume);
     video.onended = () => {
       if (!clip.loop) endedRef.current?.();
     };
@@ -42,7 +55,15 @@ export function EmotePlayer({ clip, label, onEnded }: { clip: ResolvedClip; labe
     const play = video.play();
     if (play) {
       play.then(reveal).catch(() => {
-        if (!cancelled) setFailed(true);
+        video.muted = true;
+        const retry = video.play();
+        if (!retry) {
+          reveal();
+          return;
+        }
+        retry.then(reveal).catch(() => {
+          if (!cancelled) setFailed(true);
+        });
       });
     } else {
       reveal();
@@ -50,7 +71,7 @@ export function EmotePlayer({ clip, label, onEnded }: { clip: ResolvedClip; labe
     return () => {
       cancelled = true;
     };
-  }, [clip.loop, clip.src]);
+  }, [clip.loop, clip.src, volume]);
 
   const still = !clip.src || failed;
   return (
@@ -63,7 +84,6 @@ export function EmotePlayer({ clip, label, onEnded }: { clip: ResolvedClip; labe
           }}
           className="emote-video"
           data-visible={shown === index && !still ? "true" : "false"}
-          muted
           playsInline
           preload="auto"
           poster={clip.poster ?? undefined}

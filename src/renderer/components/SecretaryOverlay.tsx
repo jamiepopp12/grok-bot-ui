@@ -4,6 +4,7 @@ import { POPP_BOT_ID } from "../../bots/handoff";
 import { BOTS } from "../../bots/map";
 import type { Character, Settings } from "../../core/types";
 import { APP_VISIBLE_NAME } from "../../secretary/chrome";
+import { Emblem } from "./Emblem";
 import { getBridge } from "../bridge";
 import { EmotePlayer } from "../emotes/EmotePlayer";
 import { popbotLibrary } from "../emotes/library";
@@ -159,6 +160,7 @@ export function SecretaryOverlay({
             event.preventDefault();
           }}
         >
+          <Emblem className="popp-portrait-mark" />
           <p className="popbot-word">{APP_VISIBLE_NAME}</p>
           <p className="popbot-live">
             {poseLabel}
@@ -194,7 +196,7 @@ export function SecretaryOverlay({
           }}
         >
           {desk.state.botId === POPP_BOT_ID ? (
-            <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} onEnded={() => setPicked(null)} />
+            <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => setPicked(null)} />
           ) : (
             <img className={`secretary-portrait is-${desk.state.pose}`} src={portrait} alt="" />
           )}
@@ -286,9 +288,10 @@ export function SecretaryOverlay({
               ) : null}
               {aboutOpen ? (
                 <div className="popbot-sheet is-about" role="dialog" aria-label="About" data-testid="about">
+                  <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.3.0"}</p>
+                  <p>Version {version || "2.3.1"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close

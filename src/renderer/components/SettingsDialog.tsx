@@ -12,7 +12,7 @@ import { Label } from "./ui/label";
 import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
-import poppAvatar from "../../../assets/characters/popp-bot/parts/head.png";
+import { Emblem } from "./Emblem";
 
 export function SettingsDialog({
   open,
@@ -108,7 +108,7 @@ export function SettingsDialog({
         <DialogDescription>Popp Bot does not speak. It opens and transfers voice calls in the Grok Bot app. Paste a key below to replace the one already saved on this PC.</DialogDescription>
         <div className="mt-5 space-y-4">
           <section className="settings-panel flex items-center gap-4">
-            <img src={poppAvatar} alt="" className="h-16 w-16 shrink-0 rounded-full object-cover object-top" />
+            <Emblem className="popp-portrait-settings" />
             <div>
               <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Assistant</p>
               <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Popp Bot</h3>

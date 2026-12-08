@@ -976,9 +976,34 @@ html[data-overlay="float"] #root {
   backdrop-filter: blur(16px);
 }
 
+.popp-portrait {
+  display: block;
+  aspect-ratio: 1;
+  object-fit: cover;
+  object-position: center 15%;
+  border-radius: 50%;
+  border: 2px solid rgba(127, 231, 255, 0.75);
+  box-shadow: 0 0 18px rgba(127, 231, 255, 0.35);
+}
+
+.popp-portrait-mark {
+  width: 32px;
+  height: 32px;
+  flex: none;
+}
+
+.popp-portrait-about,
+.popp-portrait-settings {
+  width: 72px;
+  height: 72px;
+}
+
 .popbot-drag {
+  display: flex;
   min-width: 0;
   flex: 1;
+  align-items: center;
+  gap: 10px;
   -webkit-app-region: drag;
 }
 
