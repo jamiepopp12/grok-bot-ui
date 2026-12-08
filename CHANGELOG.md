@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.2
+
+The console.x.ai link on the first-run screen and in Settings opens in the system browser. Only https addresses leave the window.
+
+The CI artifact is `GrokBotUI-Setup-2.3.2`.
+
 ## 2.3.1
 
 The teal ring mark is gone. The portrait is used on the first-run screen, the title bar, About, Settings, and the window, tray, and installer icons. Emote clips are not force-muted, so a clip that has sound plays at the voice-volume setting. The clips shipped today have no audio track.

@@ -13,6 +13,8 @@ import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 import { Emblem } from "./Emblem";
+import { ExternalLink } from "./ExternalLink";
+import { XAI_CONSOLE_URL } from "../../core/external-link";
 
 export function SettingsDialog({
   open,
@@ -365,6 +367,13 @@ export function SettingsDialog({
             <Field label="xAI API key" htmlFor="xai-key" hint="Stored on this PC. The saved key is never shown.">
               <Input id="xai-key" type="password" autoComplete="off" value={xai} placeholder="Paste a new key to replace the saved one" onChange={(event) => setXai(event.target.value)} />
             </Field>
+            <p className="setting-hint">
+              Create a key at{" "}
+              <ExternalLink className="underline" href={XAI_CONSOLE_URL}>
+                console.x.ai
+              </ExternalLink>
+              .
+            </p>
             <Field label="ElevenLabs key, optional" htmlFor="eleven-key">
               <Input id="eleven-key" type="password" autoComplete="off" value={eleven} placeholder="Only if you designed a voice there" onChange={(event) => setEleven(event.target.value)} />
             </Field>

@@ -78,6 +78,7 @@ contextBridge.exposeInMainWorld("desk", {
   quit: () => ipcRenderer.invoke("app:quit"),
   syncTray: () => ipcRenderer.invoke("tray:sync"),
   openGrokBot: () => ipcRenderer.invoke("grok:open"),
+  openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),
   callWatch: () => ipcRenderer.invoke("grok:callWatch"),
   summonBot: (url: string) => ipcRenderer.invoke("grok:summon", url),
   hangupCall: () => ipcRenderer.invoke("grok:hangup"),

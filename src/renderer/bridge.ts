@@ -2,6 +2,7 @@ import packageJson from "../../package.json";
 import { parseCharacter } from "../core/characters";
 import { testElevenKey } from "../core/elevenlabs";
 import { offlineDeskReply } from "../core/preview";
+import { externalHttpsUrl } from "../core/external-link";
 import { parseSettings } from "../core/settings";
 import { NEW_BOT_TEMPLATE } from "../core/template";
 import type { PhraseBook } from "../bots/personality";
@@ -60,6 +61,7 @@ export interface DeskBridge {
   quit(): Promise<void>;
   syncTray(): Promise<void>;
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
+  openExternal(url: string): Promise<boolean>;
   callWatch(): Promise<{ ok: boolean; window: boolean; state: "live" | "idle" | "unknown"; names: string[] }>;
   summonBot(url: string): Promise<{ ok: boolean; started: boolean; message: string }>;
   hangupCall(): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
@@ -246,6 +248,12 @@ const previewBridge: DeskBridge = {
   },
   async openGrokBot() {
     return { ok: false, message: "Grok Bot opens from the installed app." };
+  },
+  async openExternal(url: string) {
+    const allowed = externalHttpsUrl(url);
+    if (!allowed) return false;
+    window.open(allowed, "_blank", "noopener,noreferrer");
+    return true;
   },
   async callWatch() {
     return { ok: false, window: false, state: "unknown" as const, names: [] as string[] };

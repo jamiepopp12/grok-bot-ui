@@ -22,6 +22,7 @@ import { cosine, speakerDecision, SPEAKER_NEEDS_INSTALL, SPEAKER_THRESHOLD } fro
 import { mergeSavedTransferPhrases } from "../bots/phrases";
 import { summonTarget } from "../bots/switcher";
 import { halfLayout } from "../core/layout";
+import { externalHttpsUrl } from "../core/external-link";
 import { overlayEffect } from "../core/window-policy";
 import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
 import { wipeBotDesk } from "../botdesk/dispatch";
@@ -238,6 +239,27 @@ function createWindow(): void {
   });
   applyTopmost();
   win.setMenu(null);
+  const openHttps = (raw: string): boolean => {
+    const url = externalHttpsUrl(raw);
+    if (!url) return false;
+    void shell.openExternal(url);
+    log(`open external ${new URL(url).host}`);
+    return true;
+  };
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openHttps(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (externalHttpsUrl(url)) {
+      event.preventDefault();
+      openHttps(url);
+      return;
+    }
+    const current = win?.webContents.getURL() ?? "";
+    const local = url.startsWith("file:") || url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:");
+    if (!local && url !== current) event.preventDefault();
+  });
   // A right-click on the custom title bar is a Windows non-client click. Letting
   // the system menu run re-raises this window in a loop.
   win.on("system-context-menu", (event) => {
@@ -957,6 +979,13 @@ function registerIpc(): void {
   });
   ipcMain.handle("tray:sync", () => {
     refreshTray();
+  });
+  ipcMain.handle("shell:openExternal", (_event, raw: string) => {
+    const url = externalHttpsUrl(String(raw ?? ""));
+    if (!url) return false;
+    void shell.openExternal(url);
+    log(`open external ${new URL(url).host}`);
+    return true;
   });
   ipcMain.handle("grok:open", async () => {
     log("open grok bot clicked");

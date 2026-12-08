@@ -5,6 +5,8 @@ import { matchWake } from "../../core/fuzzy";
 import type { Character, Settings, WakeSensitivity } from "../../core/types";
 import { WhisperClient } from "../stt/whisperClient";
 import { Emblem } from "./Emblem";
+import { ExternalLink } from "./ExternalLink";
+import { XAI_CONSOLE_URL } from "../../core/external-link";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -93,9 +95,9 @@ export function Onboarding({
               <h2 className="font-display text-3xl">xAI key</h2>
               <p className="text-sm leading-relaxed text-white/60">
                 Used by Popp Bot to understand a transfer. The saved key stays on this PC and is never shown. Create one at{" "}
-                <a className="text-[var(--accent)] underline" href="https://console.x.ai/team/default/api-keys" target="_blank" rel="noreferrer">
+                <ExternalLink className="text-[var(--accent)] underline" href={XAI_CONSOLE_URL}>
                   console.x.ai
-                </a>
+                </ExternalLink>
                 .
               </p>
               <div className="space-y-2">
