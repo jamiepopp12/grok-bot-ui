@@ -4,6 +4,7 @@ import { callAudioActive, callAudioFromHost } from "../secretary/audio";
 import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
 import { classifyIntent, hangupDecisionMs, localIntent } from "../secretary/intent";
+import { listeningStaysActive, markTransferUi, splitTransferDrive } from "../secretary/race";
 import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
 import type { Settings } from "../core/types";
 import { MicLoop } from "./audio/mic";
@@ -39,22 +40,32 @@ export function useSecretary(settings: Settings): {
     if (next.phase === "calling" && previous !== "calling") connectedAtRef.current = now;
     stateRef.current = { ...next, actions: [] };
     setState(next);
+    if (!listeningStaysActive(next.phase)) return;
     if (!next.actions.length) return;
     const actions = next.actions;
+    const batches = (() => {
+      const split = splitTransferDrive(actions);
+      return split.first.length ? [split.first, split.later.filter((action) => action.type !== "set-avatar")] : [actions];
+    })();
     chainRef.current = chainRef.current.then(async () => {
-      try {
-        const report = await bridge.secretaryDrive(actions);
-        if (!report.ok) {
-          bridge.deskLog(`secretary drive ${report.error ?? "failed"}`);
-          setNote(report.error === "no_window" ? "Open Grok Bot, then say Popp Bot again." : "Grok Bot did not take the call click.");
+      for (const batch of batches) {
+        if (!batch.length) continue;
+        try {
+          const report = await bridge.secretaryDrive(batch);
+          if (!report.ok) {
+            bridge.deskLog(`secretary drive ${report.error ?? "failed"}`);
+            setNote(report.error === "no_window" ? "Open Grok Bot, then say Popp Bot again." : "Grok Bot did not take the call click.");
+            apply({ type: "failed" });
+            return;
+          }
+          setNote(null);
+          bridge.deskLog(`secretary ${batch.map((action) => action.type).join(" ")}`);
+        } catch (error) {
+          bridge.deskLog(`secretary drive ${error instanceof Error ? error.message : "failed"}`);
           apply({ type: "failed" });
           return;
         }
-        setNote(null);
-        bridge.deskLog(`secretary ${actions.map((action) => action.type).join(" ")}`);
-      } catch (error) {
-        bridge.deskLog(`secretary drive ${error instanceof Error ? error.message : "failed"}`);
-        apply({ type: "failed" });
+        await new Promise((resolve) => setTimeout(resolve, 0));
       }
     });
   };
@@ -92,7 +103,8 @@ export function useSecretary(settings: Settings): {
       const intent = localIntent(text);
       if (intent.type === "none") return;
       fastFired = true;
-      bridge.deskLog(`transfer fast ${intent.type} ${hangupDecisionMs(partialAt, Date.now())}ms`);
+      const race = markTransferUi(Date.now());
+      bridge.deskLog(`transfer ui ${hangupDecisionMs(partialAt, race.uiAt)}ms before grok`);
       applyRef.current({ type: "intent", intent });
     };
     const onSegment = async (pcm: Float32Array) => {

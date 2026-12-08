@@ -27,11 +27,11 @@ jobs:
           $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
           npm run installer:win
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          if ($version -ne "2.3.4") { throw "installer artifact is pinned to 2.3.4, package.json is $version" }
-          $setup = "release\GrokBotUI-Setup-2.3.4.exe"
+          if ($version -ne "2.3.5") { throw "installer artifact is pinned to 2.3.5, package.json is $version" }
+          $setup = "release\GrokBotUI-Setup-2.3.5.exe"
           if (-not (Test-Path $setup)) { throw "missing $setup" }
       - uses: actions/upload-artifact@v4
         with:
-          name: GrokBotUI-Setup-2.3.4
-          path: release/GrokBotUI-Setup-2.3.4.exe
+          name: GrokBotUI-Setup-2.3.5
+          path: release/GrokBotUI-Setup-2.3.5.exe
           if-no-files-found: error

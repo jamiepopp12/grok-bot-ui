@@ -23,6 +23,7 @@ import { mergeSavedTransferPhrases } from "../bots/phrases";
 import { summonTarget } from "../bots/switcher";
 import { halfLayout } from "../core/layout";
 import { externalHttpsUrl } from "../core/external-link";
+import { coverLevel, foregroundIsGrok } from "../core/window-cover";
 import { overlayEffect } from "../core/window-policy";
 import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
 import { wipeBotDesk } from "../botdesk/dispatch";
@@ -201,8 +202,8 @@ function raisePopp(): void {
 function applyWindowLevel(): void {
   if (!win) return;
   const settings = readSettings();
-  if (callCover && settings.stayAboveGrok) {
-    win.setAlwaysOnTop(true, "floating");
+  if (settings.stayAboveGrok && coverLevel(true) === "screen-saver") {
+    win.setAlwaysOnTop(true, "screen-saver");
     return;
   }
   const on = settings.alwaysOnTop === true;
@@ -222,6 +223,28 @@ function reveal(channel?: string): void {
 
 function openSettingsFromTray(): void {
   reveal("tray-settings");
+}
+
+function startForegroundWatch(): void {
+  if (process.platform !== "win32") return;
+  const child = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "foreground-watch.ps1")],
+    { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  child.stdout.setEncoding("utf8");
+  let buffer = "";
+  child.stdout.on("data", (chunk: string) => {
+    buffer += chunk;
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const match = line.match(/"foreground"\s*:\s*"([^"]*)"/);
+      const name = match?.[1] ?? "";
+      if (!foregroundIsGrok(name) || !readSettings().stayAboveGrok) continue;
+      raisePopp();
+    }
+  });
 }
 
 function createWindow(): void {
@@ -285,6 +308,7 @@ function createWindow(): void {
   win.once("ready-to-show", () => {
     win?.show();
     ensureTray();
+    startForegroundWatch();
   });
   const dev = process.env.GROK_UI_DEV_SERVER;
   if (dev) void win.loadURL(dev);
@@ -430,7 +454,7 @@ function refreshTray(): void {
         click: (item) => toggle({ alwaysOnTop: item.checked }),
       },
       {
-        label: "Stay above Grok Bot during calls",
+        label: "Keep Popp Bot above Grok Bot",
         type: "checkbox",
         checked: settings.stayAboveGrok,
         click: (item) => toggle({ stayAboveGrok: item.checked }),

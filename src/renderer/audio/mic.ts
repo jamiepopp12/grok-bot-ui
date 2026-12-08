@@ -6,7 +6,7 @@ export class MicLoop {
   private context: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private paused = false;
-  private readonly vad = new EnergyVad({ sampleRate: 16000 });
+  private readonly vad = new EnergyVad({ sampleRate: 16000, partialEveryMs: 280 });
 
   setPaused(paused: boolean): void {
     this.paused = paused;

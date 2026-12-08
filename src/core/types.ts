@@ -93,7 +93,7 @@ export interface Settings {
   launchAtStartup: boolean;
   /** Off until Jamie asks the window to stay above other programs. */
   alwaysOnTop: boolean;
-  /** On so Popp Bot stays visible while a Grok Bot call is up. Not a permanent pin. */
+  /** On so the Grok Bot window cannot cover Popp Bot. A separate switch from Always on top. */
   stayAboveGrok: boolean;
   /** Off until Jamie wants a surprise emote during idle. */
   funEmotes: boolean;

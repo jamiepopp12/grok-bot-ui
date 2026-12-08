@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.5
+
+A clear transfer updates this window and hangs up before Grok Bot is launched. Popp Bot stays above the Grok Bot window the whole time, without taking the keyboard, and the microphone keeps running through the transfer.
+
+The CI artifact is `GrokBotUI-Setup-2.3.5`.
+
 ## 2.3.4
 
 The taskbar, tray, window, and installer icon is a close-up of Popp Bot's head, not the full figure. The small circles in the window use that same crop. The emote player still shows the whole body.

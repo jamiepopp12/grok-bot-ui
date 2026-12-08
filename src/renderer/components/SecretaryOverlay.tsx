@@ -296,7 +296,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.3.4"}</p>
+                  <p>Version {version || "2.3.5"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close
@@ -365,7 +365,7 @@ function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onPatch, onQ
       </button>
       <button type="button" role="menuitemcheckbox" aria-checked={settings.stayAboveGrok} onClick={() => onPatch({ stayAboveGrok: !settings.stayAboveGrok })}>
         <MenuIcon name="pin" />
-        <span>Stay above Grok Bot during calls</span>
+        <span>Keep Popp Bot above Grok Bot</span>
         <Switch on={settings.stayAboveGrok} />
       </button>
       <button type="button" role="menuitemcheckbox" aria-checked={settings.launchAtStartup} onClick={() => onPatch({ launchAtStartup: !settings.launchAtStartup })}>
