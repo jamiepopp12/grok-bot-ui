@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -28,7 +28,19 @@ describe("2.0.0 in-place upgrade", () => {
     expect(secrets).toContain('xai: "GrokUI/xai"');
     expect(workflow).toContain("name: GrokBotUI-Setup-2.3.0");
     expect(workflow).toContain("path: release/GrokBotUI-Setup-2.3.0.exe");
+    expect(main).toContain("system-context-menu");
     expect(main).not.toContain("setAlwaysOnTop(true");
+    const onboarding = read("../src/renderer/components/Onboarding.tsx");
+    expect(onboarding).not.toContain("the desk is ready");
+    expect(onboarding).not.toContain("microphone and speakers stay on the Windows defaults");
+    expect(onboarding).toContain('id="onboard-xai"');
+    expect(onboarding).toContain(">Popp Bot</h1>");
+    const webm = readdirSync(new URL("../assets/popbot/emotes", import.meta.url)).filter((name) => name.endsWith(".webm"));
+    const mp4 = readdirSync(new URL("../assets/popbot/emotes", import.meta.url)).filter((name) => name.endsWith(".mp4"));
+    expect(webm).toHaveLength(23);
+    expect(mp4).toHaveLength(23);
+    expect(builder).toContain("dist/**/*");
+    expect(read("../src/renderer/emotes/library.ts")).toContain("assets/popbot/emotes/*.{webm,mp4}");
     expect(main).toContain("title: APP_VISIBLE_NAME");
     expect(main).toContain("setName(APP_VISIBLE_NAME)");
     expect(main).toContain("setToolTip(APP_VISIBLE_NAME)");

@@ -123,7 +123,9 @@ export function SecretaryOverlay({
     await bridge.syncTray();
   }
 
+  const menuOpenedAt = useRef(0);
   const closeMenus = () => {
+    if (Date.now() - menuOpenedAt.current < 400) return;
     setMenuOpen(false);
     setContextAt(null);
   };
@@ -151,7 +153,12 @@ export function SecretaryOverlay({
           <span />
           <span />
         </button>
-        <div className="popbot-drag">
+        <div
+          className="popbot-drag"
+          onContextMenu={(event) => {
+            event.preventDefault();
+          }}
+        >
           <p className="popbot-word">{APP_VISIBLE_NAME}</p>
           <p className="popbot-live">
             {poseLabel}
@@ -175,6 +182,8 @@ export function SecretaryOverlay({
           className="secretary-stage"
           onContextMenu={(event) => {
             event.preventDefault();
+            event.stopPropagation();
+            menuOpenedAt.current = Date.now();
             setMenuOpen(false);
             const width = 300;
             const height = 360;

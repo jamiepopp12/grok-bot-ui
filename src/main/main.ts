@@ -187,7 +187,9 @@ function listCharacters() {
 
 function applyTopmost(): void {
   if (!win) return;
-  win.setAlwaysOnTop(readSettings().alwaysOnTop);
+  const on = readSettings().alwaysOnTop === true;
+  if (win.isAlwaysOnTop() === on) return;
+  win.setAlwaysOnTop(on);
 }
 
 function reveal(channel?: string): void {
@@ -236,6 +238,11 @@ function createWindow(): void {
   });
   applyTopmost();
   win.setMenu(null);
+  // A right-click on the custom title bar is a Windows non-client click. Letting
+  // the system menu run re-raises this window in a loop.
+  win.on("system-context-menu", (event) => {
+    event.preventDefault();
+  });
   win.once("ready-to-show", () => {
     win?.show();
     ensureTray();
@@ -347,7 +354,17 @@ function ensureTray(): void {
   tray = new Tray(image.resize({ width: 16, height: 16 }));
   tray.setToolTip(APP_VISIBLE_NAME);
   refreshTray();
-  tray.on("click", () => restoreOverlay());
+  let trayRightClick = false;
+  tray.on("right-click", () => {
+    trayRightClick = true;
+  });
+  tray.on("click", () => {
+    if (trayRightClick) {
+      trayRightClick = false;
+      return;
+    }
+    restoreOverlay();
+  });
 }
 
 function refreshTray(): void {

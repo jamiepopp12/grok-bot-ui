@@ -56,13 +56,23 @@ export function Onboarding({
       className="desk"
       style={{ ["--accent" as string]: character.accent, ["--accent-2" as string]: character.accentSecondary }}
     >
-      <div className="relative z-10 mx-auto grid min-h-dvh max-w-6xl items-center gap-10 px-5 py-10 lg:grid-cols-[1.1fr_0.9fr]">
+      <header className="popbot-titlebar">
+        <div className="popbot-drag" />
+        <div className="popbot-window-controls">
+          <button type="button" aria-label="Minimize" onClick={() => void bridge.windowControl("minimize")}>
+            –
+          </button>
+          <button type="button" aria-label="Maximize" onClick={() => void bridge.windowControl("maximize")}>
+            □
+          </button>
+          <button type="button" className="is-close" aria-label="Close" onClick={() => void bridge.windowControl("close")}>
+            ×
+          </button>
+        </div>
+      </header>
+      <div className="relative z-10 mx-auto grid min-h-[calc(100dvh-56px)] max-w-6xl items-center gap-10 px-5 py-10 lg:grid-cols-[1.1fr_0.9fr]">
         <div>
-          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">Popp Bot</p>
-          <h1 className="font-display mt-4 text-5xl leading-[0.95] text-[#f6f1e6] sm:text-7xl">Popp Bot</h1>
-          <p className="mt-5 max-w-xl text-lg leading-relaxed text-white/70">
-            Paste the xAI key, sign in to Grok Bot once, and the desk is ready. The microphone and speakers stay on the Windows defaults.
-          </p>
+          <h1 className="font-display text-5xl leading-[0.95] text-[#f6f1e6] sm:text-7xl">Popp Bot</h1>
           <div className="mt-10 hidden h-64 w-64 lg:block">
             <div className="relative h-full w-full">
               <div className="absolute inset-6 rounded-full bg-[var(--accent)]/10 blur-2xl" />
