@@ -134,4 +134,9 @@ contextBridge.exposeInMainWorld("desk", {
     ipcRenderer.on("tray-patch", listener);
     return () => ipcRenderer.removeListener("tray-patch", listener);
   },
+  onTransferProbe: (onMessage: (message: { id?: number; kind?: string; text?: string }) => void) => {
+    const listener = (_event: IpcRendererEvent, message: { id?: number; kind?: string; text?: string }) => onMessage(message);
+    ipcRenderer.on("secretary:probe", listener);
+    return () => ipcRenderer.removeListener("secretary:probe", listener);
+  },
 });

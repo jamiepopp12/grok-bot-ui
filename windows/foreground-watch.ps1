@@ -1,12 +1,10 @@
 # Prints the foreground process name about three times a second. Does not change focus.
-$ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
-using System.Text;
 public static class ForegroundWatch {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, ref uint processId);
 }
 "@
 while ($true) {

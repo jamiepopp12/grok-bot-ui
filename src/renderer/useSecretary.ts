@@ -4,7 +4,7 @@ import { callAudioActive, callAudioFromHost } from "../secretary/audio";
 import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
 import { classifyIntent, hangupDecisionMs, localIntent } from "../secretary/intent";
-import { listeningStaysActive, markTransferUi, splitTransferDrive } from "../secretary/race";
+import { listeningStaysActive, markTransferUi, partialDuringTransfer, splitTransferDrive } from "../secretary/race";
 import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
 import type { Settings } from "../core/types";
 import { MicLoop } from "./audio/mic";
@@ -86,9 +86,18 @@ export function useSecretary(settings: Settings): {
     let fastFired = false;
     let partialAt = 0;
     let partialBusy = false;
+    let queuedPartial: Float32Array | null = null;
     const onPartial = async (pcm: Float32Array) => {
-      if (stopped || fastFired || partialBusy) return;
-      if (stateRef.current.phase !== "calling") return;
+      if (stopped) return;
+      const phase = stateRef.current.phase;
+      const policy = partialDuringTransfer(phase);
+      if (policy === "drop") return;
+      bridge.deskLog(`partial-live ${phase}`);
+      if (policy !== "classify" || fastFired) return;
+      if (partialBusy) {
+        queuedPartial = pcm;
+        return;
+      }
       partialBusy = true;
       partialAt = Date.now();
       let text = "";
@@ -99,13 +108,18 @@ export function useSecretary(settings: Settings): {
         return;
       }
       partialBusy = false;
-      if (stopped || !text || fastFired) return;
-      const intent = localIntent(text);
-      if (intent.type === "none") return;
-      fastFired = true;
-      const race = markTransferUi(Date.now());
-      bridge.deskLog(`transfer ui ${hangupDecisionMs(partialAt, race.uiAt)}ms before grok`);
-      applyRef.current({ type: "intent", intent });
+      const next = queuedPartial;
+      queuedPartial = null;
+      if (!stopped && !fastFired && text) {
+        const intent = localIntent(text);
+        if (intent.type !== "none") {
+          fastFired = true;
+          const race = markTransferUi(Date.now());
+          bridge.deskLog(`transfer ui ${hangupDecisionMs(partialAt, race.uiAt)}ms before grok`);
+          applyRef.current({ type: "intent", intent });
+        }
+      }
+      if (next && !stopped && !fastFired) void onPartial(next);
     };
     const onSegment = async (pcm: Float32Array) => {
       speakingRef.current = false;
@@ -149,6 +163,27 @@ export function useSecretary(settings: Settings): {
         // A failed model call still had the local phrase path inside classifyIntent.
       }
     };
+    const stopProbe = bridge.onTransferProbe((message) => {
+      if (stopped) return;
+      if (message.kind === "arm") {
+        applyRef.current({ type: "probe-call" });
+        bridge.deskLog(`probe arm phase=${stateRef.current.phase}`);
+        return;
+      }
+      if (message.kind !== "partial") return;
+      const text = (message.text ?? "").trim();
+      const phase = stateRef.current.phase;
+      const policy = partialDuringTransfer(phase);
+      if (policy === "drop") return;
+      bridge.deskLog(`partial-live ${phase} ${text}`.slice(0, 180));
+      if (policy !== "classify" || fastFired || !text) return;
+      const intent = localIntent(text);
+      if (intent.type === "none") return;
+      fastFired = true;
+      const race = markTransferUi(Date.now());
+      bridge.deskLog(`transfer ui ${hangupDecisionMs(Date.now(), race.uiAt)}ms before grok`);
+      applyRef.current({ type: "intent", intent });
+    });
     void loop
       .start(settingsRef.current.micDeviceId, {
         onStart() {
@@ -199,6 +234,7 @@ export function useSecretary(settings: Settings): {
     }, 700);
     return () => {
       stopped = true;
+      stopProbe();
       clearInterval(timer);
       void loop.stop();
     };

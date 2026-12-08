@@ -38,3 +38,13 @@ export function splitTransferDrive(actions: SecretaryAction[]): { first: Secreta
 export function listeningStaysActive(phase: string): boolean {
   return phase === "idle" || phase === "waking" || phase === "calling" || phase === "transferring" || phase === "hanging-up";
 }
+
+/**
+ * A partial that arrives during a transfer is still heard.
+ * Only a live call is allowed to start a new hang-up.
+ */
+export function partialDuringTransfer(phase: string): "classify" | "keep" | "drop" {
+  if (phase === "calling") return "classify";
+  if (phase === "waking" || phase === "transferring" || phase === "hanging-up") return "keep";
+  return "drop";
+}

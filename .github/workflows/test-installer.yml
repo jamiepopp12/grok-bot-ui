@@ -10,6 +10,7 @@ permissions:
 jobs:
   installer:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,6 +31,15 @@ jobs:
           if ($version -ne "2.3.5") { throw "installer artifact is pinned to 2.3.5, package.json is $version" }
           $setup = "release\GrokBotUI-Setup-2.3.5.exe"
           if (-not (Test-Path $setup)) { throw "missing $setup" }
+      - name: Transfer against a stand-in Grok Bot
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File windows/transfer-vm.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PoppBot-2.3.5-transfer-evidence
+          path: release/transfer-evidence/
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: GrokBotUI-Setup-2.3.5

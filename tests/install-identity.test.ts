@@ -30,6 +30,7 @@ describe("2.0.0 in-place upgrade", () => {
     expect(workflow).toContain("path: release/GrokBotUI-Setup-2.3.5.exe");
     expect(main).toContain("system-context-menu");
     expect(main).toContain('setAlwaysOnTop(true, "screen-saver")');
+    expect(main).not.toContain("setAlwaysOnTop(Boolean(on))");
     expect(main).toContain("showInactive");
     const onboarding = read("../src/renderer/components/Onboarding.tsx");
     expect(onboarding).not.toContain("the desk is ready");

@@ -93,6 +93,7 @@ export interface DeskBridge {
   onTrayEmotes(onOpen: () => void): () => void;
   onTrayAbout(onOpen: () => void): () => void;
   onTrayPatch(onPatch: (partial: Partial<Settings>) => void): () => void;
+  onTransferProbe(onMessage: (message: { id?: number; kind?: string; text?: string }) => void): () => void;
 }
 
 export interface SecretaryPoll {
@@ -354,6 +355,9 @@ const previewBridge: DeskBridge = {
     return () => undefined;
   },
   onTrayPatch() {
+    return () => undefined;
+  },
+  onTransferProbe() {
     return () => undefined;
   },
 };

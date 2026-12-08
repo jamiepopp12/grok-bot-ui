@@ -1,7 +1,7 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell, Tray } from "electron";
 import { collectJsonEntries, loadRegistry } from "../core/characters";
 import { testElevenKey } from "../core/elevenlabs";
 import { synthesizeEleven } from "../core/elevenlabs";
@@ -193,10 +193,11 @@ function applyTopmost(): void {
 }
 
 function raisePopp(): void {
-  if (!win || win.isMinimized()) return;
+  if (!win || win.isDestroyed() || win.isMinimized()) return;
   applyWindowLevel();
+  // showInactive only when the window is hidden. Calling it on a visible window
+  // can take keyboard focus away from Notepad or whatever Jamie is using.
   if (!win.isVisible()) win.showInactive();
-  else win.showInactive();
 }
 
 function applyWindowLevel(): void {
@@ -225,15 +226,31 @@ function openSettingsFromTray(): void {
   reveal("tray-settings");
 }
 
+let foregroundWatch: ChildProcess | null = null;
+let foregroundWatchStop = false;
+
 function startForegroundWatch(): void {
-  if (process.platform !== "win32") return;
+  if (process.platform !== "win32" || foregroundWatchStop || foregroundWatch) return;
   const child = spawn(
     "powershell.exe",
     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "foreground-watch.ps1")],
     { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
   );
+  foregroundWatch = child;
+  child.on("error", (error) => {
+    log(`foreground watch ${messageOf(error)}`);
+    if (foregroundWatch === child) foregroundWatch = null;
+  });
+  child.on("exit", (code) => {
+    log(`foreground watch exit ${code ?? ""}`);
+    if (foregroundWatch === child) foregroundWatch = null;
+    if (!foregroundWatchStop) setTimeout(() => startForegroundWatch(), 1000);
+  });
+  if (!child.stdout) return;
   child.stdout.setEncoding("utf8");
   let buffer = "";
+  let grokForeground = false;
+  let lastRaise = 0;
   child.stdout.on("data", (chunk: string) => {
     buffer += chunk;
     const lines = buffer.split(/\r?\n/);
@@ -241,10 +258,68 @@ function startForegroundWatch(): void {
     for (const line of lines) {
       const match = line.match(/"foreground"\s*:\s*"([^"]*)"/);
       const name = match?.[1] ?? "";
-      if (!foregroundIsGrok(name) || !readSettings().stayAboveGrok) continue;
-      raisePopp();
+      const grok = foregroundIsGrok(name) && readSettings().stayAboveGrok;
+      const now = Date.now();
+      if (grok && (!grokForeground || now - lastRaise >= 1000)) {
+        grokForeground = true;
+        lastRaise = now;
+        log("cover grok foreground");
+        raisePopp();
+      } else if (!grok) {
+        grokForeground = false;
+      }
     }
   });
+  log("foreground watch started");
+}
+
+function stopForegroundWatch(): void {
+  foregroundWatchStop = true;
+  const child = foregroundWatch;
+  foregroundWatch = null;
+  child?.kill();
+}
+
+function startTransferProbe(): void {
+  if (process.env.POPP_TRANSFER_PROBE !== "1") return;
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(permission !== "media");
+  });
+  const dir = path.join(app.getPath("userData"), "probe", "in");
+  fs.mkdirSync(dir, { recursive: true });
+  log("transfer probe armed");
+  const pending: unknown[] = [];
+  const flush = () => {
+    const window = win;
+    if (!window || window.isDestroyed() || window.webContents.isLoading()) return;
+    while (pending.length) window.webContents.send("secretary:probe", pending.shift());
+  };
+  const drain = () => {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir).filter((name) => name.endsWith(".json")).sort();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try {
+        pending.push(JSON.parse(fs.readFileSync(file, "utf8")) as unknown);
+        fs.unlinkSync(file);
+        log(`probe file ${name}`);
+      } catch (error) {
+        log(`probe file ${name} ${messageOf(error)}`);
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          // A bad command must not stop the watcher.
+        }
+      }
+    }
+    flush();
+  };
+  setInterval(drain, 100);
+  win?.webContents.on("did-finish-load", flush);
 }
 
 function createWindow(): void {
@@ -915,6 +990,7 @@ function registerIpc(): void {
     const settings = writeSettings(value);
     if (previous.botDeskEnabled && !settings.botDeskEnabled) await wipeBotDesk(appDeskPaths());
     if (settings.compactMode !== previous.compactMode) applyCompact(settings.compactMode);
+    if (settings.stayAboveGrok !== previous.stayAboveGrok || settings.alwaysOnTop !== previous.alwaysOnTop) applyWindowLevel();
     return settings;
   });
   ipcMain.handle("updates:status", () => currentUpdateStatus());
@@ -1016,10 +1092,11 @@ function registerIpc(): void {
     if (action === "fullscreen") window.setFullScreen(!window.isFullScreen());
     return window.isFullScreen() || window.isMaximized();
   });
-  ipcMain.handle("window:topmost", (_event, on: boolean) => {
+  ipcMain.handle("window:topmost", () => {
     if (!win) return false;
-    win.setAlwaysOnTop(Boolean(on));
-    return Boolean(on);
+    // The always-on-top switch is saved first. This must not clear the Grok cover.
+    applyWindowLevel();
+    return win.isAlwaysOnTop();
   });
   ipcMain.handle("app:quit", () => {
     app.quit();
@@ -1393,6 +1470,7 @@ if (gotLock) {
     }
     const settings = readSettings();
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.launchAtStartup });
+    startTransferProbe();
     void setupUpdates({ packaged: app.isPackaged, log });
   });
 }
@@ -1400,10 +1478,12 @@ if (gotLock) {
 app.on("window-all-closed", () => {
   sidecar?.kill();
   uiaHost.stop();
+  stopForegroundWatch();
   app.quit();
 });
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   uiaHost.stop();
+  stopForegroundWatch();
 });
