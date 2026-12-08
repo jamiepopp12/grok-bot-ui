@@ -228,6 +228,7 @@ function openSettingsFromTray(): void {
 
 let foregroundWatch: ChildProcess | null = null;
 let foregroundWatchStop = false;
+let foregroundWatchFailures = 0;
 
 function startForegroundWatch(): void {
   if (process.platform !== "win32" || foregroundWatchStop || foregroundWatch) return;
@@ -244,6 +245,12 @@ function startForegroundWatch(): void {
   child.on("exit", (code) => {
     log(`foreground watch exit ${code ?? ""}`);
     if (foregroundWatch === child) foregroundWatch = null;
+    foregroundWatchFailures += 1;
+    if (foregroundWatchFailures >= 2) {
+      foregroundWatchStop = true;
+      log("foreground watch stopped");
+      return;
+    }
     if (!foregroundWatchStop) setTimeout(() => startForegroundWatch(), 1000);
   });
   if (!child.stdout) return;
@@ -259,7 +266,8 @@ function startForegroundWatch(): void {
       const match = line.match(/"foreground"\s*:\s*"([^"]*)"/);
       const name = match?.[1] ?? "";
       const failure = line.match(/"error"\s*:\s*"([^"]*)"/);
-      if (failure?.[1]) log(`foreground watch ${failure[1].slice(0, 180)}`);
+      if (failure?.[1]) log(`foreground watch ${failure[1].slice(0, 240)}`);
+      if (name) foregroundWatchFailures = 0;
       const grok = foregroundIsGrok(name) && readSettings().stayAboveGrok;
       const now = Date.now();
       if (grok && (!grokForeground || now - lastRaise >= 250)) {
