@@ -2,7 +2,7 @@
 
 ## 2.3.5
 
-A clear transfer updates this window and hangs up before Grok Bot is launched. Popp Bot stays above the Grok Bot window the whole time, without taking the keyboard, and the microphone keeps running through the transfer. Turning off Always on top does not clear that cover. Partials that arrive during the transfer are still recorded.
+A clear transfer updates this window and hangs up before Grok Bot is launched. Popp Bot stays above the Grok Bot window the whole time, without taking the keyboard, and the microphone keeps running through the transfer. Turning off Always on top does not clear that cover. If Grok Bot paints above this window, it is put back behind without taking the keyboard. Partials that arrive during the transfer are still recorded.
 
 The CI artifact is `GrokBotUI-Setup-2.3.5`.
 

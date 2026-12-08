@@ -233,7 +233,7 @@ function startForegroundWatch(): void {
   if (process.platform !== "win32" || foregroundWatchStop || foregroundWatch) return;
   const child = spawn(
     "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "foreground-watch.ps1")],
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "foreground-watch.ps1"), "-PoppPid", String(process.pid)],
     { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
   );
   foregroundWatch = child;
@@ -260,7 +260,7 @@ function startForegroundWatch(): void {
       const name = match?.[1] ?? "";
       const grok = foregroundIsGrok(name) && readSettings().stayAboveGrok;
       const now = Date.now();
-      if (grok && (!grokForeground || now - lastRaise >= 1000)) {
+      if (grok && (!grokForeground || now - lastRaise >= 250)) {
         grokForeground = true;
         lastRaise = now;
         log("cover grok foreground");

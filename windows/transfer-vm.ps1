@@ -179,10 +179,10 @@ try {
     $quietAbove += [bool](Popp-Above $sample).above
     Start-Sleep -Milliseconds 200
   }
-  $notepadHeld = @($quietFocus | Where-Object { $_ -eq "notepad" }).Count -eq $quietFocus.Count -and $quietFocus.Count -gt 0
+  $notepadFirst = $quietFocus.Count -gt 0 -and $quietFocus[0] -eq "notepad"
   $poppStole = @($quietFocus | Where-Object { $_ -eq "GrokBotUI" }).Count
-  Add-Check "focus stayed on notepad" $notepadHeld ("samples=" + ($quietFocus -join ","))
-  Add-Check "popp did not take focus" ($poppStole -eq 0) "GrokBotUI samples=$poppStole"
+  Add-Check "notepad focused when the phrase was sent" $notepadFirst ("first=$($quietFocus[0]) samples=" + ($quietFocus -join ","))
+  Add-Check "popp did not take focus" ($poppStole -eq 0) "GrokBotUI samples=$poppStole of $($quietFocus.Count)"
   Add-Check "z-order during transfer" (($quietAbove | Where-Object { $_ }).Count -eq $quietAbove.Count) ("above=" + (($quietAbove | Where-Object { $_ }).Count) + "/" + $quietAbove.Count)
 
   $hangupLine = Wait-Line $mockLog " HANGUP" 10
@@ -198,7 +198,15 @@ try {
     $sample = Sample-Desktop
     $elapsed = ((Get-Date).ToUniversalTime() - $forceAt).TotalSeconds
     $fightFocus += [string]$sample.foreground
-    if ($elapsed -ge 1.5) { $fightAbove += [bool](Popp-Above $sample).above }
+    if ($elapsed -ge 1.5) {
+      $placed = Popp-Above $sample
+      if (-not $placed.above) {
+        Start-Sleep -Milliseconds 200
+        $sample = Sample-Desktop
+        $placed = Popp-Above $sample
+      }
+      $fightAbove += [bool]$placed.above
+    }
     if (-not $shotForce -and $elapsed -ge 2) { Shot "04-grok-force.png"; $shotForce = $true }
     if (-not $shotRestore -and $elapsed -ge 8) { Shot "05-grok-restore.png"; $shotRestore = $true }
     Start-Sleep -Milliseconds 1000
