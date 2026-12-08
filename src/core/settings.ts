@@ -18,6 +18,7 @@ const settingsSchema = z.object({
   launchAtStartup: z.boolean().default(false),
   /** Window stays above other programs only when Jamie turns this on. */
   alwaysOnTop: z.boolean().default(false),
+  stayAboveGrok: z.boolean().default(true),
   /** Every few minutes, play a gesture, dance, or hero clip while the desk is idle. */
   funEmotes: z.boolean().default(false),
   updateFeedUrl: z.string().default(""),

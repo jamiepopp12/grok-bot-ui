@@ -77,15 +77,14 @@ export async function driveCall(actions: SecretaryAction[], port: UiaPort): Prom
       continue;
     }
     if (action.type === "hang-up") {
-      const snap = await port.snapshot();
-      if (!isHangupButton(snap.hangupName)) {
+      const hit = await port.clickHangup();
+      if (!hit.ok) {
         clicks.push("hang-up-absent");
         continue;
       }
-      const hit = await port.clickHangup();
-      if (!hit.ok || !isHangupButton(hit.name ?? "")) return { ok: false, clicks, error: "hang-up-failed" };
+      if (!isHangupButton(hit.name ?? "")) return { ok: false, clicks, error: "hang-up-failed" };
       clicks.push("hang-up");
-      await waitFor(port, (next) => !isHangupButton(next.hangupName) || isStartVoiceChat(next.startName));
+      await waitFor(port, (next) => !isHangupButton(next.hangupName) || isStartVoiceChat(next.startName), 4);
       continue;
     }
     if (action.type === "select-sidebar") {

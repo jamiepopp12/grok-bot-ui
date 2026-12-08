@@ -93,6 +93,8 @@ export interface Settings {
   launchAtStartup: boolean;
   /** Off until Jamie asks the window to stay above other programs. */
   alwaysOnTop: boolean;
+  /** On so Popp Bot stays visible while a Grok Bot call is up. Not a permanent pin. */
+  stayAboveGrok: boolean;
   /** Off until Jamie wants a surprise emote during idle. */
   funEmotes: boolean;
   /** Generic electron-updater feed. Empty means updates stay off. */

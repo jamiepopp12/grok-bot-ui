@@ -585,7 +585,10 @@ function Get-Snapshot($id) {
   foreach ($element in @(Get-Buttons $window)) {
     $label = Get-ButtonName $element
     if ((Test-StartName $label) -and -not $startName) { $startName = "Start voice chat" }
-    if ((Test-HangupName $label) -and -not $hangupName) { $hangupName = $label.Trim() }
+    if ((Test-HangupName $label) -and -not $hangupName) {
+      $hangupName = $label.Trim()
+      $script:CachedHangup = $element
+    }
   }
   $connecting = Test-Connecting $window
   $call = "unknown"
@@ -593,6 +596,25 @@ function Get-Snapshot($id) {
   elseif ($hangupName) { $call = "live" }
   elseif ($startName) { $call = "idle" }
   return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName }
+}
+
+$script:CachedHangup = $null
+
+function Get-CachedHangup($window) {
+  if ($script:CachedHangup) {
+    try {
+      $name = Get-ButtonName $script:CachedHangup
+      if (Test-HangupName $name) { return $script:CachedHangup }
+    } catch {}
+    $script:CachedHangup = $null
+  }
+  foreach ($element in @(Get-Buttons $window)) {
+    if (Test-HangupName (Get-ButtonName $element)) {
+      $script:CachedHangup = $element
+      return $element
+    }
+  }
+  return $null
 }
 
 function Invoke-Click($id, $target, $queries) {
@@ -608,9 +630,7 @@ function Invoke-Click($id, $target, $queries) {
     }
     if (-not $chosen) { return @{ id = $id; ok = $false; error = "start-not-available"; name = "" } }
   } elseif ($target -eq "hang-up") {
-    foreach ($element in $buttons) {
-      if (Test-HangupName (Get-ButtonName $element)) { $chosen = $element; break }
-    }
+    $chosen = Get-CachedHangup $window
     if (-not $chosen) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
   } elseif ($target -eq "sidebar") {
     $chosen = Find-Sidebar $buttons $queries

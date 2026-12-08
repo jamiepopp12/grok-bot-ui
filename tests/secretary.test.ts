@@ -4,7 +4,7 @@ import { callAudioActive, callAudioFromHost } from "../src/secretary/audio";
 import { isSendMessage, isStartVoiceChat } from "../src/secretary/buttons";
 import { secretaryChrome } from "../src/secretary/chrome";
 import { driveCall, parseActions, type UiaPort } from "../src/secretary/drive";
-import { classifyIntent, intentMessages, localIntent, parseModelIntent } from "../src/secretary/intent";
+import { classifyIntent, hangupDecisionMs, intentMessages, localIntent, parseModelIntent } from "../src/secretary/intent";
 import { createSecretary, reduceSecretary, type SecretaryState } from "../src/secretary/machine";
 import { figurePhase } from "../src/secretary/pose";
 import { encodeCommand, publicHostLog } from "../src/secretary/protocol";
@@ -235,6 +235,20 @@ describe("intent", () => {
     expect(offline).toEqual({ type: "transfer", botId: "homer", botName: "Homer" });
   });
 
+  it("hangs up a clear transfer before the model is asked", async () => {
+    let called = false;
+    const phraseAt = Date.now();
+    const intent = await classifyIntent("transfer to Homer", async () => {
+      called = true;
+      return '{"intent":"none"}';
+    });
+    const decided = Date.now();
+    expect(called).toBe(false);
+    expect(intent).toEqual({ type: "transfer", botId: "homer", botName: "Homer" });
+    expect(hangupDecisionMs(phraseAt, decided)).toBeLessThan(300);
+    expect(localIntent("get me Homer")).toEqual({ type: "transfer", botId: "homer", botName: "Homer" });
+  });
+
   it("keeps secrets out of the helper channel", () => {
     const line = encodeCommand({ id: 4, cmd: "click", target: "sidebar", queries: ["Homer"] });
     expect(line).not.toMatch(/xai-|Bearer|apiKey/i);
@@ -249,6 +263,7 @@ describe("settings", () => {
   it("defaults the quiet hang-up to 60 seconds and moves a saved 30 once", () => {
     expect(defaultSettings().silenceSeconds).toBe(60);
     expect(defaultSettings().alwaysOnTop).toBe(false);
+    expect(defaultSettings().stayAboveGrok).toBe(true);
     expect(defaultSettings().funEmotes).toBe(false);
     expect(migrateSilenceDefault({ silenceSeconds: 30 })).toEqual({ silenceSeconds: 60, silenceDefault60: true, changed: true });
     expect(migrateSilenceDefault({ silenceSeconds: 30, silenceDefault60: true }).changed).toBe(false);

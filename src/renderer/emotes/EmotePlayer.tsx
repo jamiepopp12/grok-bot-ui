@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { ResolvedClip } from "./manifest";
 import { emoteElementVolume } from "./manifest";
 
-const FADE_MS = 280;
+const FADE_MS = 320;
 
-/** Two hardware-decoded videos. The visible one fades in; the other pauses after the fade. */
+/** Two hardware-decoded videos. The visible one fades in after its first frame, so the swap does not flash black. */
 export function EmotePlayer({
   clip,
   label,
@@ -27,7 +27,14 @@ export function EmotePlayer({
     if (!clip.src) return;
     const incoming = shownRef.current === 0 ? 1 : 0;
     const video = layerRef.current[incoming];
+    const current = layerRef.current[shownRef.current];
     if (!video) return;
+    const already =
+      current &&
+      clip.loop &&
+      !current.paused &&
+      (current.currentSrc.endsWith(clip.src) || current.src.endsWith(clip.src));
+    if (already) return;
     let cancelled = false;
     const reveal = () => {
       if (cancelled) return;
@@ -39,9 +46,19 @@ export function EmotePlayer({
         if (outgoing && shownRef.current === incoming) outgoing.pause();
       }, FADE_MS);
     };
+    const afterFrame = () => {
+      if (cancelled) return;
+      const withFrame = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
+      if (withFrame.requestVideoFrameCallback) {
+        withFrame.requestVideoFrameCallback(() => reveal());
+        return;
+      }
+      reveal();
+    };
     video.loop = clip.loop;
     video.muted = false;
     video.volume = emoteElementVolume(volume);
+    video.preload = "auto";
     video.onended = () => {
       if (!clip.loop) endedRef.current?.();
     };
@@ -54,19 +71,19 @@ export function EmotePlayer({
     }
     const play = video.play();
     if (play) {
-      play.then(reveal).catch(() => {
+      play.then(afterFrame).catch(() => {
         video.muted = true;
         const retry = video.play();
         if (!retry) {
-          reveal();
+          afterFrame();
           return;
         }
-        retry.then(reveal).catch(() => {
+        retry.then(afterFrame).catch(() => {
           if (!cancelled) setFailed(true);
         });
       });
     } else {
-      reveal();
+      afterFrame();
     }
     return () => {
       cancelled = true;

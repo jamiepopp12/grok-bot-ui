@@ -3,7 +3,7 @@ import { int16Bytes } from "../core/pcm";
 import { callAudioActive, callAudioFromHost } from "../secretary/audio";
 import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
-import { classifyIntent } from "../secretary/intent";
+import { classifyIntent, hangupDecisionMs, localIntent } from "../secretary/intent";
 import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
 import type { Settings } from "../core/types";
 import { MicLoop } from "./audio/mic";
@@ -72,9 +72,33 @@ export function useSecretary(settings: Settings): {
       }
       return whisper.transcribe(pcm, 16000);
     };
+    let fastFired = false;
+    let partialAt = 0;
+    let partialBusy = false;
+    const onPartial = async (pcm: Float32Array) => {
+      if (stopped || fastFired || partialBusy) return;
+      if (stateRef.current.phase !== "calling") return;
+      partialBusy = true;
+      partialAt = Date.now();
+      let text = "";
+      try {
+        text = (await transcribe(pcm)).trim();
+      } catch {
+        partialBusy = false;
+        return;
+      }
+      partialBusy = false;
+      if (stopped || !text || fastFired) return;
+      const intent = localIntent(text);
+      if (intent.type === "none") return;
+      fastFired = true;
+      bridge.deskLog(`transfer fast ${intent.type} ${hangupDecisionMs(partialAt, Date.now())}ms`);
+      applyRef.current({ type: "intent", intent });
+    };
     const onSegment = async (pcm: Float32Array) => {
       speakingRef.current = false;
       micUntilRef.current = Date.now() + MIC_TAIL_MS;
+      if (fastFired) return;
       let text = "";
       try {
         text = (await transcribe(pcm)).trim();
@@ -88,6 +112,13 @@ export function useSecretary(settings: Settings): {
         return;
       }
       if (phase !== "calling") return;
+      const local = localIntent(text);
+      if (local.type !== "none") {
+        fastFired = true;
+        bridge.deskLog(`transfer fast ${local.type} ${hangupDecisionMs(Date.now(), Date.now())}ms`);
+        applyRef.current({ type: "intent", intent: local });
+        return;
+      }
       if (callAudioRef.current) return;
       if (Date.now() - connectedAtRef.current < INTENT_GUARD_MS) return;
       try {
@@ -110,6 +141,10 @@ export function useSecretary(settings: Settings): {
       .start(settingsRef.current.micDeviceId, {
         onStart() {
           speakingRef.current = true;
+          fastFired = false;
+        },
+        onPartial(pcm) {
+          void onPartial(pcm);
         },
         onSegment(pcm) {
           void onSegment(pcm);

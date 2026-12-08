@@ -60,6 +60,11 @@ export function SecretaryOverlay({
   }, [bridge, settings.alwaysOnTop]);
 
   useEffect(() => {
+    const covered = desk.state.phase === "waking" || desk.state.phase === "calling" || desk.state.phase === "transferring" || desk.state.phase === "hanging-up";
+    void bridge.setCallCover(covered && settings.stayAboveGrok);
+  }, [bridge, desk.state.phase, settings.stayAboveGrok]);
+
+  useEffect(() => {
     if (!picked) return;
     const clip = library.manifest.clips.find((item) => item.id === picked);
     const timer = window.setTimeout(() => setPicked(null), (clip?.durationMs ?? 4000) + 240);
@@ -291,7 +296,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.3.2"}</p>
+                  <p>Version {version || "2.3.3"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close
@@ -357,6 +362,11 @@ function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onPatch, onQ
         <MenuIcon name="pin" />
         <span>Always on top</span>
         <Switch on={settings.alwaysOnTop} />
+      </button>
+      <button type="button" role="menuitemcheckbox" aria-checked={settings.stayAboveGrok} onClick={() => onPatch({ stayAboveGrok: !settings.stayAboveGrok })}>
+        <MenuIcon name="pin" />
+        <span>Stay above Grok Bot during calls</span>
+        <Switch on={settings.stayAboveGrok} />
       </button>
       <button type="button" role="menuitemcheckbox" aria-checked={settings.launchAtStartup} onClick={() => onPatch({ launchAtStartup: !settings.launchAtStartup })}>
         <MenuIcon name="windows" />

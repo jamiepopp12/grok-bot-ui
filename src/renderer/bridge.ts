@@ -58,6 +58,7 @@ export interface DeskBridge {
   setLaunchAtStartup(on: boolean): Promise<void>;
   windowControl(action: "minimize" | "close" | "maximize" | "fullscreen"): Promise<boolean>;
   setAlwaysOnTop(on: boolean): Promise<boolean>;
+  setCallCover(on: boolean): Promise<boolean>;
   quit(): Promise<void>;
   syncTray(): Promise<void>;
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
@@ -238,6 +239,9 @@ const previewBridge: DeskBridge = {
     return false;
   },
   async setAlwaysOnTop() {
+    return false;
+  },
+  async setCallCover() {
     return false;
   },
   async quit() {

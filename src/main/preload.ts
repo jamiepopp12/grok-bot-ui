@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld("desk", {
   setLaunchAtStartup: (on: boolean) => ipcRenderer.invoke("startup:set", on),
   windowControl: (action: "minimize" | "close" | "maximize" | "fullscreen") => ipcRenderer.invoke("window:control", action),
   setAlwaysOnTop: (on: boolean) => ipcRenderer.invoke("window:topmost", on),
+  setCallCover: (on: boolean) => ipcRenderer.invoke("window:call-cover", on),
   quit: () => ipcRenderer.invoke("app:quit"),
   syncTray: () => ipcRenderer.invoke("tray:sync"),
   openGrokBot: () => ipcRenderer.invoke("grok:open"),

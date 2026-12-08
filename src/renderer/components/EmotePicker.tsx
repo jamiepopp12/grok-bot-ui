@@ -13,11 +13,15 @@ function playPreview(card: HTMLElement, play: boolean) {
   if (!node) return;
   if (!play) {
     node.pause();
-    node.currentTime = 0;
+    node.removeAttribute("src");
+    node.load();
     return;
   }
+  const preview = card.getAttribute("data-preview") ?? "";
+  if (!preview) return;
   node.muted = true;
   node.loop = true;
+  if (!node.src.endsWith(preview) && node.currentSrc !== preview) node.src = preview;
   node.currentTime = 0;
   void node.play().catch(() => undefined);
 }
@@ -61,13 +65,14 @@ export function EmotePicker({
                     type="button"
                     className="popbot-emote-card"
                     data-testid={`emote-${clip.id}`}
+                    data-preview={preview ?? ""}
                     onClick={() => onPick(clip.id)}
                     onMouseEnter={(event) => playPreview(event.currentTarget, true)}
                     onMouseLeave={(event) => playPreview(event.currentTarget, false)}
                     onFocus={(event) => playPreview(event.currentTarget, true)}
                     onBlur={(event) => playPreview(event.currentTarget, false)}
                   >
-                    <video muted playsInline preload="metadata" poster={thumb} src={preview ?? undefined} />
+                    <video muted playsInline preload="none" poster={thumb} />
                     <span>{clip.id}</span>
                   </button>
                 );

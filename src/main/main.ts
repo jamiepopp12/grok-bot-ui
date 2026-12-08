@@ -40,6 +40,7 @@ const chatJobs = new Map<string, AbortController>();
 const speakJobs = new Map<string, AbortController>();
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let callCover = false;
 let sidecar: ChildProcessWithoutNullStreams | null = null;
 let sidecarReady = false;
 let sidecarDevice = "none";
@@ -187,8 +188,24 @@ function listCharacters() {
 }
 
 function applyTopmost(): void {
+  applyWindowLevel();
+}
+
+function raisePopp(): void {
+  if (!win || win.isMinimized()) return;
+  applyWindowLevel();
+  if (!win.isVisible()) win.showInactive();
+  else win.showInactive();
+}
+
+function applyWindowLevel(): void {
   if (!win) return;
-  const on = readSettings().alwaysOnTop === true;
+  const settings = readSettings();
+  if (callCover && settings.stayAboveGrok) {
+    win.setAlwaysOnTop(true, "floating");
+    return;
+  }
+  const on = settings.alwaysOnTop === true;
   if (win.isAlwaysOnTop() === on) return;
   win.setAlwaysOnTop(on);
 }
@@ -411,6 +428,12 @@ function refreshTray(): void {
         type: "checkbox",
         checked: settings.alwaysOnTop,
         click: (item) => toggle({ alwaysOnTop: item.checked }),
+      },
+      {
+        label: "Stay above Grok Bot during calls",
+        type: "checkbox",
+        checked: settings.stayAboveGrok,
+        click: (item) => toggle({ stayAboveGrok: item.checked }),
       },
       {
         label: "Start with Windows",
@@ -980,6 +1003,12 @@ function registerIpc(): void {
   ipcMain.handle("tray:sync", () => {
     refreshTray();
   });
+  ipcMain.handle("window:call-cover", (_event, on: boolean) => {
+    callCover = Boolean(on);
+    applyWindowLevel();
+    if (callCover) raisePopp();
+    return callCover;
+  });
   ipcMain.handle("shell:openExternal", (_event, raw: string) => {
     const url = externalHttpsUrl(String(raw ?? ""));
     if (!url) return false;
@@ -991,12 +1020,14 @@ function registerIpc(): void {
     log("open grok bot clicked");
     if (await focusGrokWindow()) {
       log("open grok bot focused");
+      raisePopp();
       return { ok: true, message: "Grok Bot is in front." };
     }
     log("open grok bot no window, launching");
     try {
       await shell.openExternal("grokbot://");
       log("open grok bot launch requested");
+      raisePopp();
       return { ok: true, message: "Launching Grok Bot." };
     } catch (error) {
       const message = messageOf(error);
@@ -1031,6 +1062,7 @@ function registerIpc(): void {
       }
       keepOverlayVisible();
       focusOwnWindow();
+      raisePopp();
       if (invoked.ok) return { ok: true, started: true, message: "" };
       return { ok: true, started: false, message: "Tap Call in Grok Bot." };
     } catch (error) {
@@ -1211,6 +1243,8 @@ function registerIpc(): void {
     } catch (error) {
       log(`secretary drive ${messageOf(error)}`);
       return { ok: false, clicks: [] as string[], error: "drive_failed" };
+    } finally {
+      raisePopp();
     }
   });
   ipcMain.handle("overlay:interact", () => {

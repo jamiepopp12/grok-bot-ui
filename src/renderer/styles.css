@@ -863,7 +863,7 @@ html[data-overlay="float"] #root {
   object-position: center center;
   opacity: 0;
   transform: translateZ(0);
-  transition: opacity 280ms ease;
+  transition: opacity 320ms ease;
 }
 
 .emote-video[data-visible="true"],
