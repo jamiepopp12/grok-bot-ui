@@ -258,6 +258,8 @@ function startForegroundWatch(): void {
     for (const line of lines) {
       const match = line.match(/"foreground"\s*:\s*"([^"]*)"/);
       const name = match?.[1] ?? "";
+      const failure = line.match(/"error"\s*:\s*"([^"]*)"/);
+      if (failure?.[1]) log(`foreground watch ${failure[1].slice(0, 180)}`);
       const grok = foregroundIsGrok(name) && readSettings().stayAboveGrok;
       const now = Date.now();
       if (grok && (!grokForeground || now - lastRaise >= 250)) {
