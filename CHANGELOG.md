@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.4
+
+The taskbar, tray, window, and installer icon is a close-up of Popp Bot's head, not the full figure. The small circles in the window use that same crop. The emote player still shows the whole body.
+
+The CI artifact is `GrokBotUI-Setup-2.3.4`.
+
 ## 2.3.3
 
 Emote clips play at 60 frames per second and crossfade when they change. A clear transfer phrase hangs up before the xAI call. While a call is up, Popp Bot stays above the Grok Bot window without taking the keyboard, and that pin drops when the call ends.

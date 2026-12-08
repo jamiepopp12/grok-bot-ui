@@ -980,7 +980,7 @@ html[data-overlay="float"] #root {
   display: block;
   aspect-ratio: 1;
   object-fit: cover;
-  object-position: center 15%;
+  object-position: center center;
   border-radius: 50%;
   border: 2px solid rgba(127, 231, 255, 0.75);
   box-shadow: 0 0 18px rgba(127, 231, 255, 0.35);

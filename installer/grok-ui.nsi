@@ -10,7 +10,7 @@ SetCompressorDictSize 32
 !define APP_ID "com.jamiepopp.grokui"
 !define APPNAME "Popp Bot"
 !define EXE "GrokBotUI.exe"
-!define VERSION "2.3.3"
+!define VERSION "2.3.4"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\GrokUI"
 
 Name "${APPNAME}"
@@ -22,7 +22,7 @@ InstallDirRegKey HKCU "${REGKEY}" "InstallLocation"
 !define MUI_UNICON "..\build\icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Install Popp Bot"
-!define MUI_WELCOMEPAGE_TEXT "Popp Bot 2.3.3 for Jamie Popp. This copy is not for redistribution.$\r$\n$\r$\nIt replaces the installed copy in the same folder and keeps the saved xAI key."
+!define MUI_WELCOMEPAGE_TEXT "Popp Bot 2.3.4 for Jamie Popp. This copy is not for redistribution.$\r$\n$\r$\nIt replaces the installed copy in the same folder and keeps the saved xAI key."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Popp Bot"
 

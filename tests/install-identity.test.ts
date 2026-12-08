@@ -12,7 +12,7 @@ describe("2.0.0 in-place upgrade", () => {
     const workflow = read("../.github/workflows/test-installer.yml");
     const pkg = JSON.parse(read("../package.json")) as { version: string };
 
-    expect(pkg.version).toBe("2.3.3");
+    expect(pkg.version).toBe("2.3.4");
     expect(builder).toMatch(/^appId: com\.jamiepopp\.grokui$/m);
     expect(builder).toMatch(/^productName: Popp Bot$/m);
     expect(builder).toMatch(/^executableName: GrokBotUI$/m);
@@ -26,8 +26,8 @@ describe("2.0.0 in-place upgrade", () => {
     expect(main).toContain('app.setAppUserModelId("com.jamiepopp.grokui")');
     expect(main).toContain('path.join(app.getPath("appData"), "Grok UI")');
     expect(secrets).toContain('xai: "GrokUI/xai"');
-    expect(workflow).toContain("name: GrokBotUI-Setup-2.3.3");
-    expect(workflow).toContain("path: release/GrokBotUI-Setup-2.3.3.exe");
+    expect(workflow).toContain("name: GrokBotUI-Setup-2.3.4");
+    expect(workflow).toContain("path: release/GrokBotUI-Setup-2.3.4.exe");
     expect(main).toContain("system-context-menu");
     expect(main).not.toContain('setAlwaysOnTop(true, "screen-saver")');
     expect(main).toContain('setAlwaysOnTop(true, "floating")');
@@ -42,7 +42,7 @@ describe("2.0.0 in-place upgrade", () => {
     expect(mp4).toHaveLength(23);
     expect(builder).toContain("dist/**/*");
     expect(read("../src/renderer/components/Emblem.tsx")).not.toContain("M34 72");
-    expect(read("../src/renderer/components/Emblem.tsx")).toContain("poppbot-new.jpg");
+    expect(read("../src/renderer/components/Emblem.tsx")).toContain("poppbot-head.png");
     expect(read("../scripts/popbot-icons.mjs")).toContain("assets/popbot/poppbot-new.jpg");
     expect(nsi).toContain('!define MUI_ICON "..\\build\\icon.ico"');
     expect(builder).toContain("icon: build/icon.ico");
