@@ -11,6 +11,7 @@ import { popbotLibrary } from "../emotes/library";
 import { FUN_EMOTE_MS, pickFunEmote, resolveClip, resolveClipById } from "../emotes/manifest";
 import { transferredAvatar } from "../../secretary/avatar";
 import { faceForCall } from "../../secretary/call-emote";
+import { statusLamp } from "../../secretary/call-signals";
 import { dozeDue } from "../../secretary/doze";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
@@ -61,7 +62,7 @@ export function SecretaryOverlay({
           grokTalking: desk.callTalking,
           micTalking: desk.micLive,
           line: desk.heardLine,
-          dozing: asleep,
+          dozing: asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking"),
         });
   const popbotClip = picked && !asleep && !wakeClip
     ? resolveClipById(library.manifest, picked, library.urls)
@@ -69,7 +70,9 @@ export function SecretaryOverlay({
   const avatar = transferredAvatar(desk.state.botId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   const portrait = avatar.src;
   const caption = desk.state.botId === POPP_BOT_ID ? APP_VISIBLE_NAME : name;
-  const poseLabel = asleep
+  const resting = asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
+  const lamp = statusLamp(desk.callState, desk.state.phase, resting);
+  const poseLabel = resting
     ? "Sleeping"
     : desk.state.pose === "talking"
       ? "Talking"
@@ -263,8 +266,9 @@ export function SecretaryOverlay({
         >
           <Emblem className="popp-portrait-mark" />
           <p className="popbot-word">{APP_VISIBLE_NAME}</p>
-          <p className="popbot-live">
-            {poseLabel}
+          <p className={`popbot-live is-${lamp}`} data-status={lamp}>
+            {lamp === "live" ? "Live" : lamp === "connecting" ? "Connecting" : "Idle"}
+            {poseLabel === "Sleeping" ? " · Sleeping" : ""}
             {desk.state.hangupIn != null ? ` · ${desk.state.hangupIn}s` : ""}
           </p>
         </div>
@@ -392,7 +396,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.3.5"}</p>
+                  <p>Version {version || "2.3.6"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close

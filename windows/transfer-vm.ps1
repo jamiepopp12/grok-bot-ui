@@ -95,7 +95,7 @@ try {
   $settingsDir = Join-Path $env:APPDATA "Grok UI"
   New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
   $utf8 = New-Object System.Text.UTF8Encoding $false
-  [System.IO.File]::WriteAllText((Join-Path $settingsDir "settings.json"), '{"onboardingComplete":true,"stayAboveGrok":true,"alwaysOnTop":false,"dozeAfterSec":6,"voiceVolume":1}', $utf8)
+  [System.IO.File]::WriteAllText((Join-Path $settingsDir "settings.json"), '{"onboardingComplete":true,"stayAboveGrok":true,"alwaysOnTop":false,"dozeAfterSec":6,"voiceVolume":1,"callerQuietSec":120}', $utf8)
   if (Test-Path $deskLog) { Remove-Item -Force $deskLog }
   if (Test-Path $probe) { Remove-Item -Recurse -Force $probe }
 
@@ -251,6 +251,8 @@ try {
   $emote = @(Read-Lines $deskLog | Where-Object { $_ -match "emote (listening|talking|thinking)" })
   Add-Check "avatar swaps to Homer" ($avatar.Count -ge 1) $(if ($avatar[0]) { $avatar[0] } else { "no avatar homer log" })
   Add-Check "emote follows the call" ($emote.Count -ge 1) $(if ($emote[0]) { $emote[0] } else { "no call emote log" })
+  $livePoll = @(Read-Lines $deskLog | Where-Object { $_ -match "poll windows=\d+ call=live" -and $_ -match "End call|Mute|Voice chat in progress" })
+  Add-Check "live signal from the 1.10.1 popup" ($livePoll.Count -ge 1) $(if ($livePoll[0]) { $livePoll[0] } else { "no live poll" })
 
   $recording = "skipped"
   if ($ff) {

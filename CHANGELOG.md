@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.6
+
+A live Grok Bot 1.10.1 call is recognized from End call, Hang up, Mute, Unmute, Voice chat in progress, or Return to the voice chat, including a popup. The window shows Idle, Connecting, or Live. Say hang up, end call, or go idle to leave the call and doze. A live call also ends after 30 seconds without Jamie speaking.
+
+The CI artifact is `GrokBotUI-Setup-2.3.6`.
+
 ## 2.3.5
 
 A clear transfer updates this window and hangs up before Grok Bot is launched. Popp Bot stays above the Grok Bot window the whole time, without taking the keyboard, and the microphone keeps running through the transfer. Turning off Always on top does not clear that cover. If Grok Bot paints above this window, it is put back behind without taking the keyboard. Partials that arrive during the transfer are still recorded.

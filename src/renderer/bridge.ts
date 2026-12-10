@@ -101,6 +101,9 @@ export interface SecretaryPoll {
   startName: string;
   hangupName: string;
   connecting: boolean;
+  windows?: number;
+  signals?: string[];
+  candidates?: string[];
   renderPeak: number;
   sessions: { name: string; peak: number; pid?: number }[];
 }
@@ -331,7 +334,7 @@ const previewBridge: DeskBridge = {
     return () => undefined;
   },
   async secretaryPoll() {
-    return { ok: false, startName: "", hangupName: "", connecting: false, renderPeak: 0, sessions: [] };
+    return { ok: false, startName: "", hangupName: "", connecting: false, windows: 0, signals: [], candidates: [], renderPeak: 0, sessions: [] };
   },
   async secretaryDrive() {
     return { ok: false, clicks: [], error: "not_windows" };

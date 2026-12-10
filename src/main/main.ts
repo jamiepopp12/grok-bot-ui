@@ -1340,12 +1340,15 @@ function registerIpc(): void {
         startName: snap.startName ?? "",
         hangupName: snap.hangupName ?? "",
         connecting: snap.connecting === true,
+        windows: snap.windows ?? 0,
+        signals: snap.signals ?? [],
+        candidates: snap.candidates ?? [],
         renderPeak: audio.renderPeak ?? 0,
         sessions: (audio.sessions ?? []).map((session) => ({ name: session.name, peak: session.peak, pid: session.pid })),
       };
     } catch (error) {
       log(`secretary poll ${messageOf(error)}`);
-      return { ok: false, startName: "", hangupName: "", connecting: false, renderPeak: 0, sessions: [] };
+      return { ok: false, startName: "", hangupName: "", connecting: false, windows: 0, signals: [], candidates: [], renderPeak: 0, sessions: [] };
     }
   });
   ipcMain.handle("secretary:drive", async (_event, payload: unknown) => {

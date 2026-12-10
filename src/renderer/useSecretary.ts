@@ -4,6 +4,7 @@ import { callAudioActive, callAudioFromHost } from "../secretary/audio";
 import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
 import { classifyIntent, hangupDecisionMs, localIntent } from "../secretary/intent";
+import { callerQuietDue, wakeStall } from "../secretary/call-signals";
 import { listeningStaysActive, markTransferUi, partialDuringTransfer, splitTransferDrive } from "../secretary/race";
 import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
 import type { Settings } from "../core/types";
@@ -23,6 +24,8 @@ export function useSecretary(settings: Settings): {
   callTalking: boolean;
   micLive: boolean;
   heardLine: string;
+  callState: "live" | "connecting" | "idle" | "unknown";
+  resting: boolean;
 } {
   const bridge = getBridge();
   const settingsRef = useRef(settings);
@@ -35,17 +38,28 @@ export function useSecretary(settings: Settings): {
   const [callTalking, setCallTalking] = useState(false);
   const [micLive, setMicLive] = useState(false);
   const [heardLine, setHeardLine] = useState("");
+  const [callState, setCallState] = useState<"live" | "connecting" | "idle" | "unknown">("unknown");
+  const [resting, setResting] = useState(false);
   const levelRef = useRef(0);
   const callAudioRef = useRef(false);
   const speakingRef = useRef(false);
   const micUntilRef = useRef(0);
   const connectedAtRef = useRef(0);
   const chainRef = useRef(Promise.resolve());
+  const stallSince = useRef(0);
+  const stallRetried = useRef(false);
+  const lastSpeech = useRef(Date.now());
+  const quietFired = useRef(false);
+  const pollLogAt = useRef(0);
+  const pollLogKey = useRef("");
 
   const apply = (event: SecretaryEvent, now = Date.now()) => {
     const previous = stateRef.current.phase;
     const next = reduceSecretary(stateRef.current, event, now, { timeoutSec: settingsRef.current.silenceSeconds });
     if (next.phase === "calling" && previous !== "calling") connectedAtRef.current = now;
+    if (event.type === "wake") setResting(false);
+    if (event.type === "intent" && event.intent.type === "hangup") setResting(true);
+    if (next.phase === "calling") setResting(false);
     stateRef.current = { ...next, actions: [] };
     setState(next);
     if (!listeningStaysActive(next.phase)) return;
@@ -95,8 +109,13 @@ export function useSecretary(settings: Settings): {
     let partialAt = 0;
     let partialBusy = false;
     let queuedPartial: Float32Array | null = null;
+    const noteSpeech = () => {
+      lastSpeech.current = Date.now();
+      quietFired.current = false;
+    };
     const onPartial = async (pcm: Float32Array) => {
       if (stopped) return;
+      noteSpeech();
       const phase = stateRef.current.phase;
       const policy = partialDuringTransfer(phase);
       if (policy === "drop") return;
@@ -130,6 +149,7 @@ export function useSecretary(settings: Settings): {
       if (next && !stopped && !fastFired) void onPartial(next);
     };
     const onSegment = async (pcm: Float32Array) => {
+      noteSpeech();
       speakingRef.current = false;
       setMicLive(false);
       setHeard((count) => count + 1);
@@ -185,6 +205,7 @@ export function useSecretary(settings: Settings): {
       const phase = stateRef.current.phase;
       const policy = partialDuringTransfer(phase);
       setHeard((count) => count + 1);
+      noteSpeech();
       if (text) setHeardLine(text);
       bridge.deskLog(`partial-live ${phase} ${text}`.slice(0, 180));
       if (policy === "drop") return;
@@ -235,13 +256,58 @@ export function useSecretary(settings: Settings): {
             startName: poll.startName,
             hangupName: poll.hangupName,
             connecting: poll.connecting,
+            signals: poll.signals,
           });
+          setCallState((prev) => (prev === call ? prev : call));
+          const phase = stateRef.current.phase;
+          if (phase === "waking" || phase === "calling" || phase === "transferring") {
+            const key = `${poll.windows ?? 0}|${call}|${(poll.signals ?? []).join(",")}`;
+            const now = Date.now();
+            if (key !== pollLogKey.current || now - pollLogAt.current > 2000) {
+              pollLogKey.current = key;
+              pollLogAt.current = now;
+              const signals = (poll.signals ?? []).slice(0, 8).join("|");
+              const names = (poll.candidates ?? []).slice(0, 8).join("|");
+              bridge.deskLog(`poll windows=${poll.windows ?? 0} call=${call} signals=${signals} names=${names}`);
+            }
+          }
           applyRef.current({
             type: "observe",
             call,
             micSpeech: speakingRef.current || Date.now() < micUntilRef.current,
             callAudio: callAudioRef.current,
           });
+          const after = stateRef.current;
+          const stall = wakeStall({
+            phase: after.phase,
+            pose: after.pose,
+            call,
+            since: stallSince.current,
+            now: Date.now(),
+            retried: stallRetried.current,
+          });
+          const stuck = after.phase === "waking" || after.pose === "connecting";
+          if (call === "live" || !stuck) {
+            stallSince.current = 0;
+            if (call === "live") stallRetried.current = false;
+          } else if (!stallSince.current) {
+            stallSince.current = Date.now();
+          }
+          if (stall.stalled) {
+            bridge.deskLog(`wake stalled 10s call=${call} retry=${stall.retry}`);
+            stallSince.current = 0;
+            if (stall.retry) stallRetried.current = true;
+            applyRef.current({ type: "failed" });
+            if (stall.retry) applyRef.current({ type: "wake" });
+          }
+          if (
+            callerQuietDue(lastSpeech.current, Date.now(), settingsRef.current.callerQuietSec, stateRef.current.phase) &&
+            !quietFired.current
+          ) {
+            quietFired.current = true;
+            bridge.deskLog(`caller quiet ${settingsRef.current.callerQuietSec}s`);
+            applyRef.current({ type: "intent", intent: { type: "hangup" } });
+          }
         })
         .finally(() => {
           polling = false;
@@ -255,7 +321,7 @@ export function useSecretary(settings: Settings): {
     };
   }, [bridge]);
 
-  return { state, levelRef, micReady, note, heard, callTalking, micLive, heardLine };
+  return { state, levelRef, micReady, note, heard, callTalking, micLive, heardLine, callState, resting };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

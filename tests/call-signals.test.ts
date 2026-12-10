@@ -1,0 +1,76 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { localIntent } from "../src/secretary/intent";
+import { interpretCall } from "../src/secretary/buttons";
+import {
+  callerQuietDue,
+  hangupPlan,
+  statusLamp,
+  verdictFromSignals,
+  wakeStall,
+} from "../src/secretary/call-signals";
+import { defaultSettings } from "../src/core/settings";
+
+describe("Grok Bot 1.10.1 call signals", () => {
+  it("keeps one table for the app and the Windows host", () => {
+    const json = JSON.parse(readFileSync(new URL("../windows/call-signals.json", import.meta.url), "utf8")) as {
+      live: string[];
+      hangup: string[];
+    };
+    const host = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
+    expect(host).toContain("call-signals.json");
+    expect(json.live).toEqual([
+      "End call",
+      "Hang up",
+      "End voice chat",
+      "Mute",
+      "Unmute",
+      "Voice chat in progress",
+      "Return to the voice chat",
+    ]);
+    expect(json.hangup).toEqual(["End call", "Hang up", "End voice chat"]);
+    expect(verdictFromSignals({ labels: ["Mute"], connecting: false, start: true })).toBe("live");
+    expect(verdictFromSignals({ labels: ["Voice chat in progress"], connecting: false, start: false })).toBe("live");
+    expect(verdictFromSignals({ labels: ["Return to the voice chat"], connecting: false, start: false })).toBe("live");
+    expect(interpretCall({ startName: "Start voice chat", hangupName: "", connecting: false, signals: ["Mute"] })).toBe("live");
+    expect(verdictFromSignals({ labels: [], connecting: true, start: false })).toBe("connecting");
+    expect(verdictFromSignals({ labels: [], connecting: false, start: true })).toBe("idle");
+  });
+
+  it("returns to the call before hanging up when that is the only control", () => {
+    expect(hangupPlan(["End call", "Mute"])).toBe("hangup");
+    expect(hangupPlan(["Return to the voice chat"])).toBe("return-then-hangup");
+    expect(hangupPlan(["Start voice chat"])).toBe("absent");
+  });
+
+  it("drops a stuck wake after 10s and retries once", () => {
+    expect(wakeStall({ phase: "waking", pose: "connecting", call: "unknown", since: 0, now: 11_000, retried: false })).toEqual({
+      stalled: false,
+      retry: false,
+    });
+    expect(wakeStall({ phase: "waking", pose: "connecting", call: "unknown", since: 1_000, now: 9_000, retried: false }).stalled).toBe(false);
+    expect(wakeStall({ phase: "waking", pose: "connecting", call: "idle", since: 1_000, now: 12_000, retried: false })).toEqual({
+      stalled: true,
+      retry: true,
+    });
+    expect(wakeStall({ phase: "waking", pose: "connecting", call: "unknown", since: 1_000, now: 12_000, retried: true })).toEqual({
+      stalled: true,
+      retry: false,
+    });
+    expect(wakeStall({ phase: "waking", pose: "connecting", call: "live", since: 1_000, now: 20_000, retried: false }).stalled).toBe(false);
+    expect(statusLamp("unknown", "waking", false)).toBe("connecting");
+    expect(statusLamp("live", "calling", false)).toBe("live");
+    expect(statusLamp("unknown", "idle", true)).toBe("idle");
+  });
+
+  it("ends a live call when Jamie is quiet, and voice idle commands hang up", () => {
+    expect(defaultSettings().callerQuietSec).toBe(30);
+    expect(callerQuietDue(0, 29_000, 30, "calling")).toBe(false);
+    expect(callerQuietDue(0, 30_000, 30, "calling")).toBe(true);
+    expect(callerQuietDue(0, 30_000, 30, "idle")).toBe(false);
+    expect(callerQuietDue(0, 30_000, 0, "calling")).toBe(false);
+    expect(localIntent("hang up")).toEqual({ type: "hangup" });
+    expect(localIntent("end call")).toEqual({ type: "hangup" });
+    expect(localIntent("go idle")).toEqual({ type: "hangup" });
+  });
+});

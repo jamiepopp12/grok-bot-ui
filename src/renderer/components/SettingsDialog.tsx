@@ -335,6 +335,27 @@ export function SettingsDialog({
                 onValueCommit={() => void apply(draftRef.current)}
               />
             </div>
+            <div>
+              <div className="setting-row">
+                <Label htmlFor="caller-quiet">Quiet caller hang-up</Label>
+                <span className="text-sm text-white/70">{draft.callerQuietSec <= 0 ? "Off" : `${draft.callerQuietSec}s`}</span>
+              </div>
+              <p className="setting-hint">During a live call, end it when Jamie has not spoken for this long. The bot talking does not keep the call up.</p>
+              <Slider
+                id="caller-quiet"
+                className="mt-3"
+                min={0}
+                max={180}
+                step={15}
+                value={[draft.callerQuietSec]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, callerQuietSec: value[0] ?? 30 };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => void apply(draftRef.current)}
+              />
+            </div>
             <Field label="Transfer phrases" htmlFor="transfer-phrases" hint="One prefix per line.">
               <Textarea id="transfer-phrases" rows={5} value={draft.transferPhrases} onChange={(event) => setDraft({ ...draft, transferPhrases: event.target.value })} onBlur={() => void apply(draftRef.current)} />
             </Field>

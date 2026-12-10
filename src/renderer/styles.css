@@ -1037,6 +1037,10 @@ html[data-overlay="float"] #root {
   text-transform: uppercase;
 }
 
+.popbot-live.is-idle { color: #ff5d6c; }
+.popbot-live.is-connecting { color: #f5c451; }
+.popbot-live.is-live { color: #3dd68c; }
+
 .popbot-menu-btn,
 .popbot-window-controls button,
 .popbot-winbtn {

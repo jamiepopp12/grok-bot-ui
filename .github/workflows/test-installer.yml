@@ -28,8 +28,8 @@ jobs:
           $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
           npm run installer:win
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          if ($version -ne "2.3.5") { throw "installer artifact is pinned to 2.3.5, package.json is $version" }
-          $setup = "release\GrokBotUI-Setup-2.3.5.exe"
+          if ($version -ne "2.3.6") { throw "installer artifact is pinned to 2.3.6, package.json is $version" }
+          $setup = "release\GrokBotUI-Setup-2.3.6.exe"
           if (-not (Test-Path $setup)) { throw "missing $setup" }
       - name: Transfer against a stand-in Grok Bot
         shell: pwsh
@@ -37,11 +37,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: PoppBot-2.3.5-transfer-evidence
+          name: PoppBot-2.3.6-transfer-evidence
           path: release/transfer-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
-          name: GrokBotUI-Setup-2.3.5
-          path: release/GrokBotUI-Setup-2.3.5.exe
+          name: GrokBotUI-Setup-2.3.6
+          path: release/GrokBotUI-Setup-2.3.6.exe
           if-no-files-found: error

@@ -67,6 +67,7 @@ const settingsSchema = z.object({
   roboticEffect: z.number().min(0).max(0.3).default(POPP_ROBOT_DEFAULT),
   voiceVolume: z.number().min(VOICE_VOLUME_MIN).max(VOICE_VOLUME_MAX).default(VOICE_VOLUME_DEFAULT),
   dozeAfterSec: z.number().int().min(0).max(900).default(DOZE_AFTER_SEC_DEFAULT),
+  callerQuietSec: z.number().int().min(0).max(300).default(30),
   speakConfirmations: z.boolean().default(true),
   learnedComposer: z
     .object({

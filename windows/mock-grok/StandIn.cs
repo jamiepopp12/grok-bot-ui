@@ -20,7 +20,10 @@ namespace MockGrok
         readonly Button hangup;
         readonly Button homer;
         readonly Button start;
+        readonly Button back;
+        readonly Label progress;
         readonly Label speaking;
+        readonly Form popup;
         bool hungUp;
         bool replyDone;
         DateTime replyAt;
@@ -38,51 +41,99 @@ namespace MockGrok
             Bounds = new System.Drawing.Rectangle(60, 40, 640, 480);
             TopMost = false;
 
-            hangup = new Button();
-            hangup.Text = "End call";
-            hangup.AccessibleName = "End call";
-            hangup.Bounds = new System.Drawing.Rectangle(24, 24, 220, 48);
-            hangup.Click += delegate { OnHangup(); };
+            progress = new Label();
+            progress.Text = "Voice chat in progress";
+            progress.Bounds = new System.Drawing.Rectangle(24, 24, 280, 32);
+
+            back = new Button();
+            back.Text = "Return to the voice chat";
+            back.AccessibleName = "Return to the voice chat";
+            back.Bounds = new System.Drawing.Rectangle(24, 64, 260, 40);
+            back.Click += delegate { ShowPopup(); };
 
             homer = new Button();
             homer.Text = "Homer";
             homer.AccessibleName = "Homer";
-            homer.Bounds = new System.Drawing.Rectangle(24, 88, 220, 48);
+            homer.Bounds = new System.Drawing.Rectangle(24, 120, 220, 48);
 
             start = new Button();
             start.Text = "Start voice chat";
             start.AccessibleName = "Start voice chat";
-            start.Bounds = new System.Drawing.Rectangle(24, 152, 220, 48);
+            start.Bounds = new System.Drawing.Rectangle(24, 180, 220, 48);
             start.Click += delegate { OnStart(); };
 
             speaking = new Label();
             speaking.Text = "";
-            speaking.Bounds = new System.Drawing.Rectangle(24, 220, 400, 40);
+            speaking.Bounds = new System.Drawing.Rectangle(24, 240, 400, 40);
 
-            Controls.Add(hangup);
+            Controls.Add(progress);
+            Controls.Add(back);
             Controls.Add(homer);
             Controls.Add(speaking);
+
+            popup = new Form();
+            popup.Text = "Voice chat";
+            popup.Name = "Voice chat";
+            popup.AccessibleName = "Voice chat";
+            popup.StartPosition = FormStartPosition.Manual;
+            popup.Bounds = new System.Drawing.Rectangle(720, 40, 360, 220);
+            popup.TopMost = false;
+            var mute = new Button();
+            mute.Text = "Mute";
+            mute.AccessibleName = "Mute";
+            mute.Bounds = new System.Drawing.Rectangle(24, 24, 180, 40);
+            hangup = new Button();
+            hangup.Text = "End call";
+            hangup.AccessibleName = "End call";
+            hangup.Bounds = new System.Drawing.Rectangle(24, 80, 180, 40);
+            hangup.Click += delegate { OnHangup(); };
+            popup.Controls.Add(mute);
+            popup.Controls.Add(hangup);
 
             var timer = new Timer();
             timer.Interval = 200;
             timer.Tick += delegate { OnTick(); };
             timer.Start();
-            Shown += delegate { Log("READY"); };
+            Shown += delegate
+            {
+                ShowCall(true);
+                Log("READY");
+            };
+        }
+
+        void ShowPopup()
+        {
+            if (!popup.Visible) popup.Show();
+            Log("RETURN");
+        }
+
+        void ShowCall(bool on)
+        {
+            progress.Visible = on;
+            back.Visible = on;
+            if (on)
+            {
+                if (Controls.Contains(start)) Controls.Remove(start);
+                if (!popup.Visible) popup.Show();
+            }
+            else
+            {
+                popup.Hide();
+                if (!Controls.Contains(start)) Controls.Add(start);
+            }
         }
 
         void OnHangup()
         {
-            if (!Controls.Contains(hangup)) return;
+            if (!popup.Visible) return;
             hungUp = true;
-            Controls.Remove(hangup);
-            if (!Controls.Contains(start)) Controls.Add(start);
+            ShowCall(false);
             Log("HANGUP");
         }
 
         void OnStart()
         {
-            if (Controls.Contains(start)) Controls.Remove(start);
-            if (!Controls.Contains(hangup)) Controls.Add(hangup);
+            ShowCall(true);
             Log("START");
         }
 
