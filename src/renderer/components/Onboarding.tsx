@@ -5,6 +5,8 @@ import { matchWake } from "../../core/fuzzy";
 import type { Character, Settings, WakeSensitivity } from "../../core/types";
 import { WhisperClient } from "../stt/whisperClient";
 import { Emblem } from "./Emblem";
+import { ExternalLink } from "./ExternalLink";
+import { XAI_CONSOLE_URL } from "../../core/external-link";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -56,13 +58,23 @@ export function Onboarding({
       className="desk"
       style={{ ["--accent" as string]: character.accent, ["--accent-2" as string]: character.accentSecondary }}
     >
-      <div className="relative z-10 mx-auto grid min-h-dvh max-w-6xl items-center gap-10 px-5 py-10 lg:grid-cols-[1.1fr_0.9fr]">
+      <header className="popbot-titlebar">
+        <div className="popbot-drag" />
+        <div className="popbot-window-controls">
+          <button type="button" aria-label="Minimize" onClick={() => void bridge.windowControl("minimize")}>
+            –
+          </button>
+          <button type="button" aria-label="Maximize" onClick={() => void bridge.windowControl("maximize")}>
+            □
+          </button>
+          <button type="button" className="is-close" aria-label="Close" onClick={() => void bridge.windowControl("close")}>
+            ×
+          </button>
+        </div>
+      </header>
+      <div className="relative z-10 mx-auto grid min-h-[calc(100dvh-56px)] max-w-6xl items-center gap-10 px-5 py-10 lg:grid-cols-[1.1fr_0.9fr]">
         <div>
-          <p className="text-[11px] tracking-[0.42em] text-[var(--accent)] uppercase">PopBot</p>
-          <h1 className="font-display mt-4 text-5xl leading-[0.95] text-[#f6f1e6] sm:text-7xl">PopBot</h1>
-          <p className="mt-5 max-w-xl text-lg leading-relaxed text-white/70">
-            Paste the xAI key, sign in to Grok Bot once, and the desk is ready. The microphone and speakers stay on the Windows defaults.
-          </p>
+          <h1 className="font-display text-5xl leading-[0.95] text-[#f6f1e6] sm:text-7xl">Popp Bot</h1>
           <div className="mt-10 hidden h-64 w-64 lg:block">
             <div className="relative h-full w-full">
               <div className="absolute inset-6 rounded-full bg-[var(--accent)]/10 blur-2xl" />
@@ -82,10 +94,10 @@ export function Onboarding({
             <div className="space-y-4">
               <h2 className="font-display text-3xl">xAI key</h2>
               <p className="text-sm leading-relaxed text-white/60">
-                Used by PopBot to understand a transfer. The saved key stays on this PC and is never shown. Create one at{" "}
-                <a className="text-[var(--accent)] underline" href="https://console.x.ai/team/default/api-keys" target="_blank" rel="noreferrer">
+                Used by Popp Bot to understand a transfer. The saved key stays on this PC and is never shown. Create one at{" "}
+                <ExternalLink className="text-[var(--accent)] underline" href={XAI_CONSOLE_URL}>
                   console.x.ai
-                </a>
+                </ExternalLink>
                 .
               </p>
               <div className="space-y-2">
@@ -108,7 +120,7 @@ export function Onboarding({
             <div className="space-y-5">
               <h2 className="font-display text-3xl">Sign in to Grok Bot</h2>
               <p className="text-sm leading-relaxed text-white/65">
-                Sign in to the Grok Bot app once. The password stays there. PopBot never stores it.
+                Sign in to the Grok Bot app once. The password stays there. Popp Bot never stores it.
               </p>
               <Button variant="ghost" onClick={() => void bridge.openGrokBot()}>
                 Open Grok Bot

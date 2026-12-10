@@ -27,6 +27,8 @@ import {
   POPP_XAI_VOICE,
   VOICE_VOLUME_DEFAULT,
   applyPlaybackGain,
+  migrateVoiceVolume,
+  renderPlayback,
   applyRoboticEffect,
   playbackSink,
   poppTtsPreference,
@@ -184,11 +186,15 @@ describe("Popp Bot voice", () => {
     expect(POPP_TEST_LINE).toContain("Jamie");
     expect(poppTtsPreference(true)).toBe("xai");
     expect(poppTtsPreference(false)).toBe("offline");
-    expect(VOICE_VOLUME_DEFAULT).toBe(2);
-    expect(defaultSettings().voiceVolume).toBe(2);
+    expect(VOICE_VOLUME_DEFAULT).toBe(1);
+    expect(defaultSettings().voiceVolume).toBe(1);
+    expect(migrateVoiceVolume(2)).toBe(1);
     const quiet = new Float32Array(8).fill(0.2);
-    const boosted = applyPlaybackGain(quiet, 2);
-    expect(boosted[0]).toBeCloseTo(0.4, 5);
+    const rendered = renderPlayback(quiet, 1);
+    expect(rendered.before.peak).toBeCloseTo(0.2, 5);
+    expect(rendered.before.rms).toBeCloseTo(0.2, 5);
+    expect(rendered.after.peak).toBeGreaterThan(0.8);
+    expect(rendered.after.peak).toBeLessThanOrEqual(POPP_LIMIT + 1e-4);
     const hot = new Float32Array(8).fill(0.95);
     let peak = 0;
     for (const sample of applyPlaybackGain(hot, 2)) peak = Math.max(peak, Math.abs(sample));

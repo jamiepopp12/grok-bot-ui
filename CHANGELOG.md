@@ -1,8 +1,52 @@
 # Changelog
 
+## 2.3.6
+
+A live Grok Bot 1.10.1 call is recognized from End call, Hang up, Mute, Unmute, Voice chat in progress, or Return to the voice chat, including a popup. The window shows Idle, Connecting, or Live. Say hang up, end call, or go idle to leave the call and doze. A live call also ends after 30 seconds without Jamie speaking.
+
+The CI artifact is `GrokBotUI-Setup-2.3.6`.
+
+## 2.3.5
+
+A clear transfer updates this window and hangs up before Grok Bot is launched. Popp Bot stays above the Grok Bot window the whole time, without taking the keyboard, and the microphone keeps running through the transfer. Turning off Always on top does not clear that cover. If Grok Bot paints above this window, it is put back behind without taking the keyboard. Partials that arrive during the transfer are still recorded.
+
+Popp Bot also dozes after two and a half minutes of quiet, still listening for his name. During a call he follows who is talking. A transfer pops in that bot's portrait. Speech is normalized to a full clean level, with a volume slider that does not change Windows volume.
+
+The CI artifact is `GrokBotUI-Setup-2.3.5`.
+
+## 2.3.4
+
+The taskbar, tray, window, and installer icon is a close-up of Popp Bot's head, not the full figure. The small circles in the window use that same crop. The emote player still shows the whole body.
+
+The CI artifact is `GrokBotUI-Setup-2.3.4`.
+
+## 2.3.3
+
+Emote clips play at 60 frames per second and crossfade when they change. A clear transfer phrase hangs up before the xAI call. While a call is up, Popp Bot stays above the Grok Bot window without taking the keyboard, and that pin drops when the call ends.
+
+The CI artifact is `GrokBotUI-Setup-2.3.3`.
+
+## 2.3.2
+
+The console.x.ai link on the first-run screen and in Settings opens in the system browser. Only https addresses leave the window.
+
+The CI artifact is `GrokBotUI-Setup-2.3.2`.
+
+## 2.3.1
+
+The teal ring mark is gone. The portrait is used on the first-run screen, the title bar, About, Settings, and the window, tray, and installer icons. Emote clips are not force-muted, so a clip that has sound plays at the voice-volume setting. The clips shipped today have no audio track.
+
+The CI artifact is `GrokBotUI-Setup-2.3.1`.
+
+## 2.3.0
+
+The name on the window, tray, menus, installer, and shortcuts is Popp Bot. The first-run screen shows that name once and does not tell Jamie to paste a key in a paragraph. Right-click on the title bar no longer re-raises the window, and a tray right-click does not also restore it. The window has a custom title bar, an app menu, a right-click menu on the avatar, and the same choices in the tray. Settings, the xAI key, emotes, always-on-top, start with Windows, about, and quit are in each menu. Always on top stays off until it is turned on. Menus and dialogs sit above the avatar. The emote picker groups all manifest clips by category, including dance and hero. A random idle emote, off by default, plays a gesture, dance, or hero clip. Wake and call behavior are unchanged.
+
+The CI artifact is `GrokBotUI-Setup-2.3.0`.
+
 ## 2.2.0
 
-The window, taskbar, and installer icon are Popp Bot's portrait. PopBot plays pre-rendered emote clips for idle, listening, talking, and thinking, and shows the still portrait if a clip is missing. The install folder, app id, and saved xAI key are unchanged.
+The window, taskbar, and installer icon are Popp Bot's portrait. Popp Bot plays pre-rendered emote clips for idle, listening, talking, and thinking, and shows the still portrait if a clip is missing. The install folder, app id, and saved xAI key are unchanged.
 
 The CI artifact is `GrokBotUI-Setup-2.2.0`.
 

@@ -1,5 +1,6 @@
 import { isHangupButton, isStartVoiceChat } from "./buttons";
 import type { SecretaryAction } from "./machine";
+import { splitTransferDrive, markTransferStep, type TransferRace } from "./race";
 import { bestSidebarButton } from "./sidebar";
 
 export interface UiaSnapshot {
@@ -66,42 +67,53 @@ async function waitFor(port: UiaPort, ready: (snap: UiaSnapshot) => boolean, tri
  * Run one batch of secretary actions. Clicks are only Start voice chat, Hang up,
  * and a sidebar bot chosen by prefix. Send message is refused.
  */
-export async function driveCall(actions: SecretaryAction[], port: UiaPort): Promise<DriveReport> {
+export async function driveCall(
+  actions: SecretaryAction[],
+  port: UiaPort,
+  race: TransferRace | null = null,
+  now: () => number = Date.now,
+): Promise<DriveReport> {
+  const split = splitTransferDrive(actions);
+  const batches = split.first.length ? [split.first, split.later] : [actions];
   const clicks: string[] = [];
-  for (const action of actions) {
-    if (action.type === "set-avatar") continue;
-    if (action.type === "focus") {
-      const focused = await port.focus();
-      if (!focused.ok) return { ok: false, clicks, error: "no_window" };
-      clicks.push("focus");
-      continue;
-    }
-    if (action.type === "hang-up") {
-      const snap = await port.snapshot();
-      if (!isHangupButton(snap.hangupName)) {
-        clicks.push("hang-up-absent");
+  for (const batch of batches) {
+    for (const action of batch) {
+      if (action.type === "set-avatar") continue;
+      if (action.type === "focus") {
+        const focused = await port.focus();
+        if (!focused.ok) return { ok: false, clicks, error: "no_window" };
+        clicks.push("focus");
+        if (race) Object.assign(race, markTransferStep(race, "focus", now()));
         continue;
       }
-      const hit = await port.clickHangup();
-      if (!hit.ok || !isHangupButton(hit.name ?? "")) return { ok: false, clicks, error: "hang-up-failed" };
-      clicks.push("hang-up");
-      await waitFor(port, (next) => !isHangupButton(next.hangupName) || isStartVoiceChat(next.startName));
-      continue;
+      if (action.type === "hang-up") {
+        const hit = await port.clickHangup();
+        if (!hit.ok) {
+          clicks.push("hang-up-absent");
+          continue;
+        }
+        if (!isHangupButton(hit.name ?? "")) return { ok: false, clicks, error: "hang-up-failed" };
+        clicks.push("hang-up");
+        if (race) Object.assign(race, markTransferStep(race, "hang-up", now()));
+        await waitFor(port, (next) => !isHangupButton(next.hangupName) || isStartVoiceChat(next.startName), 4);
+        continue;
+      }
+      if (action.type === "select-sidebar") {
+        const hit = await port.clickSidebar(action.queries);
+        if (!hit.ok || !hit.name) return { ok: false, clicks, error: "sidebar-miss" };
+        if (!bestSidebarButton([hit.name], action.queries)) return { ok: false, clicks, error: "sidebar-miss" };
+        clicks.push(`sidebar:${hit.name}`);
+        await port.wait(250);
+        continue;
+      }
+      const ready = await waitFor(port, (snap) => isStartVoiceChat(snap.startName));
+      if (!ready) return { ok: false, clicks, error: "start-not-available" };
+      const hit = await port.clickStart();
+      const name = hit.name || ready.startName;
+      if (!hit.ok || !isStartVoiceChat(name)) return { ok: false, clicks, error: "start-not-available" };
+      clicks.push("start-voice-chat");
+      if (race) Object.assign(race, markTransferStep(race, "start-voice-chat", now()));
     }
-    if (action.type === "select-sidebar") {
-      const hit = await port.clickSidebar(action.queries);
-      if (!hit.ok || !hit.name) return { ok: false, clicks, error: "sidebar-miss" };
-      if (!bestSidebarButton([hit.name], action.queries)) return { ok: false, clicks, error: "sidebar-miss" };
-      clicks.push(`sidebar:${hit.name}`);
-      await port.wait(250);
-      continue;
-    }
-    const ready = await waitFor(port, (snap) => isStartVoiceChat(snap.startName));
-    if (!ready) return { ok: false, clicks, error: "start-not-available" };
-    const hit = await port.clickStart();
-    const name = hit.name || ready.startName;
-    if (!hit.ok || !isStartVoiceChat(name)) return { ok: false, clicks, error: "start-not-available" };
-    clicks.push("start-voice-chat");
   }
   return { ok: true, clicks };
 }

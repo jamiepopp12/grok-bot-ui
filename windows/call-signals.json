@@ -1,0 +1,14 @@
+{
+  "live": [
+    "End call",
+    "Hang up",
+    "End voice chat",
+    "Mute",
+    "Unmute",
+    "Voice chat in progress",
+    "Return to the voice chat"
+  ],
+  "hangup": ["End call", "Hang up", "End voice chat"],
+  "returnToCall": ["Return to the voice chat"],
+  "start": ["Start voice chat"]
+}

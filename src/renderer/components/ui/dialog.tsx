@@ -16,10 +16,10 @@ export function DialogContent({
 }: ComponentProps<typeof DialogPrimitive.Content> & { footer?: ReactNode; onSave?: () => void }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm [transform:translateZ(0)]" />
       <DialogPrimitive.Content
         className={cn(
-          "glass fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-1.5rem)] w-[min(560px,calc(100vw-1.5rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl",
+          "glass fixed top-1/2 left-1/2 z-[90] flex max-h-[calc(100dvh-1.5rem)] w-[min(560px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-3xl [transform:translate3d(-50%,-50%,0)]",
           className,
         )}
         {...props}

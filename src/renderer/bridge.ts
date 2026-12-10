@@ -2,6 +2,7 @@ import packageJson from "../../package.json";
 import { parseCharacter } from "../core/characters";
 import { testElevenKey } from "../core/elevenlabs";
 import { offlineDeskReply } from "../core/preview";
+import { externalHttpsUrl } from "../core/external-link";
 import { parseSettings } from "../core/settings";
 import { NEW_BOT_TEMPLATE } from "../core/template";
 import type { PhraseBook } from "../bots/personality";
@@ -55,8 +56,13 @@ export interface DeskBridge {
   transcribeSidecar(pcmB64: string): Promise<{ ok: boolean; text: string; error?: string }>;
   openCharactersFolder(): Promise<void>;
   setLaunchAtStartup(on: boolean): Promise<void>;
-  windowControl(action: "minimize" | "close" | "fullscreen"): Promise<boolean>;
+  windowControl(action: "minimize" | "close" | "maximize" | "fullscreen"): Promise<boolean>;
+  setAlwaysOnTop(on: boolean): Promise<boolean>;
+  setCallCover(on: boolean): Promise<boolean>;
+  quit(): Promise<void>;
+  syncTray(): Promise<void>;
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
+  openExternal(url: string): Promise<boolean>;
   callWatch(): Promise<{ ok: boolean; window: boolean; state: "live" | "idle" | "unknown"; names: string[] }>;
   summonBot(url: string): Promise<{ ok: boolean; started: boolean; message: string }>;
   hangupCall(): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
@@ -83,6 +89,11 @@ export interface DeskBridge {
   setOverlayInteractive(on: boolean): Promise<void>;
   setOverlayLayout(mode: "character" | "panel"): Promise<void>;
   onTraySettings(onOpen: () => void): () => void;
+  onTrayKey(onOpen: () => void): () => void;
+  onTrayEmotes(onOpen: () => void): () => void;
+  onTrayAbout(onOpen: () => void): () => void;
+  onTrayPatch(onPatch: (partial: Partial<Settings>) => void): () => void;
+  onTransferProbe(onMessage: (message: { id?: number; kind?: string; text?: string }) => void): () => void;
 }
 
 export interface SecretaryPoll {
@@ -90,6 +101,9 @@ export interface SecretaryPoll {
   startName: string;
   hangupName: string;
   connecting: boolean;
+  windows?: number;
+  signals?: string[];
+  candidates?: string[];
   renderPeak: number;
   sessions: { name: string; peak: number; pid?: number }[];
 }
@@ -228,8 +242,26 @@ const previewBridge: DeskBridge = {
   async windowControl() {
     return false;
   },
+  async setAlwaysOnTop() {
+    return false;
+  },
+  async setCallCover() {
+    return false;
+  },
+  async quit() {
+    return;
+  },
+  async syncTray() {
+    return;
+  },
   async openGrokBot() {
     return { ok: false, message: "Grok Bot opens from the installed app." };
+  },
+  async openExternal(url: string) {
+    const allowed = externalHttpsUrl(url);
+    if (!allowed) return false;
+    window.open(allowed, "_blank", "noopener,noreferrer");
+    return true;
   },
   async callWatch() {
     return { ok: false, window: false, state: "unknown" as const, names: [] as string[] };
@@ -302,7 +334,7 @@ const previewBridge: DeskBridge = {
     return () => undefined;
   },
   async secretaryPoll() {
-    return { ok: false, startName: "", hangupName: "", connecting: false, renderPeak: 0, sessions: [] };
+    return { ok: false, startName: "", hangupName: "", connecting: false, windows: 0, signals: [], candidates: [], renderPeak: 0, sessions: [] };
   },
   async secretaryDrive() {
     return { ok: false, clicks: [], error: "not_windows" };
@@ -314,6 +346,21 @@ const previewBridge: DeskBridge = {
     return;
   },
   onTraySettings() {
+    return () => undefined;
+  },
+  onTrayKey() {
+    return () => undefined;
+  },
+  onTrayEmotes() {
+    return () => undefined;
+  },
+  onTrayAbout() {
+    return () => undefined;
+  },
+  onTrayPatch() {
+    return () => undefined;
+  },
+  onTransferProbe() {
     return () => undefined;
   },
 };

@@ -23,6 +23,9 @@ export interface HostResponse {
   startName?: string;
   hangupName?: string;
   name?: string;
+  windows?: number;
+  signals?: string[];
+  candidates?: string[];
   renderPeak?: number;
   micPeak?: number;
   sessionCount?: number;
@@ -55,6 +58,9 @@ export function parseHostLine(line: string): HostResponse | null {
       startName: typeof parsed.startName === "string" ? parsed.startName : undefined,
       hangupName: typeof parsed.hangupName === "string" ? parsed.hangupName : undefined,
       name: typeof parsed.name === "string" ? parsed.name : undefined,
+      windows: typeof parsed.windows === "number" ? parsed.windows : undefined,
+      signals: Array.isArray(parsed.signals) ? parsed.signals.filter((item): item is string => typeof item === "string").slice(0, 16) : undefined,
+      candidates: Array.isArray(parsed.candidates) ? parsed.candidates.filter((item): item is string => typeof item === "string").slice(0, 16) : undefined,
       renderPeak: typeof parsed.renderPeak === "number" ? parsed.renderPeak : undefined,
       micPeak: typeof parsed.micPeak === "number" ? parsed.micPeak : undefined,
       sessionCount: typeof parsed.sessionCount === "number" ? parsed.sessionCount : undefined,

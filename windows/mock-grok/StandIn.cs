@@ -1,0 +1,214 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace MockGrok
+{
+    public class StandIn : Form
+    {
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr processId);
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        readonly string logPath;
+        readonly string controlDir;
+        readonly Button hangup;
+        readonly Button homer;
+        readonly Button start;
+        readonly Button back;
+        readonly Label progress;
+        readonly Label speaking;
+        readonly Form popup;
+        bool hungUp;
+        bool replyDone;
+        DateTime replyAt;
+        int tick;
+        bool minimized;
+
+        public StandIn(string logPath, string controlDir)
+        {
+            this.logPath = logPath;
+            this.controlDir = controlDir;
+            Text = "Grok Bot";
+            Name = "Grok Bot";
+            AccessibleName = "Grok Bot";
+            StartPosition = FormStartPosition.Manual;
+            Bounds = new System.Drawing.Rectangle(60, 40, 640, 480);
+            TopMost = false;
+
+            progress = new Label();
+            progress.Text = "Voice chat in progress";
+            progress.Bounds = new System.Drawing.Rectangle(24, 24, 280, 32);
+
+            back = new Button();
+            back.Text = "Return to the voice chat";
+            back.AccessibleName = "Return to the voice chat";
+            back.Bounds = new System.Drawing.Rectangle(24, 64, 260, 40);
+            back.Click += delegate { ShowPopup(); };
+
+            homer = new Button();
+            homer.Text = "Homer";
+            homer.AccessibleName = "Homer";
+            homer.Bounds = new System.Drawing.Rectangle(24, 120, 220, 48);
+
+            start = new Button();
+            start.Text = "Start voice chat";
+            start.AccessibleName = "Start voice chat";
+            start.Bounds = new System.Drawing.Rectangle(24, 180, 220, 48);
+            start.Click += delegate { OnStart(); };
+
+            speaking = new Label();
+            speaking.Text = "";
+            speaking.Bounds = new System.Drawing.Rectangle(24, 240, 400, 40);
+
+            Controls.Add(progress);
+            Controls.Add(back);
+            Controls.Add(homer);
+            Controls.Add(speaking);
+
+            popup = new Form();
+            popup.Text = "Voice chat";
+            popup.Name = "Voice chat";
+            popup.AccessibleName = "Voice chat";
+            popup.StartPosition = FormStartPosition.Manual;
+            popup.Bounds = new System.Drawing.Rectangle(720, 40, 360, 220);
+            popup.TopMost = false;
+            var mute = new Button();
+            mute.Text = "Mute";
+            mute.AccessibleName = "Mute";
+            mute.Bounds = new System.Drawing.Rectangle(24, 24, 180, 40);
+            hangup = new Button();
+            hangup.Text = "End call";
+            hangup.AccessibleName = "End call";
+            hangup.Bounds = new System.Drawing.Rectangle(24, 80, 180, 40);
+            hangup.Click += delegate { OnHangup(); };
+            popup.Controls.Add(mute);
+            popup.Controls.Add(hangup);
+
+            var timer = new Timer();
+            timer.Interval = 200;
+            timer.Tick += delegate { OnTick(); };
+            timer.Start();
+            Shown += delegate
+            {
+                ShowCall(true);
+                Log("READY");
+            };
+        }
+
+        void ShowPopup()
+        {
+            if (!popup.Visible) popup.Show();
+            Log("RETURN");
+        }
+
+        void ShowCall(bool on)
+        {
+            progress.Visible = on;
+            back.Visible = on;
+            if (on)
+            {
+                if (Controls.Contains(start)) Controls.Remove(start);
+                if (!popup.Visible) popup.Show();
+            }
+            else
+            {
+                popup.Hide();
+                if (!Controls.Contains(start)) Controls.Add(start);
+            }
+        }
+
+        void OnHangup()
+        {
+            if (!popup.Visible) return;
+            hungUp = true;
+            ShowCall(false);
+            Log("HANGUP");
+        }
+
+        void OnStart()
+        {
+            ShowCall(true);
+            Log("START");
+        }
+
+        void OnTick()
+        {
+            tick += 1;
+            string arm = Path.Combine(controlDir, "arm-reply");
+            if (!replyDone && replyAt == DateTime.MinValue && File.Exists(arm))
+            {
+                try { File.Delete(arm); } catch { }
+                replyAt = DateTime.UtcNow.AddMilliseconds(2500);
+                Log("REPLY_ARMED");
+            }
+            if (!replyDone && replyAt != DateTime.MinValue && DateTime.UtcNow >= replyAt)
+            {
+                replyDone = true;
+                if (hungUp)
+                {
+                    Log("REPLY_BLOCKED");
+                }
+                else
+                {
+                    speaking.Text = "Speaking";
+                    Log("REPLY");
+                }
+            }
+            if (!File.Exists(Path.Combine(controlDir, "force"))) return;
+            if (tick % 15 == 0)
+            {
+                WindowState = FormWindowState.Minimized;
+                minimized = true;
+                Log("MINIMIZE");
+                return;
+            }
+            if (minimized && tick % 15 == 2)
+            {
+                WindowState = FormWindowState.Normal;
+                minimized = false;
+                TopMost = true;
+                ForceForeground();
+                Log("RESTORE");
+                return;
+            }
+            if (!minimized && tick % 5 == 0)
+            {
+                TopMost = true;
+                ForceForeground();
+                Log("FORCE");
+            }
+        }
+
+        void ForceForeground()
+        {
+            IntPtr fg = GetForegroundWindow();
+            uint fgThread = GetWindowThreadProcessId(fg, IntPtr.Zero);
+            uint mine = GetCurrentThreadId();
+            if (fgThread != 0 && fgThread != mine) AttachThreadInput(mine, fgThread, true);
+            keybd_event(0x12, 0, 0, UIntPtr.Zero);
+            keybd_event(0x12, 0, 2, UIntPtr.Zero);
+            ShowWindow(Handle, 9);
+            SetForegroundWindow(Handle);
+            if (fgThread != 0 && fgThread != mine) AttachThreadInput(mine, fgThread, false);
+        }
+
+        void Log(string kind)
+        {
+            File.AppendAllText(logPath, DateTime.UtcNow.ToString("o") + " " + kind + "\r\n");
+        }
+
+        [STAThread]
+        public static void Main(string[] args)
+        {
+            if (args.Length < 2) return;
+            Application.EnableVisualStyles();
+            Application.Run(new StandIn(args[0], args[1]));
+        }
+    }
+}

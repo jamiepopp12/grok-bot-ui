@@ -1,7 +1,7 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell, Tray } from "electron";
 import { collectJsonEntries, loadRegistry } from "../core/characters";
 import { testElevenKey } from "../core/elevenlabs";
 import { synthesizeEleven } from "../core/elevenlabs";
@@ -22,13 +22,15 @@ import { cosine, speakerDecision, SPEAKER_NEEDS_INSTALL, SPEAKER_THRESHOLD } fro
 import { mergeSavedTransferPhrases } from "../bots/phrases";
 import { summonTarget } from "../bots/switcher";
 import { halfLayout } from "../core/layout";
+import { externalHttpsUrl } from "../core/external-link";
+import { coverLevel, foregroundIsGrok } from "../core/window-cover";
 import { overlayEffect } from "../core/window-policy";
 import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
 import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, shouldReplacePersona, withBye } from "./persona-migrate";
-import { secretaryChrome } from "../secretary/chrome";
+import { APP_VISIBLE_NAME, secretaryChrome } from "../secretary/chrome";
 import { driveCall, parseActions } from "../secretary/drive";
 import { migrateSilenceDefault } from "../secretary/silence";
 import { createHostPort, UiaHost } from "./uia-host";
@@ -39,6 +41,7 @@ const chatJobs = new Map<string, AbortController>();
 const speakJobs = new Map<string, AbortController>();
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let callCover = false;
 let sidecar: ChildProcessWithoutNullStreams | null = null;
 let sidecarReady = false;
 let sidecarDevice = "none";
@@ -46,7 +49,7 @@ let sidecarQueue: Promise<unknown> = Promise.resolve();
 let pythonBin = "";
 const uiaHost = new UiaHost(() => resource("windows", "uia-host.ps1"), log);
 
-app.setName("PopBot");
+app.setName(APP_VISIBLE_NAME);
 app.setAppUserModelId("com.jamiepopp.grokui");
 // Folder name stays so an in-place upgrade keeps the saved key and settings.
 app.setPath("userData", path.join(app.getPath("appData"), "Grok UI"));
@@ -185,14 +188,148 @@ function listCharacters() {
   return loadRegistry(collectJsonEntries(files));
 }
 
-function openSettingsFromTray(): void {
+function applyTopmost(): void {
+  applyWindowLevel();
+}
+
+function raisePopp(): void {
+  if (!win || win.isDestroyed() || win.isMinimized()) return;
+  applyWindowLevel();
+  // showInactive only when the window is hidden. Calling it on a visible window
+  // can take keyboard focus away from Notepad or whatever Jamie is using.
+  if (!win.isVisible()) win.showInactive();
+}
+
+function applyWindowLevel(): void {
   if (!win) return;
-  win.setAlwaysOnTop(false);
+  const settings = readSettings();
+  if (settings.stayAboveGrok && coverLevel(true) === "screen-saver") {
+    win.setAlwaysOnTop(true, "screen-saver");
+    return;
+  }
+  const on = settings.alwaysOnTop === true;
+  if (win.isAlwaysOnTop() === on) return;
+  win.setAlwaysOnTop(on);
+}
+
+function reveal(channel?: string): void {
+  if (!win) return;
+  applyTopmost();
   win.setIgnoreMouseEvents(false);
   if (win.isMinimized()) win.restore();
   if (!win.isVisible()) win.show();
   win.focus();
-  win.webContents.send("tray-settings");
+  if (channel) win.webContents.send(channel);
+}
+
+function openSettingsFromTray(): void {
+  reveal("tray-settings");
+}
+
+let foregroundWatch: ChildProcess | null = null;
+let foregroundWatchStop = false;
+let foregroundWatchFailures = 0;
+
+function startForegroundWatch(): void {
+  if (process.platform !== "win32" || foregroundWatchStop || foregroundWatch) return;
+  const child = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resource("windows", "foreground-watch.ps1"), "-PoppPid", String(process.pid)],
+    { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  foregroundWatch = child;
+  child.on("error", (error) => {
+    log(`foreground watch ${messageOf(error)}`);
+    if (foregroundWatch === child) foregroundWatch = null;
+  });
+  child.on("exit", (code) => {
+    log(`foreground watch exit ${code ?? ""}`);
+    if (foregroundWatch === child) foregroundWatch = null;
+    foregroundWatchFailures += 1;
+    if (foregroundWatchFailures >= 2) {
+      foregroundWatchStop = true;
+      log("foreground watch stopped");
+      return;
+    }
+    if (!foregroundWatchStop) setTimeout(() => startForegroundWatch(), 1000);
+  });
+  if (!child.stdout) return;
+  child.stdout.setEncoding("utf8");
+  let buffer = "";
+  let grokForeground = false;
+  let lastRaise = 0;
+  child.stdout.on("data", (chunk: string) => {
+    buffer += chunk;
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const match = line.match(/"foreground"\s*:\s*"([^"]*)"/);
+      const name = match?.[1] ?? "";
+      const failure = line.match(/"error"\s*:\s*"([^"]*)"/);
+      if (failure?.[1]) log(`foreground watch ${failure[1].slice(0, 240)}`);
+      if (name) foregroundWatchFailures = 0;
+      const grok = foregroundIsGrok(name) && readSettings().stayAboveGrok;
+      const now = Date.now();
+      if (grok && (!grokForeground || now - lastRaise >= 250)) {
+        grokForeground = true;
+        lastRaise = now;
+        log("cover grok foreground");
+        raisePopp();
+      } else if (!grok) {
+        grokForeground = false;
+      }
+    }
+  });
+  log("foreground watch started");
+}
+
+function stopForegroundWatch(): void {
+  foregroundWatchStop = true;
+  const child = foregroundWatch;
+  foregroundWatch = null;
+  child?.kill();
+}
+
+function startTransferProbe(): void {
+  if (process.env.POPP_TRANSFER_PROBE !== "1") return;
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(permission !== "media");
+  });
+  const dir = path.join(app.getPath("userData"), "probe", "in");
+  fs.mkdirSync(dir, { recursive: true });
+  log("transfer probe armed");
+  const pending: unknown[] = [];
+  const flush = () => {
+    const window = win;
+    if (!window || window.isDestroyed() || window.webContents.isLoading()) return;
+    while (pending.length) window.webContents.send("secretary:probe", pending.shift());
+  };
+  const drain = () => {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir).filter((name) => name.endsWith(".json")).sort();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try {
+        pending.push(JSON.parse(fs.readFileSync(file, "utf8")) as unknown);
+        fs.unlinkSync(file);
+        log(`probe file ${name}`);
+      } catch (error) {
+        log(`probe file ${name} ${messageOf(error)}`);
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          // A bad command must not stop the watcher.
+        }
+      }
+    }
+    flush();
+  };
+  setInterval(drain, 100);
+  win?.webContents.on("did-finish-load", flush);
 }
 
 function createWindow(): void {
@@ -213,7 +350,8 @@ function createWindow(): void {
     fullscreenable: true,
     skipTaskbar: chrome.skipTaskbar,
     autoHideMenuBar: true,
-    title: "PopBot",
+    titleBarStyle: "hidden",
+    title: APP_VISIBLE_NAME,
     icon: path.join(app.getAppPath(), "build", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -224,10 +362,38 @@ function createWindow(): void {
       backgroundThrottling: false,
     },
   });
-  win.setAlwaysOnTop(false);
+  applyTopmost();
+  win.setMenu(null);
+  const openHttps = (raw: string): boolean => {
+    const url = externalHttpsUrl(raw);
+    if (!url) return false;
+    void shell.openExternal(url);
+    log(`open external ${new URL(url).host}`);
+    return true;
+  };
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openHttps(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (externalHttpsUrl(url)) {
+      event.preventDefault();
+      openHttps(url);
+      return;
+    }
+    const current = win?.webContents.getURL() ?? "";
+    const local = url.startsWith("file:") || url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:");
+    if (!local && url !== current) event.preventDefault();
+  });
+  // A right-click on the custom title bar is a Windows non-client click. Letting
+  // the system menu run re-raises this window in a loop.
+  win.on("system-context-menu", (event) => {
+    event.preventDefault();
+  });
   win.once("ready-to-show", () => {
     win?.show();
     ensureTray();
+    startForegroundWatch();
   });
   const dev = process.env.GROK_UI_DEV_SERVER;
   if (dev) void win.loadURL(dev);
@@ -240,7 +406,7 @@ function createWindow(): void {
 function keepOverlayVisible(): void {
   const effect = overlayEffect("switch");
   if (!win || effect.alwaysOnTop) return;
-  win.setAlwaysOnTop(false);
+  applyTopmost();
 }
 
 function restoreOverlay(): void {
@@ -268,7 +434,7 @@ async function focusGrokWindow(): Promise<boolean> {
 
 function focusOwnWindow(): void {
   if (!win) return;
-  win.setAlwaysOnTop(false);
+  applyTopmost();
   if (win.isMinimized()) win.restore();
   if (!win.isVisible()) win.show();
   log("show popbot");
@@ -277,7 +443,7 @@ function focusOwnWindow(): void {
 function applyHalf(side: "left" | "right") {
   if (!win) return null;
   if (win.isFullScreen()) win.setFullScreen(false);
-  win.setAlwaysOnTop(false);
+  applyTopmost();
   const layout = halfLayout(screen.getDisplayMatching(win.getBounds()).workArea, side);
   win.setBounds(layout.ours);
   win.show();
@@ -317,11 +483,11 @@ function applyCompact(on: boolean): void {
   if (!win) return;
   if (on) {
     if (win.isFullScreen()) win.setFullScreen(false);
-    win.setAlwaysOnTop(false);
+    applyTopmost();
     win.setMinimumSize(880, 640);
     win.setSize(1100, 800);
   } else {
-    win.setAlwaysOnTop(false);
+    applyTopmost();
     win.setMinimumSize(880, 640);
   }
   win.show();
@@ -334,15 +500,68 @@ function ensureTray(): void {
   const image = nativeImage.createFromPath(iconPath);
   if (image.isEmpty()) return;
   tray = new Tray(image.resize({ width: 16, height: 16 }));
-  tray.setToolTip("PopBot");
+  tray.setToolTip(APP_VISIBLE_NAME);
+  refreshTray();
+  let trayRightClick = false;
+  tray.on("right-click", () => {
+    trayRightClick = true;
+  });
+  tray.on("click", () => {
+    if (trayRightClick) {
+      trayRightClick = false;
+      return;
+    }
+    restoreOverlay();
+  });
+}
+
+function refreshTray(): void {
+  if (!tray) return;
+  const settings = readSettings();
+  const toggle = (partial: Partial<Settings>) => {
+    const next = writeSettings({ ...readSettings(), ...partial });
+    if (partial.launchAtStartup !== undefined && app.isPackaged) {
+      app.setLoginItemSettings({ openAtLogin: next.launchAtStartup });
+    }
+    applyTopmost();
+    refreshTray();
+    win?.webContents.send("tray-patch", partial);
+  };
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Settings", click: () => openSettingsFromTray() },
+      { label: "xAI key", click: () => reveal("tray-key") },
+      { label: "Emotes", click: () => reveal("tray-emotes") },
+      {
+        label: "Always on top",
+        type: "checkbox",
+        checked: settings.alwaysOnTop,
+        click: (item) => toggle({ alwaysOnTop: item.checked }),
+      },
+      {
+        label: "Keep Popp Bot above Grok Bot",
+        type: "checkbox",
+        checked: settings.stayAboveGrok,
+        click: (item) => toggle({ stayAboveGrok: item.checked }),
+      },
+      {
+        label: "Start with Windows",
+        type: "checkbox",
+        checked: settings.launchAtStartup,
+        click: (item) => toggle({ launchAtStartup: item.checked }),
+      },
+      {
+        label: "Random fun emote while idle",
+        type: "checkbox",
+        checked: settings.funEmotes,
+        click: (item) => toggle({ funEmotes: item.checked }),
+      },
+      { label: "About", click: () => reveal("tray-about") },
+      { type: "separator" },
       { label: "Show", click: () => restoreOverlay() },
       { label: "Quit", click: () => app.quit() },
     ]),
   );
-  tray.on("click", () => restoreOverlay());
 }
 
 function appDeskPaths() {
@@ -781,6 +1000,7 @@ function registerIpc(): void {
     const settings = writeSettings(value);
     if (previous.botDeskEnabled && !settings.botDeskEnabled) await wipeBotDesk(appDeskPaths());
     if (settings.compactMode !== previous.compactMode) applyCompact(settings.compactMode);
+    if (settings.stayAboveGrok !== previous.stayAboveGrok || settings.alwaysOnTop !== previous.alwaysOnTop) applyWindowLevel();
     return settings;
   });
   ipcMain.handle("updates:status", () => currentUpdateStatus());
@@ -875,19 +1095,50 @@ function registerIpc(): void {
       window.minimize();
     }
     if (action === "close") window.close();
+    if (action === "maximize") {
+      if (window.isMaximized()) window.unmaximize();
+      else window.maximize();
+    }
     if (action === "fullscreen") window.setFullScreen(!window.isFullScreen());
-    return window.isFullScreen();
+    return window.isFullScreen() || window.isMaximized();
+  });
+  ipcMain.handle("window:topmost", () => {
+    if (!win) return false;
+    // The always-on-top switch is saved first. This must not clear the Grok cover.
+    applyWindowLevel();
+    return win.isAlwaysOnTop();
+  });
+  ipcMain.handle("app:quit", () => {
+    app.quit();
+  });
+  ipcMain.handle("tray:sync", () => {
+    refreshTray();
+  });
+  ipcMain.handle("window:call-cover", (_event, on: boolean) => {
+    callCover = Boolean(on);
+    applyWindowLevel();
+    if (callCover) raisePopp();
+    return callCover;
+  });
+  ipcMain.handle("shell:openExternal", (_event, raw: string) => {
+    const url = externalHttpsUrl(String(raw ?? ""));
+    if (!url) return false;
+    void shell.openExternal(url);
+    log(`open external ${new URL(url).host}`);
+    return true;
   });
   ipcMain.handle("grok:open", async () => {
     log("open grok bot clicked");
     if (await focusGrokWindow()) {
       log("open grok bot focused");
+      raisePopp();
       return { ok: true, message: "Grok Bot is in front." };
     }
     log("open grok bot no window, launching");
     try {
       await shell.openExternal("grokbot://");
       log("open grok bot launch requested");
+      raisePopp();
       return { ok: true, message: "Launching Grok Bot." };
     } catch (error) {
       const message = messageOf(error);
@@ -922,6 +1173,7 @@ function registerIpc(): void {
       }
       keepOverlayVisible();
       focusOwnWindow();
+      raisePopp();
       if (invoked.ok) return { ok: true, started: true, message: "" };
       return { ok: true, started: false, message: "Tap Call in Grok Bot." };
     } catch (error) {
@@ -1088,12 +1340,15 @@ function registerIpc(): void {
         startName: snap.startName ?? "",
         hangupName: snap.hangupName ?? "",
         connecting: snap.connecting === true,
+        windows: snap.windows ?? 0,
+        signals: snap.signals ?? [],
+        candidates: snap.candidates ?? [],
         renderPeak: audio.renderPeak ?? 0,
         sessions: (audio.sessions ?? []).map((session) => ({ name: session.name, peak: session.peak, pid: session.pid })),
       };
     } catch (error) {
       log(`secretary poll ${messageOf(error)}`);
-      return { ok: false, startName: "", hangupName: "", connecting: false, renderPeak: 0, sessions: [] };
+      return { ok: false, startName: "", hangupName: "", connecting: false, windows: 0, signals: [], candidates: [], renderPeak: 0, sessions: [] };
     }
   });
   ipcMain.handle("secretary:drive", async (_event, payload: unknown) => {
@@ -1102,16 +1357,18 @@ function registerIpc(): void {
     } catch (error) {
       log(`secretary drive ${messageOf(error)}`);
       return { ok: false, clicks: [] as string[], error: "drive_failed" };
+    } finally {
+      raisePopp();
     }
   });
   ipcMain.handle("overlay:interact", () => {
     if (!win) return;
-    win.setAlwaysOnTop(false);
+    applyTopmost();
     win.setIgnoreMouseEvents(false);
   });
   ipcMain.handle("overlay:layout", () => {
     if (!win) return;
-    win.setAlwaysOnTop(false);
+    applyTopmost();
   });
 
   ipcMain.handle(
@@ -1226,6 +1483,7 @@ if (gotLock) {
     }
     const settings = readSettings();
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.launchAtStartup });
+    startTransferProbe();
     void setupUpdates({ packaged: app.isPackaged, log });
   });
 }
@@ -1233,10 +1491,12 @@ if (gotLock) {
 app.on("window-all-closed", () => {
   sidecar?.kill();
   uiaHost.stop();
+  stopForegroundWatch();
   app.quit();
 });
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   uiaHost.stop();
+  stopForegroundWatch();
 });

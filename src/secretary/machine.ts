@@ -29,7 +29,9 @@ export type SecretaryEvent =
   | { type: "wake" }
   | { type: "intent"; intent: Intent }
   | { type: "observe"; call: CallVisual; micSpeech: boolean; callAudio: boolean }
-  | { type: "failed" };
+  | { type: "failed" }
+  /** Test hook only. The main process forwards it when POPP_TRANSFER_PROBE=1. */
+  | { type: "probe-call" };
 
 export interface SecretaryOptions {
   timeoutSec?: number;
@@ -84,6 +86,10 @@ export function reduceSecretary(state: SecretaryState, event: SecretaryEvent, no
   if (event.type === "failed") {
     if (state.phase === "idle") return cleared(state, { actions: [] });
     return idleDesk();
+  }
+  if (event.type === "probe-call") {
+    if (state.phase !== "idle") return cleared(state, { actions: [] });
+    return cleared(state, { phase: "calling", pose: "listening", quietSince: null, actions: [] });
   }
   if (event.type === "wake") {
     if (state.phase !== "idle") return cleared(state, { actions: [] });

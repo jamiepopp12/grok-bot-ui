@@ -1,12 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import type { ResolvedClip } from "./manifest";
+import { emoteElementVolume } from "./manifest";
 
-const FADE_MS = 280;
+const FADE_MS = 320;
 
-/** Two hardware-decoded videos. The visible one fades in; the other pauses after the fade. */
-export function EmotePlayer({ clip, label }: { clip: ResolvedClip; label: string }) {
+/** Two hardware-decoded videos. The visible one fades in after its first frame, so the swap does not flash black. */
+export function EmotePlayer({
+  clip,
+  label,
+  volume = 1,
+  onEnded,
+}: {
+  clip: ResolvedClip;
+  label: string;
+  volume?: number;
+  onEnded?: () => void;
+}) {
   const layerRef = useRef<Array<HTMLVideoElement | null>>([null, null]);
   const shownRef = useRef(0);
+  const endedRef = useRef(onEnded);
+  endedRef.current = onEnded;
   const [shown, setShown] = useState(0);
   const [failed, setFailed] = useState(false);
 
@@ -14,7 +27,14 @@ export function EmotePlayer({ clip, label }: { clip: ResolvedClip; label: string
     if (!clip.src) return;
     const incoming = shownRef.current === 0 ? 1 : 0;
     const video = layerRef.current[incoming];
+    const current = layerRef.current[shownRef.current];
     if (!video) return;
+    const already =
+      current &&
+      clip.loop &&
+      !current.paused &&
+      (current.currentSrc.endsWith(clip.src) || current.src.endsWith(clip.src));
+    if (already) return;
     let cancelled = false;
     const reveal = () => {
       if (cancelled) return;
@@ -26,7 +46,22 @@ export function EmotePlayer({ clip, label }: { clip: ResolvedClip; label: string
         if (outgoing && shownRef.current === incoming) outgoing.pause();
       }, FADE_MS);
     };
+    const afterFrame = () => {
+      if (cancelled) return;
+      const withFrame = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
+      if (withFrame.requestVideoFrameCallback) {
+        withFrame.requestVideoFrameCallback(() => reveal());
+        return;
+      }
+      reveal();
+    };
     video.loop = clip.loop;
+    video.muted = false;
+    video.volume = emoteElementVolume(volume);
+    video.preload = "auto";
+    video.onended = () => {
+      if (!clip.loop) endedRef.current?.();
+    };
     const same = video.currentSrc.endsWith(clip.src) || video.src.endsWith(clip.src);
     if (!same) {
       video.src = clip.src;
@@ -36,16 +71,24 @@ export function EmotePlayer({ clip, label }: { clip: ResolvedClip; label: string
     }
     const play = video.play();
     if (play) {
-      play.then(reveal).catch(() => {
-        if (!cancelled) setFailed(true);
+      play.then(afterFrame).catch(() => {
+        video.muted = true;
+        const retry = video.play();
+        if (!retry) {
+          afterFrame();
+          return;
+        }
+        retry.then(afterFrame).catch(() => {
+          if (!cancelled) setFailed(true);
+        });
       });
     } else {
-      reveal();
+      afterFrame();
     }
     return () => {
       cancelled = true;
     };
-  }, [clip.loop, clip.src]);
+  }, [clip.loop, clip.src, volume]);
 
   const still = !clip.src || failed;
   return (
@@ -58,7 +101,6 @@ export function EmotePlayer({ clip, label }: { clip: ResolvedClip; label: string
           }}
           className="emote-video"
           data-visible={shown === index && !still ? "true" : "false"}
-          muted
           playsInline
           preload="auto"
           poster={clip.poster ?? undefined}

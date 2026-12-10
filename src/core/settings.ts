@@ -2,7 +2,8 @@ import { z } from "zod";
 import { stripSecretFields } from "./errors";
 import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "../bots/phrases";
 import { DEFAULT_CALL_NAMES, DEFAULT_HANGUP_NAMES } from "./uia";
-import { POPP_ROBOT_DEFAULT, VOICE_VOLUME_DEFAULT, VOICE_VOLUME_MAX, VOICE_VOLUME_MIN } from "./popp-voice";
+import { POPP_ROBOT_DEFAULT, migrateVoiceVolume, VOICE_VOLUME_DEFAULT, VOICE_VOLUME_MAX, VOICE_VOLUME_MIN } from "./popp-voice";
+import { DOZE_AFTER_SEC_DEFAULT } from "../secretary/doze";
 import { DEFAULT_MODEL, type Settings, type WakeSensitivity } from "./types";
 
 const settingsSchema = z.object({
@@ -16,6 +17,11 @@ const settingsSchema = z.object({
   micDeviceId: z.string().default(""),
   speakerDeviceId: z.string().default(""),
   launchAtStartup: z.boolean().default(false),
+  /** Window stays above other programs only when Jamie turns this on. */
+  alwaysOnTop: z.boolean().default(false),
+  stayAboveGrok: z.boolean().default(true),
+  /** Every few minutes, play a gesture, dance, or hero clip while the desk is idle. */
+  funEmotes: z.boolean().default(false),
   updateFeedUrl: z.string().default(""),
   botChatUrls: z.record(z.string(), z.string()).default({}),
   polishTranscripts: z.boolean().default(false),
@@ -60,6 +66,8 @@ const settingsSchema = z.object({
   poppVoice: z.string().default(""),
   roboticEffect: z.number().min(0).max(0.3).default(POPP_ROBOT_DEFAULT),
   voiceVolume: z.number().min(VOICE_VOLUME_MIN).max(VOICE_VOLUME_MAX).default(VOICE_VOLUME_DEFAULT),
+  dozeAfterSec: z.number().int().min(0).max(900).default(DOZE_AFTER_SEC_DEFAULT),
+  callerQuietSec: z.number().int().min(0).max(300).default(30),
   speakConfirmations: z.boolean().default(true),
   learnedComposer: z
     .object({
@@ -89,7 +97,11 @@ export function defaultSettings(): Settings {
 
 export function parseSettings(raw: unknown): Settings {
   const cleaned = stripSecretFields(raw);
-  const parsed = settingsSchema.safeParse(cleaned);
+  const record = cleaned && typeof cleaned === "object" ? { ...(cleaned as Record<string, unknown>) } : cleaned;
+  if (record && typeof record === "object" && "voiceVolume" in record) {
+    (record as Record<string, unknown>).voiceVolume = migrateVoiceVolume((record as Record<string, unknown>).voiceVolume);
+  }
+  const parsed = settingsSchema.safeParse(record);
   if (!parsed.success) return defaultSettings();
   return parsed.data;
 }

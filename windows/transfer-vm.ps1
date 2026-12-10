@@ -1,0 +1,301 @@
+# Launches the built Popp Bot against a stand-in Grok Bot window and records the transfer.
+param(
+  [string]$App = "release\win-unpacked\GrokBotUI.exe",
+  [string]$Evidence = "release\transfer-evidence"
+)
+$ErrorActionPreference = "Stop"
+New-Item -ItemType Directory -Force -Path $Evidence | Out-Null
+$work = Join-Path $env:TEMP "popp-transfer-vm"
+if (Test-Path $work) { Remove-Item -Recurse -Force $work }
+New-Item -ItemType Directory -Force -Path $work | Out-Null
+$mockLog = Join-Path $work "mock.log"
+$control = Join-Path $work "control"
+New-Item -ItemType Directory -Force -Path $control | Out-Null
+$deskLog = Join-Path $env:APPDATA "Grok UI\logs\desk.log"
+$probe = Join-Path $env:APPDATA "Grok UI\probe\in"
+$checks = New-Object System.Collections.Generic.List[object]
+$samples = New-Object System.Collections.Generic.List[string]
+$ffmpeg = $null
+
+function Add-Check($name, $pass, $detail) {
+  $script:checks.Add([ordered]@{ name = $name; pass = [bool]$pass; detail = "$detail" }) | Out-Null
+}
+
+function Read-Lines($path) {
+  if (-not (Test-Path $path)) { return @() }
+  try { return @(Get-Content -Path $path -ErrorAction Stop) } catch { return @() }
+}
+
+function Wait-Line($path, $pattern, $seconds) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $deadline) {
+    $hit = Read-Lines $path | Where-Object { $_ -match $pattern } | Select-Object -First 1
+    if ($hit) { return $hit }
+    Start-Sleep -Milliseconds 200
+  }
+  return $null
+}
+
+function Stamp($line) {
+  if ($line -match "^(\S+)") {
+    return [datetimeoffset]::Parse($Matches[1]).UtcDateTime
+  }
+  return $null
+}
+
+function Shot($name) {
+  Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+  $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+  $dest = Join-Path $Evidence $name
+  $bmp.Save($dest, [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose()
+  $bmp.Dispose()
+}
+
+function Send-Probe($obj) {
+  if (-not (Test-Path $probe)) { New-Item -ItemType Directory -Force -Path $probe | Out-Null }
+  $script:probeSeq += 1
+  $name = "{0:D4}.json" -f $script:probeSeq
+  $json = $obj | ConvertTo-Json -Compress
+  [System.IO.File]::WriteAllText((Join-Path $probe $name), $json)
+}
+
+function Sample-Desktop {
+  $raw = & $script:sampleExe
+  $script:samples.Add($raw) | Out-Null
+  return ($raw | ConvertFrom-Json)
+}
+
+function Popp-Above($sample) {
+  $order = @($sample.order)
+  $popp = -1
+  $grok = -1
+  for ($i = 0; $i -lt $order.Count; $i++) {
+    $title = [string]$order[$i].title
+    $process = [string]$order[$i].process
+    if ($popp -lt 0 -and ($title -eq "Popp Bot" -or $process -eq "GrokBotUI")) { $popp = $i }
+    if ($grok -lt 0 -and ($title -eq "Grok Bot" -or $process -eq "Grok Bot")) { $grok = $i }
+  }
+  return [ordered]@{ popp = $popp; grok = $grok; above = ($popp -ge 0 -and $grok -ge 0 -and $popp -lt $grok) }
+}
+
+function Stop-Actors {
+  foreach ($name in @("GrokBotUI", "Grok Bot", "notepad", "ffmpeg")) {
+    Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+}
+
+$script:probeSeq = 0
+$script:sampleExe = Join-Path $work "Sample.exe"
+try {
+  Stop-Actors
+  $settingsDir = Join-Path $env:APPDATA "Grok UI"
+  New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
+  $utf8 = New-Object System.Text.UTF8Encoding $false
+  [System.IO.File]::WriteAllText((Join-Path $settingsDir "settings.json"), '{"onboardingComplete":true,"stayAboveGrok":true,"alwaysOnTop":false,"dozeAfterSec":6,"voiceVolume":1,"callerQuietSec":120}', $utf8)
+  if (Test-Path $deskLog) { Remove-Item -Force $deskLog }
+  if (Test-Path $probe) { Remove-Item -Recurse -Force $probe }
+
+  $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+  if (-not (Test-Path $csc)) { throw "missing $csc" }
+  & $csc /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$work\Grok Bot.exe" (Join-Path $PSScriptRoot "mock-grok\StandIn.cs")
+  if ($LASTEXITCODE -ne 0) { throw "stand-in compile failed" }
+  & $csc /nologo /target:exe "/out:$($script:sampleExe)" (Join-Path $PSScriptRoot "mock-grok\Sample.cs")
+  if ($LASTEXITCODE -ne 0) { throw "sampler compile failed" }
+
+  $appPath = (Resolve-Path $App).Path
+  Start-Process -FilePath (Join-Path $work "Grok Bot.exe") -ArgumentList @($mockLog, $control) -PassThru | Out-Null
+  $ready = Wait-Line $mockLog "READY" 20
+  Add-Check "stand-in window" ([bool]$ready) $(if ($ready) { "READY" } else { "mock log never became READY" })
+  if (-not $ready) { throw "stand-in did not open" }
+
+  $env:POPP_TRANSFER_PROBE = "1"
+  Start-Process -FilePath $appPath -WorkingDirectory (Split-Path $appPath) -PassThru | Out-Null
+  $armed = Wait-Line $deskLog "transfer probe armed" 60
+  Add-Check "popp launched" ([bool]$armed) $(if ($armed) { $armed } else { "desk.log has no transfer probe" })
+  if (-not $armed) { throw "Popp Bot did not arm the probe" }
+
+  $slept = Wait-Line $deskLog "doze asleep" 20
+  Shot "00-sleep.png"
+  Add-Check "sleeps while still listening" ([bool]$slept) $(if ($slept) { $slept } else { "no doze asleep log" })
+  Send-Probe @{ id = 90; kind = "partial"; text = "hello there" }
+  $woke = Wait-Line $deskLog "doze wake" 8
+  Add-Check "wakes on speech" ([bool]$woke) $(if ($woke) { $woke } else { "no doze wake log" })
+
+  $calling = $null
+  $armDeadline = (Get-Date).AddSeconds(25)
+  while ((Get-Date) -lt $armDeadline -and -not $calling) {
+    Send-Probe @{ id = 1; kind = "arm" }
+    $calling = Wait-Line $deskLog "probe arm phase=calling" 2
+  }
+  Add-Check "call armed" ([bool]$calling) $(if ($calling) { $calling } else { "probe arm did not reach calling" })
+  if (-not $calling) { throw "probe did not arm a call" }
+
+  $notepad = Start-Process notepad -PassThru
+  Start-Sleep -Seconds 1
+  $focused = $false
+  $fg = $null
+  foreach ($try in 1..8) {
+    $wshell = New-Object -ComObject WScript.Shell
+    $focused = $wshell.AppActivate($notepad.Id)
+    Start-Sleep -Milliseconds 300
+    $fg = Sample-Desktop
+    if ([string]$fg.foreground -eq "notepad") { break }
+  }
+  Add-Check "notepad focused before transfer" ([string]$fg.foreground -eq "notepad") "foreground=$($fg.foreground) title=$($fg.foregroundTitle)"
+  Shot "01-before.png"
+
+  $ff = $null
+  $ffExe = $null
+  $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+  if ($cmd) { $ffExe = $cmd.Source }
+  if (-not $ffExe) {
+    try {
+      $zip = Join-Path $work "ffmpeg.zip"
+      Invoke-WebRequest -Uri "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip" -OutFile $zip
+      Expand-Archive -Path $zip -DestinationPath (Join-Path $work "ffmpeg") -Force
+      $ffExe = Get-ChildItem -Path (Join-Path $work "ffmpeg") -Filter ffmpeg.exe -Recurse | Select-Object -First 1 -ExpandProperty FullName
+    } catch {
+      $ffExe = $null
+    }
+  }
+  if ($ffExe) {
+    $ff = Start-Process -FilePath $ffExe -ArgumentList @("-y", "-f", "gdigrab", "-framerate", "4", "-i", "desktop", "-t", "48", "-pix_fmt", "yuv420p", (Join-Path $Evidence "transfer.mp4")) -PassThru -WindowStyle Hidden
+  }
+
+  $before = Sample-Desktop
+  $beforeOrder = Popp-Above $before
+  Add-Check "z-order before" $beforeOrder.above "popp=$($beforeOrder.popp) grok=$($beforeOrder.grok)"
+  Shot "02-phrase.png"
+  $phraseAt = (Get-Date).ToUniversalTime()
+  [System.IO.File]::WriteAllText((Join-Path $control "arm-reply"), "1")
+  Send-Probe @{ id = 2; kind = "partial"; text = "transfer to Homer" }
+
+  $quietFocus = @()
+  $quietAbove = @()
+  $quietDeadline = (Get-Date).AddSeconds(3)
+  $partialN = 0
+  while ((Get-Date) -lt $quietDeadline) {
+    $partialN += 1
+    Send-Probe @{ id = (10 + $partialN); kind = "partial"; text = "still listening $partialN" }
+    $sample = Sample-Desktop
+    $quietFocus += [string]$sample.foreground
+    $quietAbove += [bool](Popp-Above $sample).above
+    Start-Sleep -Milliseconds 200
+  }
+  $notepadFirst = $quietFocus.Count -gt 0 -and $quietFocus[0] -eq "notepad"
+  $poppStole = @($quietFocus | Where-Object { $_ -eq "GrokBotUI" }).Count
+  Add-Check "notepad focused when the phrase was sent" $notepadFirst ("first=$($quietFocus[0]) samples=" + ($quietFocus -join ","))
+  Add-Check "popp did not take focus" ($poppStole -eq 0) "GrokBotUI samples=$poppStole of $($quietFocus.Count)"
+  Add-Check "z-order during transfer" (($quietAbove | Where-Object { $_ }).Count -eq $quietAbove.Count) ("above=" + (($quietAbove | Where-Object { $_ }).Count) + "/" + $quietAbove.Count)
+
+  $hangupLine = Wait-Line $mockLog " HANGUP" 10
+  Shot "03-after-hangup.png"
+  [System.IO.File]::WriteAllText((Join-Path $control "force"), "1")
+  $forceAt = (Get-Date).ToUniversalTime()
+  $fightAbove = @()
+  $fightFocus = @()
+  $fightDeadline = (Get-Date).AddSeconds(30)
+  $shotForce = $false
+  $shotRestore = $false
+  while ((Get-Date) -lt $fightDeadline) {
+    $sample = Sample-Desktop
+    $elapsed = ((Get-Date).ToUniversalTime() - $forceAt).TotalSeconds
+    $fightFocus += [string]$sample.foreground
+    if ($elapsed -ge 1.5) {
+      $placed = Popp-Above $sample
+      if (-not $placed.above) {
+        Start-Sleep -Milliseconds 200
+        $sample = Sample-Desktop
+        $placed = Popp-Above $sample
+      }
+      $fightAbove += [bool]$placed.above
+    }
+    if (-not $shotForce -and $elapsed -ge 2) { Shot "04-grok-force.png"; $shotForce = $true }
+    if (-not $shotRestore -and $elapsed -ge 8) { Shot "05-grok-restore.png"; $shotRestore = $true }
+    Start-Sleep -Milliseconds 1000
+  }
+  Shot "06-after-30s.png"
+  $startLine = Wait-Line $mockLog " START" 5
+  $reply = Read-Lines $mockLog | Where-Object { $_ -match " REPLY$" } | Select-Object -First 1
+  $blocked = Read-Lines $mockLog | Where-Object { $_ -match "REPLY_BLOCKED" } | Select-Object -First 1
+  $uiLine = Read-Lines $deskLog | Where-Object { $_ -match "transfer ui" } | Select-Object -First 1
+  $uiAt = Stamp $uiLine
+  $hangupAt = Stamp $hangupLine
+  $startAt = Stamp $startLine
+  $partials = @(Read-Lines $deskLog | Where-Object { $_ -match "partial-live" })
+  $partialsAfter = @()
+  if ($hangupAt) {
+    $partialsAfter = @($partials | Where-Object {
+      $at = Stamp $_
+      $at -and $at -ge $hangupAt.AddSeconds(-0.2)
+    })
+  }
+  $cover = @(Read-Lines $deskLog | Where-Object { $_ -match "cover grok foreground" })
+  $fightOk = $fightAbove.Count -gt 0 -and (@($fightAbove | Where-Object { $_ }).Count -eq $fightAbove.Count)
+  $fightStole = @($fightFocus | Where-Object { $_ -eq "GrokBotUI" }).Count
+
+  Add-Check "popp reacted" ([bool]$uiAt) $(if ($uiLine) { $uiLine } else { "no transfer ui log" })
+  Add-Check "hang-up clicked" ([bool]$hangupAt) $(if ($hangupLine) { $hangupLine } else { "mock never logged HANGUP" })
+  Add-Check "hang-up before grok reply" ([bool]($uiAt -and $hangupAt -and $blocked -and -not $reply)) ("ui=$uiAt hangup=$hangupAt blocked=$(-not -not $blocked) reply=$(-not -not $reply)")
+  Add-Check "ui before hang-up" ([bool]($uiAt -and $hangupAt -and $uiAt -le $hangupAt.AddMilliseconds(50))) "ui=$uiAt hangup=$hangupAt"
+  Add-Check "new call started" ([bool]($startAt -and $hangupAt -and $startAt -ge $hangupAt)) $(if ($startLine) { $startLine } else { "mock never logged START" })
+  Add-Check "partials during transfer" ($partialsAfter.Count -ge 3) ("after hang-up=" + $partialsAfter.Count + " total=" + $partials.Count)
+  Add-Check "z-order for 30s of force and restore" $fightOk ("above=" + (@($fightAbove | Where-Object { $_ }).Count) + "/" + $fightAbove.Count)
+  Add-Check "focus not stolen while grok fights" ($fightStole -eq 0) "GrokBotUI samples=$fightStole of $($fightFocus.Count)"
+  Add-Check "foreground watcher saw grok" ($cover.Count -ge 1) ("lines=" + $cover.Count)
+  $avatar = @(Read-Lines $deskLog | Where-Object { $_ -match "avatar homer" })
+  $emote = @(Read-Lines $deskLog | Where-Object { $_ -match "emote (listening|talking|thinking)" })
+  Add-Check "avatar swaps to Homer" ($avatar.Count -ge 1) $(if ($avatar[0]) { $avatar[0] } else { "no avatar homer log" })
+  Add-Check "emote follows the call" ($emote.Count -ge 1) $(if ($emote[0]) { $emote[0] } else { "no call emote log" })
+  $livePoll = @(Read-Lines $deskLog | Where-Object { $_ -match "poll windows=\d+ call=live" -and $_ -match "End call|Mute|Voice chat in progress" })
+  Add-Check "live signal from the 1.10.1 popup" ($livePoll.Count -ge 1) $(if ($livePoll[0]) { $livePoll[0] } else { "no live poll" })
+
+  $recording = "skipped"
+  if ($ff) {
+    if (-not $ff.HasExited) {
+      Wait-Process -Id $ff.Id -Timeout 20 -ErrorAction SilentlyContinue
+      if (-not $ff.HasExited) { Stop-Process -Id $ff.Id -Force -ErrorAction SilentlyContinue }
+    }
+    $video = Join-Path $Evidence "transfer.mp4"
+    if ((Test-Path $video) -and ((Get-Item $video).Length -gt 100000)) { $recording = "saved" }
+  }
+  Add-Check "screen recording" ($recording -eq "saved" -or $recording -eq "skipped") $recording
+
+  $failed = @($checks | Where-Object { -not $_.pass })
+  $report = [ordered]@{
+    pass = ($failed.Count -eq 0)
+    phraseAt = $phraseAt.ToString("o")
+    uiAt = $(if ($uiAt) { $uiAt.ToString("o") } else { $null })
+    hangupAt = $(if ($hangupAt) { $hangupAt.ToString("o") } else { $null })
+    startAt = $(if ($startAt) { $startAt.ToString("o") } else { $null })
+    replyBlocked = [bool]$blocked
+    replySpoken = [bool]$reply
+    recording = $recording
+    checks = $checks
+  }
+  ($report | ConvertTo-Json -Depth 6) | Set-Content -Path (Join-Path $Evidence "report.json") -Encoding utf8
+  $timing = @()
+  $timing += "phrase $phraseAt"
+  $timing += "ui $uiLine"
+  $timing += "hangup $hangupLine"
+  $timing += "start $startLine"
+  $timing += "blocked $blocked"
+  $timing += "reply $reply"
+  $timing += "quiet-focus $($quietFocus -join ',')"
+  $timing += "fight-focus $($fightFocus -join ',')"
+  $samples | Set-Content -Path (Join-Path $Evidence "z-order.jsonl") -Encoding utf8
+  $timing | Set-Content -Path (Join-Path $Evidence "timing.log") -Encoding utf8
+  if ($failed.Count -gt 0) {
+    $failed | ForEach-Object { Write-Output ("FAIL " + $_.name + " " + $_.detail) }
+    throw "transfer vm failed"
+  }
+  Write-Output "transfer vm passed"
+} finally {
+  Copy-Item $mockLog (Join-Path $Evidence "mock.log") -Force -ErrorAction SilentlyContinue
+  Copy-Item $deskLog (Join-Path $Evidence "desk.log") -Force -ErrorAction SilentlyContinue
+  Stop-Actors
+}

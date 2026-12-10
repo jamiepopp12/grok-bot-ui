@@ -21,6 +21,7 @@ export const PREVIOUS_HANGUP_PHRASES = ["end call", "hang up", "end the call", "
 export const DEFAULT_HANGUP_PHRASES = [
   "end call",
   "end the call",
+  "go idle",
   "hang up",
   "hangup",
   "bye",

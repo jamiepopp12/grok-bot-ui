@@ -276,7 +276,7 @@ function DeskView({
       <div className="horizon" />
       <header className="relative z-10 flex items-center justify-between gap-3 px-4 py-4 sm:px-8">
         <div className="brand-block">
-          <p className="text-[11px] tracking-[0.28em] text-[var(--accent)] uppercase">PopBot</p>
+          <p className="text-[11px] tracking-[0.28em] text-[var(--accent)] uppercase">Popp Bot</p>
           <p className="mt-1 text-xs text-white/55">Personal station</p>
           <p className="status-light" data-testid="status-light" data-tone={status.tone}>
             <i />

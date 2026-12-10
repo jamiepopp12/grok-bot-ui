@@ -1,5 +1,5 @@
 /** Visible product name. Internal ids and the wake phrase stay as they are. */
-export const APP_VISIBLE_NAME = "PopBot";
+export const APP_VISIBLE_NAME = "Popp Bot";
 
 /** A normal desktop window. It does not speak and it does not hand the call back. */
 export function secretaryChrome(): {

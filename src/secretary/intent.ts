@@ -83,8 +83,8 @@ export function parseModelIntent(raw: string): Intent {
 }
 
 /**
- * Ask the model first. A transfer or hang-up it names wins.
- * If it says none, or the request fails, the phrase list still works offline.
+ * A clear transfer or hang-up is decided locally and returned immediately.
+ * The model runs only when the line does not already name a roster bot.
  */
 export async function classifyIntent(
   transcript: string,
@@ -92,6 +92,7 @@ export async function classifyIntent(
   phrases: PhraseLists = defaultPhraseLists(),
 ): Promise<Intent> {
   const local = localIntent(transcript, phrases);
+  if (local.type === "transfer" || local.type === "hangup") return local;
   try {
     const parsed = parseModelIntent(await complete(intentMessages(transcript)));
     if (parsed.type !== "none") return parsed;
@@ -99,4 +100,9 @@ export async function classifyIntent(
     return local;
   }
   return local;
+}
+
+/** Milliseconds from the recognized phrase to the hang-up decision. The local path does not wait on the network. */
+export function hangupDecisionMs(phraseAt: number, decidedAt: number): number {
+  return Math.max(0, decidedAt - phraseAt);
 }

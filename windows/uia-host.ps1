@@ -475,21 +475,40 @@ function Write-Reply($payload) {
   Write-Output ($payload | ConvertTo-Json -Compress -Depth 5)
 }
 
-function Get-GrokRoot {
+$script:LiveSignals = @("End call", "Hang up", "End voice chat", "Mute", "Unmute", "Voice chat in progress", "Return to the voice chat")
+$script:HangupButtons = @("End call", "Hang up", "End voice chat")
+$script:ReturnToCall = @("Return to the voice chat")
+$script:StartButtons = @("Start voice chat")
+$signalFile = Join-Path $PSScriptRoot "call-signals.json"
+if (Test-Path $signalFile) {
+  $loaded = Get-Content $signalFile -Raw | ConvertFrom-Json
+  if ($loaded.live) { $script:LiveSignals = @($loaded.live) }
+  if ($loaded.hangup) { $script:HangupButtons = @($loaded.hangup) }
+  if ($loaded.returnToCall) { $script:ReturnToCall = @($loaded.returnToCall) }
+  if ($loaded.start) { $script:StartButtons = @($loaded.start) }
+}
+
+function Get-GrokWindows {
   $root = [System.Windows.Automation.AutomationElement]::RootElement
-  $name = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::NameProperty,
-    "Grok Bot"
-  )
-  $window = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $name)
-  if (-not $window) { return $null }
-  try {
-    $process = (Get-Process -Id $window.Current.ProcessId -ErrorAction Stop).ProcessName
-    if ($process -ne "Grok Bot") { return $null }
-  } catch {
-    return $null
+  $found = @()
+  foreach ($window in @($root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition))) {
+    try {
+      $proc = (Get-Process -Id $window.Current.ProcessId -ErrorAction Stop).ProcessName
+      if ($proc -eq "Grok Bot") { $found += $window }
+    } catch {}
   }
-  return $window
+  return $found
+}
+
+function Get-GrokRoot {
+  $windows = @(Get-GrokWindows)
+  foreach ($window in $windows) {
+    $title = ""
+    try { $title = [string]$window.Current.Name } catch { $title = "" }
+    if ($title -eq "Grok Bot") { return $window }
+  }
+  if ($windows.Count -gt 0) { return $windows[0] }
+  return $null
 }
 
 function Get-Buttons($window) {
@@ -517,13 +536,43 @@ function Test-Connecting($window) {
   return $false
 }
 
+function Test-Listed([string]$text, $list) {
+  if (-not $text) { return $false }
+  $label = $text.Trim().ToLowerInvariant()
+  foreach ($item in @($list)) {
+    $want = ([string]$item).Trim().ToLowerInvariant()
+    if (-not $want) { continue }
+    if ($label -eq $want) { return $true }
+    if ($want.Length -ge 12 -and $label.Contains($want)) { return $true }
+  }
+  return $false
+}
+
 function Test-HangupName([string]$name) {
-  $label = $name.Trim().ToLowerInvariant()
-  return $label -eq "hang up" -or $label -eq "end call" -or $label -eq "end voice chat"
+  return Test-Listed $name $script:HangupButtons
 }
 
 function Test-StartName([string]$name) {
-  return $name.Trim().ToLowerInvariant() -eq "start voice chat"
+  return Test-Listed $name $script:StartButtons
+}
+
+function Get-ControlTexts($element) {
+  $texts = @()
+  foreach ($prop in @("Name", "AutomationId", "HelpText")) {
+    try {
+      $value = [string]$element.Current.$prop
+      if ($value -and $value.Trim()) { $texts += $value.Trim() }
+    } catch {}
+  }
+  return $texts
+}
+
+function Get-WindowElements($window) {
+  $elements = @($window)
+  try {
+    $elements += @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+  } catch {}
+  return $elements
 }
 
 # Same prefix rules as src/secretary/sidebar.ts. First equal score stays, so the sidebar wins over a later message button.
@@ -578,21 +627,62 @@ function Invoke-Allowed($element) {
 }
 
 function Get-Snapshot($id) {
-  $window = Get-GrokRoot
-  if (-not $window) { return @{ id = $id; ok = $false; error = "no_window"; call = "unknown"; connecting = $false; startName = ""; hangupName = "" } }
+  $windows = @(Get-GrokWindows)
+  if ($windows.Count -eq 0) { return @{ id = $id; ok = $false; error = "no_window"; call = "unknown"; connecting = $false; startName = ""; hangupName = ""; windows = 0; signals = @(); candidates = @() } }
   $startName = ""
   $hangupName = ""
-  foreach ($element in @(Get-Buttons $window)) {
-    $label = Get-ButtonName $element
-    if ((Test-StartName $label) -and -not $startName) { $startName = "Start voice chat" }
-    if ((Test-HangupName $label) -and -not $hangupName) { $hangupName = $label.Trim() }
+  $signals = @()
+  $candidates = @()
+  $connecting = $false
+  foreach ($window in $windows) {
+    if (-not $connecting) { $connecting = Test-Connecting $window }
+    foreach ($element in @(Get-WindowElements $window)) {
+      foreach ($text in @(Get-ControlTexts $element)) {
+        if ($candidates.Count -lt 16 -and $text.Length -le 80 -and -not ($candidates -contains $text)) { $candidates += $text }
+        if ((Test-Listed $text $script:LiveSignals) -and -not ($signals -contains $text)) { $signals += $text }
+        if ((Test-StartName $text) -and -not $startName) { $startName = "Start voice chat" }
+        if ((Test-HangupName $text) -and -not $hangupName) {
+          $hangupName = $text
+          $script:CachedHangup = $element
+        }
+      }
+    }
   }
-  $connecting = Test-Connecting $window
   $call = "unknown"
-  if ($hangupName -and $connecting) { $call = "connecting" }
-  elseif ($hangupName) { $call = "live" }
+  if ($signals.Count -gt 0 -or $hangupName) { $call = "live" }
+  elseif ($connecting) { $call = "connecting" }
   elseif ($startName) { $call = "idle" }
-  return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName }
+  if (-not $hangupName -and $signals.Count -gt 0) { $hangupName = [string]$signals[0] }
+  return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName; windows = $windows.Count; signals = @($signals); candidates = @($candidates) }
+}
+
+$script:CachedHangup = $null
+
+function Find-AcrossGrok([scriptblock]$match) {
+  foreach ($window in @(Get-GrokWindows)) {
+    foreach ($element in @(Get-WindowElements $window)) {
+      foreach ($text in @(Get-ControlTexts $element)) {
+        if (& $match $text) { return @{ element = $element; text = $text } }
+      }
+    }
+  }
+  return $null
+}
+
+function Get-CachedHangup($window) {
+  if ($script:CachedHangup) {
+    try {
+      $name = (Get-ControlTexts $script:CachedHangup | Select-Object -First 1)
+      if (Test-HangupName $name) { return $script:CachedHangup }
+    } catch {}
+    $script:CachedHangup = $null
+  }
+  $hit = Find-AcrossGrok { param($text) Test-HangupName $text }
+  if ($hit) {
+    $script:CachedHangup = $hit.element
+    return $hit.element
+  }
+  return $null
 }
 
 function Invoke-Click($id, $target, $queries) {
@@ -608,8 +698,14 @@ function Invoke-Click($id, $target, $queries) {
     }
     if (-not $chosen) { return @{ id = $id; ok = $false; error = "start-not-available"; name = "" } }
   } elseif ($target -eq "hang-up") {
-    foreach ($element in $buttons) {
-      if (Test-HangupName (Get-ButtonName $element)) { $chosen = $element; break }
+    $chosen = Get-CachedHangup $window
+    if (-not $chosen) {
+      $back = Find-AcrossGrok { param($text) Test-Listed $text $script:ReturnToCall }
+      if ($back) {
+        [void](Invoke-Allowed $back.element)
+        Start-Sleep -Milliseconds 400
+        $chosen = Get-CachedHangup $window
+      }
     }
     if (-not $chosen) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
   } elseif ($target -eq "sidebar") {
