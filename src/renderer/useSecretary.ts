@@ -19,6 +19,10 @@ export function useSecretary(settings: Settings): {
   levelRef: { current: number };
   micReady: boolean;
   note: string | null;
+  heard: number;
+  callTalking: boolean;
+  micLive: boolean;
+  heardLine: string;
 } {
   const bridge = getBridge();
   const settingsRef = useRef(settings);
@@ -27,6 +31,10 @@ export function useSecretary(settings: Settings): {
   const [state, setState] = useState<SecretaryState>(stateRef.current);
   const [micReady, setMicReady] = useState(true);
   const [note, setNote] = useState<string | null>(null);
+  const [heard, setHeard] = useState(0);
+  const [callTalking, setCallTalking] = useState(false);
+  const [micLive, setMicLive] = useState(false);
+  const [heardLine, setHeardLine] = useState("");
   const levelRef = useRef(0);
   const callAudioRef = useRef(false);
   const speakingRef = useRef(false);
@@ -123,6 +131,8 @@ export function useSecretary(settings: Settings): {
     };
     const onSegment = async (pcm: Float32Array) => {
       speakingRef.current = false;
+      setMicLive(false);
+      setHeard((count) => count + 1);
       micUntilRef.current = Date.now() + MIC_TAIL_MS;
       if (fastFired) return;
       let text = "";
@@ -174,8 +184,10 @@ export function useSecretary(settings: Settings): {
       const text = (message.text ?? "").trim();
       const phase = stateRef.current.phase;
       const policy = partialDuringTransfer(phase);
-      if (policy === "drop") return;
+      setHeard((count) => count + 1);
+      if (text) setHeardLine(text);
       bridge.deskLog(`partial-live ${phase} ${text}`.slice(0, 180));
+      if (policy === "drop") return;
       if (policy !== "classify" || fastFired || !text) return;
       const intent = localIntent(text);
       if (intent.type === "none") return;
@@ -189,6 +201,8 @@ export function useSecretary(settings: Settings): {
         onStart() {
           speakingRef.current = true;
           fastFired = false;
+          setMicLive(true);
+          setHeard((count) => count + 1);
         },
         onPartial(pcm) {
           void onPartial(pcm);
@@ -216,6 +230,7 @@ export function useSecretary(settings: Settings): {
           if (stopped) return;
           const audio = callAudioFromHost(poll);
           callAudioRef.current = callAudioActive(audio.peak);
+          setCallTalking((prev) => (prev === callAudioRef.current ? prev : callAudioRef.current));
           const call = interpretCall({
             startName: poll.startName,
             hangupName: poll.hangupName,
@@ -240,7 +255,7 @@ export function useSecretary(settings: Settings): {
     };
   }, [bridge]);
 
-  return { state, levelRef, micReady, note };
+  return { state, levelRef, micReady, note, heard, callTalking, micLive, heardLine };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

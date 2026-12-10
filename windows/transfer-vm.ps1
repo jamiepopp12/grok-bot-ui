@@ -95,7 +95,7 @@ try {
   $settingsDir = Join-Path $env:APPDATA "Grok UI"
   New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
   $utf8 = New-Object System.Text.UTF8Encoding $false
-  [System.IO.File]::WriteAllText((Join-Path $settingsDir "settings.json"), '{"onboardingComplete":true,"stayAboveGrok":true,"alwaysOnTop":false}', $utf8)
+  [System.IO.File]::WriteAllText((Join-Path $settingsDir "settings.json"), '{"onboardingComplete":true,"stayAboveGrok":true,"alwaysOnTop":false,"dozeAfterSec":6,"voiceVolume":1}', $utf8)
   if (Test-Path $deskLog) { Remove-Item -Force $deskLog }
   if (Test-Path $probe) { Remove-Item -Recurse -Force $probe }
 
@@ -117,6 +117,13 @@ try {
   $armed = Wait-Line $deskLog "transfer probe armed" 60
   Add-Check "popp launched" ([bool]$armed) $(if ($armed) { $armed } else { "desk.log has no transfer probe" })
   if (-not $armed) { throw "Popp Bot did not arm the probe" }
+
+  $slept = Wait-Line $deskLog "doze asleep" 20
+  Shot "00-sleep.png"
+  Add-Check "sleeps while still listening" ([bool]$slept) $(if ($slept) { $slept } else { "no doze asleep log" })
+  Send-Probe @{ id = 90; kind = "partial"; text = "hello there" }
+  $woke = Wait-Line $deskLog "doze wake" 8
+  Add-Check "wakes on speech" ([bool]$woke) $(if ($woke) { $woke } else { "no doze wake log" })
 
   $calling = $null
   $armDeadline = (Get-Date).AddSeconds(25)
@@ -240,6 +247,10 @@ try {
   Add-Check "z-order for 30s of force and restore" $fightOk ("above=" + (@($fightAbove | Where-Object { $_ }).Count) + "/" + $fightAbove.Count)
   Add-Check "focus not stolen while grok fights" ($fightStole -eq 0) "GrokBotUI samples=$fightStole of $($fightFocus.Count)"
   Add-Check "foreground watcher saw grok" ($cover.Count -ge 1) ("lines=" + $cover.Count)
+  $avatar = @(Read-Lines $deskLog | Where-Object { $_ -match "avatar homer" })
+  $emote = @(Read-Lines $deskLog | Where-Object { $_ -match "emote (listening|talking|thinking)" })
+  Add-Check "avatar swaps to Homer" ($avatar.Count -ge 1) $(if ($avatar[0]) { $avatar[0] } else { "no avatar homer log" })
+  Add-Check "emote follows the call" ($emote.Count -ge 1) $(if ($emote[0]) { $emote[0] } else { "no call emote log" })
 
   $recording = "skipped"
   if ($ff) {

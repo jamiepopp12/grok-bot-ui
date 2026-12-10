@@ -36,10 +36,13 @@ export const POPP_ROBOT_DEFAULT = 0.16;
 export const POPP_ROBOT_MAX = 0.3;
 /** Peak limiter. -1 dBFS. */
 export const POPP_LIMIT = 10 ** (-1 / 20);
-/** About +6 dB over the 1.0.9 playback level. Jamie turns Windows down if it is hot. */
-export const VOICE_VOLUME_DEFAULT = 2;
-export const VOICE_VOLUME_MIN = 0.5;
-export const VOICE_VOLUME_MAX = 3;
+/**
+ * App volume after the clip is normalized to the limiter.
+ * 1 is full clean level. This does not change the Windows master volume.
+ */
+export const VOICE_VOLUME_DEFAULT = 1;
+export const VOICE_VOLUME_MIN = 0;
+export const VOICE_VOLUME_MAX = 1;
 export const POPP_TEST_LINE = "Good evening, Jamie. All systems are online.";
 
 export interface InstalledVoice {
@@ -166,15 +169,50 @@ export function shapeSample(sample: number): number {
   return Math.sign(sample) * Math.min(POPP_LIMIT, knee + (POPP_LIMIT - knee) * Math.tanh(over));
 }
 
+export interface AudioLevels {
+  peak: number;
+  rms: number;
+}
+
+export function audioLevels(input: Float32Array): AudioLevels {
+  let peak = 0;
+  let sum = 0;
+  const count = Math.max(1, input.length);
+  for (let i = 0; i < input.length; i++) {
+    const sample = input[i] ?? 0;
+    const abs = Math.abs(sample);
+    if (abs > peak) peak = abs;
+    sum += sample * sample;
+  }
+  return { peak, rms: Math.sqrt(sum / count) };
+}
+
 /**
- * Linear gain, then the ceiling. A gain of 2 is about +6 dB.
- * Samples that stay under the knee are only scaled, not compressed.
+ * Bring the peak up to the limiter, then apply the app volume.
+ * Volume 1 is as loud as the ceiling allows. It does not multiply past that.
  */
-export function applyPlaybackGain(input: Float32Array, gain: number): Float32Array {
-  const g = Math.min(VOICE_VOLUME_MAX, Math.max(VOICE_VOLUME_MIN, gain));
+export function renderPlayback(input: Float32Array, volume: number): { samples: Float32Array; before: AudioLevels; after: AudioLevels } {
+  const before = audioLevels(input);
+  const vol = Number.isFinite(volume) ? Math.min(VOICE_VOLUME_MAX, Math.max(VOICE_VOLUME_MIN, volume)) : VOICE_VOLUME_DEFAULT;
+  const makeup = before.peak > 0.00001 ? POPP_LIMIT / before.peak : 1;
   const out = new Float32Array(input.length);
-  for (let i = 0; i < input.length; i++) out[i] = shapeSample((input[i] ?? 0) * g);
-  return out;
+  for (let i = 0; i < input.length; i++) out[i] = shapeSample((input[i] ?? 0) * makeup * vol);
+  return { samples: out, before, after: audioLevels(out) };
+}
+
+/** Saved copies used a 0.5–3 slider whose default was 2. That default becomes full clean level. */
+export function migrateVoiceVolume(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return VOICE_VOLUME_DEFAULT;
+  if (value > 1) {
+    if (Math.abs(value - 2) < 0.001) return 1;
+    return Math.min(1, Math.max(0, value / 3));
+  }
+  return Math.min(1, Math.max(0, value));
+}
+
+/** Normalize, then apply volume, then the ceiling. */
+export function applyPlaybackGain(input: Float32Array, gain: number): Float32Array {
+  return renderPlayback(input, migrateVoiceVolume(gain)).samples;
 }
 
 /** "default" is not a real output device. Empty means the system speakers. */

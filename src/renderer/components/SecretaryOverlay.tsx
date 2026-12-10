@@ -8,7 +8,10 @@ import { Emblem } from "./Emblem";
 import { getBridge } from "../bridge";
 import { EmotePlayer } from "../emotes/EmotePlayer";
 import { popbotLibrary } from "../emotes/library";
-import { emoteForPose, FUN_EMOTE_MS, pickFunEmote, resolveClip, resolveClipById } from "../emotes/manifest";
+import { FUN_EMOTE_MS, pickFunEmote, resolveClip, resolveClipById } from "../emotes/manifest";
+import { transferredAvatar } from "../../secretary/avatar";
+import { faceForCall } from "../../secretary/call-emote";
+import { dozeDue } from "../../secretary/doze";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { useSecretary } from "../useSecretary";
@@ -34,20 +37,47 @@ export function SecretaryOverlay({
   const [aboutOpen, setAboutOpen] = useState(false);
   const [version, setVersion] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
+  const [asleep, setAsleep] = useState(false);
+  const [wakeClip, setWakeClip] = useState(false);
+  const [popping, setPopping] = useState(false);
+  const activityRef = useRef(Date.now());
+  const asleepRef = useRef(false);
+  const heardMark = useRef(0);
+  const botMark = useRef(desk.state.botId);
+  const faceMark = useRef("");
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const bot = BOTS.find((item) => item.id === desk.state.botId) ?? BOTS[0];
   const name = bot?.name ?? "Popp Bot";
   const accent = bot?.accent || character.accent;
   const library = popbotLibrary();
-  const liveId = emoteForPose(desk.state.pose);
-  const popbotClip = picked
+  const face = wakeClip
+    ? "wave"
+    : picked && !asleep
+      ? picked
+      : faceForCall({
+          phase: desk.state.phase,
+          connecting: desk.state.pose === "connecting",
+          grokTalking: desk.callTalking,
+          micTalking: desk.micLive,
+          line: desk.heardLine,
+          dozing: asleep,
+        });
+  const popbotClip = picked && !asleep && !wakeClip
     ? resolveClipById(library.manifest, picked, library.urls)
-    : resolveClip(library.manifest, liveId, library.urls);
-  const portrait = bot ? (PORTRAITS[bot.id] ?? monogramUrl(name, accent)) : "";
+    : resolveClip(library.manifest, face, library.urls);
+  const avatar = transferredAvatar(desk.state.botId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
+  const portrait = avatar.src;
   const caption = desk.state.botId === POPP_BOT_ID ? APP_VISIBLE_NAME : name;
-  const poseLabel =
-    desk.state.pose === "talking" ? "Talking" : desk.state.pose === "listening" ? "Listening" : desk.state.pose === "connecting" ? "Connecting" : "Idle";
+  const poseLabel = asleep
+    ? "Sleeping"
+    : desk.state.pose === "talking"
+      ? "Talking"
+      : desk.state.pose === "listening"
+        ? "Listening"
+        : desk.state.pose === "connecting"
+          ? "Connecting"
+          : "Idle";
 
   useEffect(() => {
     document.title = APP_VISIBLE_NAME;
@@ -72,14 +102,69 @@ export function SecretaryOverlay({
   }, [library.manifest.clips, picked]);
 
   useEffect(() => {
-    if (!settings.funEmotes) return;
+    if (faceMark.current === face) return;
+    faceMark.current = face;
+    bridge.deskLog(`emote ${face}`);
+  }, [bridge, face]);
+
+  useEffect(() => {
+    if (botMark.current === desk.state.botId) return;
+    botMark.current = desk.state.botId;
+    setPopping(true);
+    bridge.deskLog(`avatar ${desk.state.botId} ${avatar.source}`);
+    const timer = window.setTimeout(() => setPopping(false), 480);
+    return () => window.clearTimeout(timer);
+  }, [avatar.source, bridge, desk.state.botId]);
+
+  useEffect(() => {
+    if (!wakeClip) return;
+    const timer = window.setTimeout(() => setWakeClip(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [wakeClip]);
+
+  useEffect(() => {
+    if (desk.heard === heardMark.current) return;
+    heardMark.current = desk.heard;
+    activityRef.current = Date.now();
+    if (!asleepRef.current) return;
+    asleepRef.current = false;
+    setAsleep(false);
+    setWakeClip(true);
+    bridge.deskLog("doze wake");
+  }, [bridge, desk.heard]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const phase = desk.state.phase;
+      const mic = desk.levelRef.current > 0.08 || desk.micLive;
+      if (phase !== "idle" || mic) {
+        activityRef.current = Date.now();
+        if (asleepRef.current) {
+          asleepRef.current = false;
+          setAsleep(false);
+          setWakeClip(true);
+          bridge.deskLog("doze wake");
+        }
+        return;
+      }
+      if (dozeDue(activityRef.current, Date.now(), settings.dozeAfterSec, phase) && !asleepRef.current) {
+        asleepRef.current = true;
+        setAsleep(true);
+        bridge.deskLog("doze asleep");
+      }
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [desk.levelRef, desk.micLive, desk.state.phase, settings.dozeAfterSec]);
+
+  useEffect(() => {
+    if (!settings.funEmotes || asleep) return;
     const timer = window.setInterval(() => {
       if (desk.state.pose !== "idle") return;
       const fun = pickFunEmote(library.manifest.clips);
       if (fun) setPicked(fun.id);
     }, FUN_EMOTE_MS);
     return () => window.clearInterval(timer);
-  }, [desk.state.pose, library.manifest.clips, settings.funEmotes]);
+  }, [asleep, desk.state.pose, library.manifest.clips, settings.funEmotes]);
 
   useEffect(() => {
     const openSettings = () => {
@@ -141,6 +226,17 @@ export function SecretaryOverlay({
       className="popbot-shell"
       data-pose={desk.state.pose}
       data-phase={desk.state.phase}
+      data-emote={face}
+      data-doze={asleep ? "asleep" : "awake"}
+      data-avatar={desk.state.botId}
+      onPointerDown={() => {
+        activityRef.current = Date.now();
+        if (!asleepRef.current) return;
+        asleepRef.current = false;
+        setAsleep(false);
+        setWakeClip(true);
+        bridge.deskLog("doze wake");
+      }}
       style={{ ["--accent" as string]: accent, ["--accent-2" as string]: bot?.accentSecondary || character.accentSecondary }}
     >
       <header className="popbot-titlebar">
@@ -203,7 +299,7 @@ export function SecretaryOverlay({
           {desk.state.botId === POPP_BOT_ID ? (
             <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => setPicked(null)} />
           ) : (
-            <img className={`secretary-portrait is-${desk.state.pose}`} src={portrait} alt="" />
+            <img className={`secretary-portrait${popping ? " is-pop" : " is-bob"}`} src={portrait} alt="" />
           )}
         </div>
         <h1>{caption}</h1>

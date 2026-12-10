@@ -66,9 +66,9 @@
     "name": "sleep",
     "file_webm": "emotes/sleep.webm",
     "file_mp4": "emotes/sleep.mp4",
-    "loop": false,
+    "loop": true,
     "durationMs": 5000,
-    "state": "idle",
+    "state": "sleep",
     "category": "core"
   },
   {
@@ -205,5 +205,59 @@
     "durationMs": 5000,
     "state": "gesture",
     "category": "hero"
+  },
+  {
+    "name": "happy",
+    "file_webm": "emotes/happy.webm",
+    "file_mp4": "emotes/happy.mp4",
+    "loop": false,
+    "durationMs": 2000,
+    "state": "gesture",
+    "category": "gesture"
+  },
+  {
+    "name": "laughing",
+    "file_webm": "emotes/laugh.webm",
+    "file_mp4": "emotes/laugh.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture",
+    "category": "gesture"
+  },
+  {
+    "name": "surprised",
+    "file_webm": "emotes/surprised.webm",
+    "file_mp4": "emotes/surprised.mp4",
+    "loop": false,
+    "durationMs": 2000,
+    "state": "gesture",
+    "category": "gesture"
+  },
+  {
+    "name": "confused",
+    "file_webm": "emotes/confused.webm",
+    "file_mp4": "emotes/confused.mp4",
+    "loop": false,
+    "durationMs": 2400,
+    "state": "gesture",
+    "category": "gesture"
+  },
+  {
+    "name": "excited",
+    "file_webm": "emotes/excited.webm",
+    "file_mp4": "emotes/excited.mp4",
+    "loop": false,
+    "durationMs": 2000,
+    "state": "gesture",
+    "category": "gesture"
+  },
+  {
+    "name": "waving",
+    "file_webm": "emotes/wave.webm",
+    "file_mp4": "emotes/wave.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture",
+    "category": "gesture"
   }
 ]

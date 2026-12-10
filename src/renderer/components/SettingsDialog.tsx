@@ -163,18 +163,39 @@ export function SettingsDialog({
             <div>
               <div className="setting-row">
                 <Label htmlFor="voice-volume">Voice volume</Label>
-                <span className="text-sm text-white/70">{draft.voiceVolume.toFixed(1)}×</span>
+                <span className="text-sm text-white/70">{Math.round(draft.voiceVolume * 100)}%</span>
               </div>
-              <p className="setting-hint">2× is about twice as loud as 1.0.9. The limiter stops it clipping. Windows volume is separate.</p>
+              <p className="setting-hint">100% is full volume after a clean peak limit. It does not change the Windows volume.</p>
               <Slider
                 id="voice-volume"
                 className="mt-3"
-                min={0.5}
-                max={3}
-                step={0.1}
+                min={0}
+                max={1}
+                step={0.05}
                 value={[draft.voiceVolume]}
                 onValueChange={(value) => {
                   const next = { ...draftRef.current, voiceVolume: value[0] ?? draftRef.current.voiceVolume };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => void apply(draftRef.current)}
+              />
+            </div>
+            <div>
+              <div className="setting-row">
+                <Label htmlFor="doze-after">Sleep after</Label>
+                <span className="text-sm text-white/70">{draft.dozeAfterSec === 0 ? "Off" : `${Math.round(draft.dozeAfterSec / 60)} min`}</span>
+              </div>
+              <p className="setting-hint">No speech, click, or call for this long and Popp Bot dozes. He still listens for his name.</p>
+              <Slider
+                id="doze-after"
+                className="mt-3"
+                min={0}
+                max={600}
+                step={30}
+                value={[draft.dozeAfterSec]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, dozeAfterSec: value[0] ?? draftRef.current.dozeAfterSec };
                   draftRef.current = next;
                   setDraft(next);
                 }}

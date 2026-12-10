@@ -1,6 +1,6 @@
 import { resampleLinear } from "../../audio/resample";
 import { EnergyVad } from "../../audio/vad";
-import { VOICE_VOLUME_DEFAULT, applyRoboticEffect, playbackSink, shapeSample } from "../../core/popp-voice";
+import { VOICE_VOLUME_DEFAULT, applyRoboticEffect, playbackSink, renderPlayback, shapeSample } from "../../core/popp-voice";
 
 export class MicLoop {
   private context: AudioContext | null = null;
@@ -150,10 +150,26 @@ export async function playPcmBytes(
       data.set(applyRoboticEffect(data, audio.sampleRate, robotMix));
     }
   }
+  let beforePeak = 0;
+  let beforeRms = 0;
+  let afterPeak = 0;
+  let afterRms = 0;
+  for (let channel = 0; channel < audio.numberOfChannels; channel++) {
+    const data = audio.getChannelData(channel);
+    const rendered = renderPlayback(data, gainValue);
+    data.set(rendered.samples);
+    beforePeak = Math.max(beforePeak, rendered.before.peak);
+    beforeRms = Math.max(beforeRms, rendered.before.rms);
+    afterPeak = Math.max(afterPeak, rendered.after.peak);
+    afterRms = Math.max(afterRms, rendered.after.rms);
+  }
+  note?.(
+    `playback levels before peak=${beforePeak.toFixed(3)} rms=${beforeRms.toFixed(3)} after peak=${afterPeak.toFixed(3)} rms=${afterRms.toFixed(3)}`,
+  );
   const source = context.createBufferSource();
   source.buffer = audio;
   const gain = context.createGain();
-  gain.gain.value = gainValue;
+  gain.gain.value = 1;
   const limiter = context.createWaveShaper();
   const curve = new Float32Array(2048);
   for (let i = 0; i < curve.length; i++) curve[i] = shapeSample((i / (curve.length - 1)) * 2 - 1);

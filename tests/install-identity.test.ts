@@ -39,8 +39,8 @@ describe("2.0.0 in-place upgrade", () => {
     expect(onboarding).toContain(">Popp Bot</h1>");
     const webm = readdirSync(new URL("../assets/popbot/emotes", import.meta.url)).filter((name) => name.endsWith(".webm"));
     const mp4 = readdirSync(new URL("../assets/popbot/emotes", import.meta.url)).filter((name) => name.endsWith(".mp4"));
-    expect(webm).toHaveLength(23);
-    expect(mp4).toHaveLength(23);
+    expect(webm).toHaveLength(27);
+    expect(mp4).toHaveLength(27);
     expect(builder).toContain("dist/**/*");
     expect(read("../src/renderer/components/Emblem.tsx")).not.toContain("M34 72");
     expect(read("../src/renderer/components/Emblem.tsx")).toContain("poppbot-head.png");

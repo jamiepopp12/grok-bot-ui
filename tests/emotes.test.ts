@@ -44,7 +44,7 @@ describe("emote clips", () => {
 
   it("uses the shipped manifest: webm first, speaking is talking, sleep is idle", () => {
     const shipped = parseEmoteManifest(JSON.parse(readFileSync(new URL("../assets/popbot/manifest.json", import.meta.url), "utf8")));
-    expect(shipped.clips).toHaveLength(23);
+    expect(shipped.clips).toHaveLength(29);
     expect(shipped.poster).toBe("poppbot-new.jpg");
     expect(shipped.clips.find((clip) => clip.id === "idle")).toMatchObject({ src: "emotes/idle.webm", fallback: "emotes/idle.mp4", loop: true });
     expect(shipped.clips.find((clip) => clip.id === "talking")?.loop).toBe(true);
@@ -55,6 +55,7 @@ describe("emote clips", () => {
       "dance-shuffle",
       "hero-hover",
       "idle",
+      "sleep",
       "talking",
     ]);
     const urls = indexClipUrls({
@@ -64,7 +65,7 @@ describe("emote clips", () => {
       "/repo/assets/popbot/emotes/talking.webm": "/talking.webm",
       "/repo/assets/popbot/emotes/sleep.webm": "/sleep.webm",
     });
-    expect(resolveClip(shipped, "sleep", urls)).toMatchObject({ src: "/idle.webm", loop: true, poster: "/poster.jpg" });
+    expect(resolveClip(shipped, "sleep", urls)).toMatchObject({ src: "/sleep.webm", loop: true, poster: "/poster.jpg" });
     expect(resolveClip(shipped, "speaking", urls)).toMatchObject({ src: "/talking.webm", loop: true });
     expect(emoteForPose("connecting")).toBe("thinking");
     expect(shipped.clips.find((clip) => clip.id === "wave")?.category).toBe("gesture");

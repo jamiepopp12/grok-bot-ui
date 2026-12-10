@@ -146,8 +146,10 @@ export interface Settings {
   poppVoice: string;
   /** Wet mix for the light sheen. 0 is dry. */
   roboticEffect: number;
-  /** Playback gain. 2 is about +6 dB over the 1.0.9 level. */
+  /** App volume after peak normalization. 1 is full clean level. It does not change Windows volume. */
   voiceVolume: number;
+  /** Seconds with no speech, click, or call before the sleep emote. 0 keeps him awake. */
+  dozeAfterSec: number;
   /** Speak "Sending to…" with local SAPI when no call is up. */
   speakConfirmations: boolean;
   /** Recorded when Jamie clicks the chat box once. */

@@ -33,6 +33,12 @@ const STATE_KEYS: Record<string, string[]> = {
   thumbsup: ["thumbsup", "thumbs-up", "thumbs_up", "thumb"],
   laugh: ["laugh", "laughing"],
   sleep: ["sleep", "asleep"],
+  happy: ["happy"],
+  laughing: ["laughing", "laugh"],
+  surprised: ["surprised"],
+  confused: ["confused"],
+  excited: ["excited"],
+  waving: ["waving", "wave"],
 };
 
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -156,7 +162,7 @@ export function lookupClipUrl(index: Map<string, string>, src: string): string |
 export function resolveClip(manifest: EmoteManifest, state: string, urls: Map<string, string>): ResolvedClip {
   const poster = manifest.poster ? lookupClipUrl(urls, manifest.poster) : null;
   let requested = state.toLowerCase();
-  if (requested === "sleep" || requested === "asleep") requested = "idle";
+  if (requested === "asleep") requested = "sleep";
   if (requested === "speaking" || requested === "speak") requested = "talking";
   const keys = STATE_KEYS[requested] ?? [requested];
   for (const key of keys) {
@@ -206,8 +212,9 @@ const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
   return pool[index] ?? null;
 }
 
-/** HTML media volume is 0 to 1. The voice slider runs past 1, so it is scaled down to that range. */
+/** HTML media volume is 0 to 1. Older settings used 0.5–3, so those are scaled into this range. */
 export function emoteElementVolume(voiceVolume: number): number {
   if (!Number.isFinite(voiceVolume)) return 1;
-  return Math.min(1, Math.max(0, voiceVolume / 3));
+  const level = voiceVolume > 1 ? voiceVolume / 3 : voiceVolume;
+  return Math.min(1, Math.max(0, level));
 }
