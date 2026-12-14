@@ -101,7 +101,7 @@ describe("Grok Bot 1.10.1 call signals", () => {
     expect(findTransfer("transfer to homr", ["transfer to"])?.id).toBe("homer");
     const base = { phase: "idle", call: "unknown" as const, resting: false, botName: "Homer", heard: null, connectingForSec: 3 };
     expect(deskPresence(base).id).toBe("idle");
-    expect(deskPresence({ ...base, resting: true }).id).toBe("sleeping");
+    expect(deskPresence({ ...base, resting: true })).toEqual({ id: "sleeping", label: "Zzz" });
     expect(deskPresence({ ...base, phase: "waking", call: "unknown" }).label).toBe("Connecting 3s");
     expect(deskPresence({ ...base, phase: "calling", call: "unknown" }).id).toBe("connecting");
     expect(deskPresence({ ...base, phase: "calling", call: "live" }).id).toBe("live");

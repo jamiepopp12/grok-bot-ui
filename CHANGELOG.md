@@ -2,7 +2,7 @@
 
 ## 2.3.8
 
-The status is one pill: Sleeping, Idle, Connecting with a seconds count, Live only when the call is detected, Transferring to the chosen bot, or Heard for two seconds. A ring around the avatar follows the microphone. Every phase change is written to the desk log.
+The status is one pill: Zzz while dimmed and asleep, Idle, Connecting with a seconds count, Live only when the call is detected, Transferring to the chosen bot, or Heard for two seconds. A ring around the avatar follows the microphone. Every phase change is written to the desk log.
 
 The CI artifact is `GrokBotUI-Setup-2.3.8`.
 
