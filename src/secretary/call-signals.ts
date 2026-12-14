@@ -73,7 +73,7 @@ export function deskPresence(input: {
   if (input.heard) return { id: "heard", label: `Heard: ${input.heard}` };
   if (input.phase === "transferring") return { id: "transferring", label: `Transferring to ${input.botName || "bot"}` };
   const asleep = input.resting && input.phase !== "calling" && input.phase !== "waking" && input.phase !== "transferring";
-  if (asleep) return { id: "sleeping", label: "Sleeping" };
+  if (asleep) return { id: "sleeping", label: "Zzz" };
   if (input.call === "live") return { id: "live", label: "Live" };
   const connecting = input.phase === "waking" || input.phase === "hanging-up" || input.phase === "calling" || input.call === "connecting";
   if (connecting) return { id: "connecting", label: `Connecting ${Math.max(0, input.connectingForSec)}s` };

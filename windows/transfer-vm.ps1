@@ -37,8 +37,9 @@ function Wait-Line($path, $pattern, $seconds) {
 }
 
 function Stamp($line) {
-  if ($line -match "^(\S+)") {
-    return [datetimeoffset]::Parse($Matches[1]).UtcDateTime
+  $text = "$line"
+  if ($text -match "^(\d{4}-\d{2}-\d{2}\S+)") {
+    try { return [datetimeoffset]::Parse($Matches[1]).UtcDateTime } catch { return $null }
   }
   return $null
 }
@@ -253,15 +254,30 @@ try {
   Add-Check "emote follows the call" ($emote.Count -ge 1) $(if ($emote[0]) { $emote[0] } else { "no call emote log" })
   $livePoll = @(Read-Lines $deskLog | Where-Object { $_ -match "poll windows=\d+ call=live" -and $_ -match "End call|Mute|Voice chat in progress" })
   Add-Check "live signal from the 1.10.1 popup" ($livePoll.Count -ge 1) $(if ($livePoll[0]) { $livePoll[0] } else { "no live poll" })
-  $armLine = @(Read-Lines $deskLog | Where-Object { $_ -match "probe arm phase=calling" } | Select-Object -First 1)
-  $statusLive = @(Read-Lines $deskLog | Where-Object { $_ -match "status live" } | Select-Object -First 1)
-  $armAt = Stamp $armLine
+  $callLive = Read-Lines $deskLog | Where-Object { $_ -match "call \S+->live reason=" } | Select-Object -First 1
+  $callAt = Stamp $callLive
+  $statusLive = $null
+  if ($callAt) {
+    $statusLive = Read-Lines $deskLog | Where-Object {
+      $_ -match "status live" -and (Stamp $_) -ge $callAt.AddMilliseconds(-50)
+    } | Select-Object -First 1
+  }
   $statusAt = Stamp $statusLive
-  $liveSoon = $armAt -and $statusAt -and (($statusAt - $armAt).TotalSeconds -le 2) -and (($statusAt - $armAt).TotalSeconds -ge -1)
-  Add-Check "live within 2s of the call" $liveSoon "arm=$armAt status=$statusAt"
+  $liveDelta = if ($callAt -and $statusAt) { ($statusAt - $callAt).TotalSeconds } else { 99 }
+  Add-Check "live within 2s of the call" ($liveDelta -ge -0.05 -and $liveDelta -le 2) "call=$callAt status=$statusAt delta=$liveDelta"
+  $logged = @(Read-Lines $deskLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "blank-ui"), "1")
-  $promoted = Wait-Line $deskLog "unknown without start treated as live" 6
-  Add-Check "unknown without start becomes live" ([bool]$promoted) $(if ($promoted) { $promoted } else { "promotion did not log" })
+  $promoted = $null
+  $blankDeadline = (Get-Date).AddSeconds(6)
+  while ((Get-Date) -lt $blankDeadline -and -not $promoted) {
+    $promoted = @(Read-Lines $deskLog) | Select-Object -Skip $logged | Where-Object { $_ -match "call \S+->live reason=unknown-no-start" } | Select-Object -First 1
+    if (-not $promoted) { Start-Sleep -Milliseconds 200 }
+  }
+  $unknownLine = @(Read-Lines $deskLog) | Select-Object -Skip $logged | Where-Object { $_ -match "call \S+->unknown reason=" } | Select-Object -First 1
+  $promoteAt = Stamp $promoted
+  $unknownAt = Stamp $unknownLine
+  $blankDelta = if ($unknownAt -and $promoteAt) { ($promoteAt - $unknownAt).TotalSeconds } else { 99 }
+  Add-Check "unknown without start becomes live within 2s" ($blankDelta -ge 0 -and $blankDelta -le 2) "unknown=$unknownAt live=$promoteAt delta=$blankDelta"
   $phaseLog = @(Read-Lines $deskLog | Where-Object { $_ -match "phase \w+->\w+ reason=" })
   Add-Check "phase changes are logged" ($phaseLog.Count -ge 1) $(if ($phaseLog[0]) { $phaseLog[0] } else { "no phase log" })
 

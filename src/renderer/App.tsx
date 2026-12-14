@@ -9,6 +9,7 @@ import { Onboarding } from "./components/Onboarding";
 import { SecretaryOverlay } from "./components/SecretaryOverlay";
 import { ShotStation } from "./components/Station";
 import { StatusPill } from "./components/StatusPill";
+import { PORTRAITS } from "./portraits";
 import type { DeskPresenceId } from "../secretary/call-signals";
 
 const bundled = parseCharacter(leaderJson, "popp-bot.json");
@@ -26,7 +27,7 @@ export function App() {
           : id === "heard"
             ? "Heard: transfer to Homer"
             : id === "sleeping"
-              ? "Sleeping"
+              ? "Zzz"
               : id === "live"
                 ? "Live"
                 : "Idle";
@@ -36,7 +37,13 @@ export function App() {
           <div className="popbot-avatar-wrap" data-listening={id === "live" ? "true" : "false"} data-presence={id} style={{ ["--mic" as string]: id === "live" ? "0.8" : "0" }}>
             <div className="popbot-mic-ring" />
             <div className="secretary-stage">
-              <div className="emote-stage" />
+              <div className="emote-stage">
+                <img
+                  src={id === "transferring" ? PORTRAITS.homer : PORTRAITS["popp-bot"]}
+                  alt=""
+                  style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }}
+                />
+              </div>
             </div>
           </div>
           <StatusPill id={id} label={label} />
