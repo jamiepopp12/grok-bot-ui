@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ResolvedClip } from "./manifest";
 import { emoteElementVolume } from "./manifest";
 
-const FADE_MS = 320;
+const FADE_MS = 480;
 
 /** Two hardware-decoded videos. The visible one fades in after its first frame, so the swap does not flash black. */
 export function EmotePlayer({

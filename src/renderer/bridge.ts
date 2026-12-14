@@ -104,6 +104,7 @@ export interface SecretaryPoll {
   windows?: number;
   signals?: string[];
   candidates?: string[];
+  note?: string;
   renderPeak: number;
   sessions: { name: string; peak: number; pid?: number }[];
 }

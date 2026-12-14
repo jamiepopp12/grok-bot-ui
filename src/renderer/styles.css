@@ -863,7 +863,9 @@ html[data-overlay="float"] #root {
   object-position: center center;
   opacity: 0;
   transform: translateZ(0);
-  transition: opacity 320ms ease;
+  backface-visibility: hidden;
+  will-change: opacity, transform;
+  transition: opacity 480ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .emote-video[data-visible="true"],
@@ -934,8 +936,8 @@ html[data-overlay="float"] #root {
 
 @keyframes secretary-listen {
   0%,
-  100% { box-shadow: 0 0 0 0 transparent; }
-  50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent); }
+  100% { transform: scale(1); }
+  50% { transform: scale(1.015); }
 }
 
 @keyframes secretary-talk {

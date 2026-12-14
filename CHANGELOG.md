@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.7
+
+A missing Start voice chat button during wake is treated as a live call after a second and a half. Window lookup follows the Grok Bot process, not the window title, and says why the list is empty. Speech heard before the call is live is kept and matched when the call starts. Transfer lines such as "send me to Homer" match, including a slurred name. The big name under the avatar, the drive-error note, and the microphone warning are no longer drawn in the middle of the window.
+
+The CI artifact is `GrokBotUI-Setup-2.3.7`.
+
 ## 2.3.6
 
 A live Grok Bot 1.10.1 call is recognized from End call, Hang up, Mute, Unmute, Voice chat in progress, or Return to the voice chat, including a popup. The window shows Idle, Connecting, or Live. Say hang up, end call, or go idle to leave the call and doze. A live call also ends after 30 seconds without Jamie speaking.

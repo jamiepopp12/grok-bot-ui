@@ -5,10 +5,16 @@ import { interpretCall } from "../src/secretary/buttons";
 import {
   callerQuietDue,
   hangupPlan,
+  keepCallAfterMiss,
+  promoteUnknownCall,
+  shouldHoldCommand,
+  stallRetry,
   statusLamp,
   verdictFromSignals,
   wakeStall,
 } from "../src/secretary/call-signals";
+import { findTransfer } from "../src/bots/calls";
+import { intentLog } from "../src/secretary/intent";
 import { defaultSettings } from "../src/core/settings";
 
 describe("Grok Bot 1.10.1 call signals", () => {
@@ -72,5 +78,28 @@ describe("Grok Bot 1.10.1 call signals", () => {
     expect(localIntent("hang up")).toEqual({ type: "hangup" });
     expect(localIntent("end call")).toEqual({ type: "hangup" });
     expect(localIntent("go idle")).toEqual({ type: "hangup" });
+  });
+
+  it("treats a missing Start button as live and does not drop the call", () => {
+    expect(promoteUnknownCall({ phase: "waking", call: "unknown", startPresent: false, unknownSince: 1_000, now: 2_000 })).toBe("unknown");
+    expect(promoteUnknownCall({ phase: "waking", call: "unknown", startPresent: false, unknownSince: 1_000, now: 2_600 })).toBe("live");
+    expect(promoteUnknownCall({ phase: "calling", call: "unknown", startPresent: true, unknownSince: 1_000, now: 4_000 })).toBe("unknown");
+    expect(promoteUnknownCall({ phase: "idle", call: "unknown", startPresent: false, unknownSince: 1_000, now: 4_000 })).toBe("unknown");
+    expect(stallRetry({ phase: "waking", pose: "connecting", call: "unknown", startPresent: false, since: 1_000, now: 12_000, retried: false })).toBe("assume-live");
+    expect(stallRetry({ phase: "waking", pose: "connecting", call: "idle", startPresent: true, since: 1_000, now: 12_000, retried: false })).toBe("press-start");
+    expect(stallRetry({ phase: "waking", pose: "connecting", call: "idle", startPresent: true, since: 1_000, now: 12_000, retried: true })).toBe("assume-live");
+    expect(keepCallAfterMiss("start-not-available", "waking")).toBe(true);
+    expect(keepCallAfterMiss("start-not-available", "idle")).toBe(false);
+    expect(shouldHoldCommand("waking")).toBe(true);
+    expect(shouldHoldCommand("calling")).toBe(false);
+  });
+
+  it("matches casual transfer lines and logs the transcript", () => {
+    expect(findTransfer("send me to Homer", ["send me to"])?.id).toBe("homer");
+    expect(findTransfer("get me Marge", ["get me"])?.id).toBe("marge");
+    expect(findTransfer("transfer to homr", ["transfer to"])?.id).toBe("homer");
+    expect(localIntent("switch to Homer").type).toBe("transfer");
+    expect(intentLog("final", "send me to Homer please", { type: "transfer", botId: "homer", botName: "Homer" }, "matcher")).toContain("result=transfer:Homer");
+    expect(intentLog("final", "x".repeat(200), { type: "none" }, "model").length).toBeLessThan(180);
   });
 });

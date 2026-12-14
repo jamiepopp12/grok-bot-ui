@@ -488,15 +488,67 @@ if (Test-Path $signalFile) {
   if ($loaded.start) { $script:StartButtons = @($loaded.start) }
 }
 
-function Get-GrokWindows {
-  $root = [System.Windows.Automation.AutomationElement]::RootElement
-  $found = @()
-  foreach ($window in @($root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition))) {
-    try {
-      $proc = (Get-Process -Id $window.Current.ProcessId -ErrorAction Stop).ProcessName
-      if ($proc -eq "Grok Bot") { $found += $window }
-    } catch {}
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class GrokWindows {
+  public delegate bool EnumProc(IntPtr hwnd, IntPtr lparam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, IntPtr lparam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, ref uint processId);
+  public static IntPtr[] HwndsFor(int[] pids) {
+    var wanted = new HashSet<uint>();
+    foreach (int pid in pids) if (pid > 0) wanted.Add((uint)pid);
+    var found = new List<IntPtr>();
+    EnumProc callback = delegate(IntPtr hwnd, IntPtr lparam) {
+      if (!IsWindowVisible(hwnd)) return true;
+      uint pid = 0;
+      GetWindowThreadProcessId(hwnd, ref pid);
+      if (wanted.Contains(pid)) found.Add(hwnd);
+      return true;
+    };
+    EnumWindows(callback, IntPtr.Zero);
+    return found.ToArray();
   }
+}
+'@
+
+function Test-GrokProcessName([string]$name) {
+  if (-not $name) { return $false }
+  if ($name -eq "GrokBotUI" -or $name -like "Grok UI*") { return $false }
+  return ($name -eq "Grok Bot" -or $name -eq "Grok" -or $name -like "Grok Bot*")
+}
+
+function Get-GrokWindows {
+  $script:WindowMiss = ""
+  $ids = New-Object System.Collections.Generic.List[int]
+  $other = @()
+  foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
+    $name = [string]$proc.ProcessName
+    if (Test-GrokProcessName $name) { [void]$ids.Add([int]$proc.Id) }
+    elseif ($name -like "*Grok*" -or $name -like "*grok*") { $other += "$name=$($proc.Id)" }
+  }
+  if ($ids.Count -eq 0) {
+    $script:WindowMiss = "no-process other=$($other -join ',')"
+    return @()
+  }
+  $hwnds = @([GrokWindows]::HwndsFor($ids.ToArray()))
+  if ($hwnds.Count -eq 0) {
+    $script:WindowMiss = "no-hwnd pids=$($ids -join ',')"
+    return @()
+  }
+  $found = @()
+  foreach ($hwnd in $hwnds) {
+    try {
+      $element = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$hwnd)
+      if ($element) { $found += $element }
+    } catch {
+      $script:WindowMiss = "fromhandle-failed pids=$($ids -join ',')"
+    }
+  }
+  if ($found.Count -eq 0 -and -not $script:WindowMiss) { $script:WindowMiss = "fromhandle-empty pids=$($ids -join ',')" }
+  if ($found.Count -gt 0) { $script:WindowMiss = "" }
   return $found
 }
 
@@ -628,7 +680,11 @@ function Invoke-Allowed($element) {
 
 function Get-Snapshot($id) {
   $windows = @(Get-GrokWindows)
-  if ($windows.Count -eq 0) { return @{ id = $id; ok = $false; error = "no_window"; call = "unknown"; connecting = $false; startName = ""; hangupName = ""; windows = 0; signals = @(); candidates = @() } }
+  if ($windows.Count -eq 0) {
+    $why = [string]$script:WindowMiss
+    if (-not $why) { $why = "unspecified" }
+    return @{ id = $id; ok = $false; error = "no_window"; call = "unknown"; connecting = $false; startName = ""; hangupName = ""; windows = 0; signals = @(); candidates = @(); note = $why }
+  }
   $startName = ""
   $hangupName = ""
   $signals = @()

@@ -69,18 +69,8 @@ export function SecretaryOverlay({
     : resolveClip(library.manifest, face, library.urls);
   const avatar = transferredAvatar(desk.state.botId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   const portrait = avatar.src;
-  const caption = desk.state.botId === POPP_BOT_ID ? APP_VISIBLE_NAME : name;
   const resting = asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
   const lamp = statusLamp(desk.callState, desk.state.phase, resting);
-  const poseLabel = resting
-    ? "Sleeping"
-    : desk.state.pose === "talking"
-      ? "Talking"
-      : desk.state.pose === "listening"
-        ? "Listening"
-        : desk.state.pose === "connecting"
-          ? "Connecting"
-          : "Idle";
 
   useEffect(() => {
     document.title = APP_VISIBLE_NAME;
@@ -268,8 +258,6 @@ export function SecretaryOverlay({
           <p className="popbot-word">{APP_VISIBLE_NAME}</p>
           <p className={`popbot-live is-${lamp}`} data-status={lamp}>
             {lamp === "live" ? "Live" : lamp === "connecting" ? "Connecting" : "Idle"}
-            {poseLabel === "Sleeping" ? " · Sleeping" : ""}
-            {desk.state.hangupIn != null ? ` · ${desk.state.hangupIn}s` : ""}
           </p>
         </div>
         <div className="popbot-window-controls">
@@ -306,9 +294,6 @@ export function SecretaryOverlay({
             <img className={`secretary-portrait${popping ? " is-pop" : " is-bob"}`} src={portrait} alt="" />
           )}
         </div>
-        <h1>{caption}</h1>
-        {desk.note ? <p className="popbot-note">{desk.note}</p> : null}
-        {!desk.micReady ? <p className="popbot-note">The microphone is not available.</p> : null}
       </section>
       {menuOpen || contextAt || emotesOpen || aboutOpen
         ? createPortal(
@@ -396,7 +381,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.3.6"}</p>
+                  <p>Version {version || "2.3.7"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close

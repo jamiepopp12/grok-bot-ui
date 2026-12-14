@@ -3,8 +3,8 @@ import { int16Bytes } from "../core/pcm";
 import { callAudioActive, callAudioFromHost } from "../secretary/audio";
 import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
-import { classifyIntent, hangupDecisionMs, localIntent } from "../secretary/intent";
-import { callerQuietDue, wakeStall } from "../secretary/call-signals";
+import { classifyIntent, hangupDecisionMs, intentLog, localIntent } from "../secretary/intent";
+import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
 import { listeningStaysActive, markTransferUi, partialDuringTransfer, splitTransferDrive } from "../secretary/race";
 import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
 import type { Settings } from "../core/types";
@@ -52,11 +52,18 @@ export function useSecretary(settings: Settings): {
   const quietFired = useRef(false);
   const pollLogAt = useRef(0);
   const pollLogKey = useRef("");
+  const unknownSince = useRef(0);
+  const heldLines = useRef<string[]>([]);
+  const flushHeld = useRef<(lines: string[]) => void>(() => undefined);
 
   const apply = (event: SecretaryEvent, now = Date.now()) => {
     const previous = stateRef.current.phase;
     const next = reduceSecretary(stateRef.current, event, now, { timeoutSec: settingsRef.current.silenceSeconds });
-    if (next.phase === "calling" && previous !== "calling") connectedAtRef.current = now;
+    if (next.phase === "calling" && previous !== "calling") {
+      connectedAtRef.current = now;
+      const lines = heldLines.current.splice(0);
+      if (lines.length) queueMicrotask(() => flushHeld.current(lines));
+    }
     if (event.type === "wake") setResting(false);
     if (event.type === "intent" && event.intent.type === "hangup") setResting(true);
     if (next.phase === "calling") setResting(false);
@@ -75,8 +82,10 @@ export function useSecretary(settings: Settings): {
         try {
           const report = await bridge.secretaryDrive(batch);
           if (!report.ok) {
-            bridge.deskLog(`secretary drive ${report.error ?? "failed"}`);
-            setNote(report.error === "no_window" ? "Open Grok Bot, then say Popp Bot again." : "Grok Bot did not take the call click.");
+            const error = report.error ?? "failed";
+            bridge.deskLog(`secretary drive ${error}`);
+            if (keepCallAfterMiss(error, stateRef.current.phase)) return;
+            setNote(error === "no_window" ? "Open Grok Bot, then say Popp Bot again." : "Grok Bot did not take the call click.");
             apply({ type: "failed" });
             return;
           }
@@ -138,12 +147,18 @@ export function useSecretary(settings: Settings): {
       const next = queuedPartial;
       queuedPartial = null;
       if (!stopped && !fastFired && text) {
-        const intent = localIntent(text);
-        if (intent.type !== "none") {
-          fastFired = true;
-          const race = markTransferUi(Date.now());
-          bridge.deskLog(`transfer ui ${hangupDecisionMs(partialAt, race.uiAt)}ms before grok`);
-          applyRef.current({ type: "intent", intent });
+        if (shouldHoldCommand(stateRef.current.phase)) {
+          heldLines.current.push(text);
+          bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
+        } else {
+          const intent = localIntent(text);
+          bridge.deskLog(intentLog("partial", text, intent, "matcher"));
+          if (intent.type !== "none") {
+            fastFired = true;
+            const race = markTransferUi(Date.now());
+            bridge.deskLog(`transfer ui ${hangupDecisionMs(partialAt, race.uiAt)}ms before grok`);
+            applyRef.current({ type: "intent", intent });
+          }
         }
       }
       if (next && !stopped && !fastFired) void onPartial(next);
@@ -167,8 +182,17 @@ export function useSecretary(settings: Settings): {
         applyRef.current({ type: "wake" });
         return;
       }
-      if (phase !== "calling") return;
+      if (shouldHoldCommand(phase)) {
+        heldLines.current.push(text);
+        bridge.deskLog(intentLog("final", text, { type: "none" }, "matcher") + " held");
+        return;
+      }
+      if (phase !== "calling") {
+        bridge.deskLog(intentLog("final", text, { type: "none" }, "matcher"));
+        return;
+      }
       const local = localIntent(text);
+      bridge.deskLog(intentLog("final", text, local, "matcher"));
       if (local.type !== "none") {
         fastFired = true;
         bridge.deskLog(`transfer fast ${local.type} ${hangupDecisionMs(Date.now(), Date.now())}ms`);
@@ -188,10 +212,46 @@ export function useSecretary(settings: Settings): {
           );
           return body;
         });
+        bridge.deskLog(intentLog("final", text, intent, "model"));
         if (!stopped && intent.type !== "none") applyRef.current({ type: "intent", intent });
       } catch {
-        // A failed model call still had the local phrase path inside classifyIntent.
+        bridge.deskLog(intentLog("final", text, { type: "none" }, "model"));
       }
+    };
+    const runIntent = async (text: string, kind: "partial" | "final") => {
+      if (stopped || fastFired || !text.trim()) return;
+      const local = localIntent(text);
+      bridge.deskLog(intentLog(kind, text, local, "matcher"));
+      if (local.type !== "none") {
+        fastFired = true;
+        const race = markTransferUi(Date.now());
+        bridge.deskLog(`transfer ui ${hangupDecisionMs(Date.now(), race.uiAt)}ms before grok`);
+        applyRef.current({ type: "intent", intent: local });
+        return;
+      }
+      if (kind !== "final") return;
+      try {
+        const intent = await classifyIntent(text, async (messages) => {
+          let body = "";
+          await bridge.streamChat(
+            { messages, model: settingsRef.current.model, reasoningEffort: "low" },
+            (token) => {
+              body += token;
+            },
+          );
+          return body;
+        });
+        bridge.deskLog(intentLog("final", text, intent, "model"));
+        if (!stopped && !fastFired && intent.type !== "none") {
+          fastFired = true;
+          applyRef.current({ type: "intent", intent });
+        }
+      } catch {
+        bridge.deskLog(intentLog("final", text, { type: "none" }, "model"));
+      }
+    };
+    flushHeld.current = (lines) => {
+      for (const line of lines) void runIntent(line, "final");
     };
     const stopProbe = bridge.onTransferProbe((message) => {
       if (stopped) return;
@@ -209,6 +269,11 @@ export function useSecretary(settings: Settings): {
       if (text) setHeardLine(text);
       bridge.deskLog(`partial-live ${phase} ${text}`.slice(0, 180));
       if (policy === "drop") return;
+      if (shouldHoldCommand(phase) && text) {
+        heldLines.current.push(text);
+        bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
+        return;
+      }
       if (policy !== "classify" || fastFired || !text) return;
       const intent = localIntent(text);
       if (intent.type === "none") return;
@@ -252,23 +317,41 @@ export function useSecretary(settings: Settings): {
           const audio = callAudioFromHost(poll);
           callAudioRef.current = callAudioActive(audio.peak);
           setCallTalking((prev) => (prev === callAudioRef.current ? prev : callAudioRef.current));
-          const call = interpretCall({
+          let call = interpretCall({
             startName: poll.startName,
             hangupName: poll.hangupName,
             connecting: poll.connecting,
             signals: poll.signals,
           });
-          setCallState((prev) => (prev === call ? prev : call));
           const phase = stateRef.current.phase;
-          if (phase === "waking" || phase === "calling" || phase === "transferring") {
-            const key = `${poll.windows ?? 0}|${call}|${(poll.signals ?? []).join(",")}`;
+          const startPresent = Boolean(poll.startName);
+          if ((phase === "waking" || phase === "calling" || phase === "transferring") && call === "unknown" && !startPresent) {
+            if (!unknownSince.current) unknownSince.current = Date.now();
+          } else {
+            unknownSince.current = 0;
+          }
+          const promoted = promoteUnknownCall({
+            phase,
+            call,
+            startPresent,
+            unknownSince: unknownSince.current,
+            now: Date.now(),
+          });
+          if (promoted !== call) {
+            call = promoted;
+            bridge.deskLog("poll unknown without start treated as live");
+          }
+          setCallState((prev) => (prev === call ? prev : call));
+          if (phase === "waking" || phase === "calling" || phase === "transferring" || (poll.windows ?? 0) === 0) {
+            const key = `${poll.windows ?? 0}|${call}|${(poll.signals ?? []).join(",")}|${poll.note ?? ""}`;
             const now = Date.now();
             if (key !== pollLogKey.current || now - pollLogAt.current > 2000) {
               pollLogKey.current = key;
               pollLogAt.current = now;
               const signals = (poll.signals ?? []).slice(0, 8).join("|");
               const names = (poll.candidates ?? []).slice(0, 8).join("|");
-              bridge.deskLog(`poll windows=${poll.windows ?? 0} call=${call} signals=${signals} names=${names}`);
+              const reason = (poll.windows ?? 0) === 0 ? ` reason=${poll.note || "unspecified"}` : "";
+              bridge.deskLog(`poll windows=${poll.windows ?? 0} call=${call} signals=${signals} names=${names}${reason}`);
             }
           }
           applyRef.current({
@@ -278,10 +361,11 @@ export function useSecretary(settings: Settings): {
             callAudio: callAudioRef.current,
           });
           const after = stateRef.current;
-          const stall = wakeStall({
+          const retry = stallRetry({
             phase: after.phase,
             pose: after.pose,
             call,
+            startPresent,
             since: stallSince.current,
             now: Date.now(),
             retried: stallRetried.current,
@@ -293,12 +377,16 @@ export function useSecretary(settings: Settings): {
           } else if (!stallSince.current) {
             stallSince.current = Date.now();
           }
-          if (stall.stalled) {
-            bridge.deskLog(`wake stalled 10s call=${call} retry=${stall.retry}`);
+          if (retry === "assume-live") {
+            bridge.deskLog(`wake stalled 10s call=${call} assume-live`);
             stallSince.current = 0;
-            if (stall.retry) stallRetried.current = true;
+            applyRef.current({ type: "observe", call: "live", micSpeech: false, callAudio: callAudioRef.current });
+          } else if (retry === "press-start") {
+            bridge.deskLog(`wake stalled 10s call=${call} retry=press-start`);
+            stallSince.current = 0;
+            stallRetried.current = true;
             applyRef.current({ type: "failed" });
-            if (stall.retry) applyRef.current({ type: "wake" });
+            applyRef.current({ type: "wake" });
           }
           if (
             callerQuietDue(lastSpeech.current, Date.now(), settingsRef.current.callerQuietSec, stateRef.current.phase) &&

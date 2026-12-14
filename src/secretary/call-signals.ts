@@ -61,7 +61,57 @@ export function statusLamp(call: CallVerdict, phase: string, resting: boolean): 
   return "idle";
 }
 
-/** Waking or connecting with no live signal. One retry, then stay idle. */
+export const UNKNOWN_IS_LIVE_MS = 1500;
+
+/**
+ * After Start voice chat disappears, a waking or calling poll that still reads unknown
+ * is the call. Grok Bot 1.10.1 often hides the hang-up control for a moment.
+ */
+export function promoteUnknownCall(input: {
+  phase: string;
+  call: CallVerdict;
+  startPresent: boolean;
+  unknownSince: number;
+  now: number;
+}): CallVerdict {
+  const watching = input.phase === "waking" || input.phase === "calling" || input.phase === "transferring";
+  if (!watching || input.call !== "unknown" || input.startPresent || input.unknownSince <= 0) return input.call;
+  if (input.now - input.unknownSince < UNKNOWN_IS_LIVE_MS) return input.call;
+  return "live";
+}
+
+export type StallRetry = "wait" | "assume-live" | "press-start";
+
+/**
+ * Re-poll is the poll that reaches 10s. Unknown or live means the call is up, so do not click Start.
+ * Press Start only when that button is actually on screen. Never give up to idle.
+ */
+export function stallRetry(input: {
+  phase: string;
+  pose: string;
+  call: CallVerdict;
+  startPresent: boolean;
+  since: number;
+  now: number;
+  retried: boolean;
+}): StallRetry {
+  const stall = wakeStall(input);
+  if (!stall.stalled) return "wait";
+  if (input.call === "live" || input.call === "unknown" || !input.startPresent) return "assume-live";
+  if (!input.retried) return "press-start";
+  return "assume-live";
+}
+
+/** A missing Start button is not proof the call failed. */
+export function keepCallAfterMiss(error: string, phase: string): boolean {
+  return error === "start-not-available" && (phase === "waking" || phase === "calling" || phase === "transferring");
+}
+
+export function shouldHoldCommand(phase: string): boolean {
+  return phase === "waking" || phase === "transferring";
+}
+
+/** Waking or connecting with no live signal. One retry, then assume the call is up. */
 export function wakeStall(input: { phase: string; pose: string; call: CallVerdict; since: number; now: number; retried: boolean }): { stalled: boolean; retry: boolean } {
   const stuck = input.phase === "waking" || input.pose === "connecting";
   if (!stuck || input.call === "live" || input.since <= 0) return { stalled: false, retry: false };

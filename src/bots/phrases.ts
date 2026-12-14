@@ -9,6 +9,7 @@ export const DEFAULT_TRANSFER_PHRASES = [
   "connect to",
   "connect",
   "switch to",
+  "send me to",
   "talk to",
   "call",
   "go to",

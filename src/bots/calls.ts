@@ -1,4 +1,4 @@
-import { phraseAt, speechWords } from "../core/fuzzy";
+import { phraseAt, similarity, speechWords } from "../core/fuzzy";
 import type { WakeSensitivity } from "../core/types";
 import { POPP_BOT_ID } from "./handoff";
 import { wantsPoppBack } from "./popp-wake";
@@ -39,7 +39,7 @@ export function findTransfer(transcript: string, prefixes: string[]): DeskBot | 
     if (!hit) continue;
     const rest = skipLeadFiller(start.slice(hit.length));
     for (const bot of BOTS) {
-      for (const name of [bot.wakePhrase, ...bot.aliases]) {
+      for (const name of [bot.name, bot.wakePhrase, ...bot.aliases]) {
         const nameHit = phraseAt(rest, name);
         if (!nameHit) continue;
         if (!best || nameHit.length > best.length || (nameHit.length === best.length && nameHit.score > best.score)) {
@@ -47,8 +47,36 @@ export function findTransfer(transcript: string, prefixes: string[]): DeskBot | 
         }
       }
     }
+    if (!best) {
+      const fuzzy = fuzzyBot(rest);
+      if (fuzzy) best = { bot: fuzzy, length: 1, score: 0.8 };
+    }
   }
   return best?.bot ?? null;
+}
+
+function compactName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/** Persona names survive a slurred word, for example "homr" for Homer. */
+function fuzzyBot(words: string[]): DeskBot | null {
+  const spoken = compactName(words.slice(0, 2).join(" "));
+  if (spoken.length < 3) return null;
+  let best: DeskBot | null = null;
+  let score = 0;
+  for (const bot of BOTS) {
+    for (const name of [bot.name, bot.wakePhrase, ...bot.aliases]) {
+      const folded = compactName(name);
+      if (folded.length < 3) continue;
+      const next = similarity(spoken, folded);
+      if (next > score) {
+        score = next;
+        best = bot;
+      }
+    }
+  }
+  return score >= 0.72 ? best : null;
 }
 
 function skipLeadFiller(words: string[]): string[] {
