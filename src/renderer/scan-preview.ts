@@ -1,5 +1,6 @@
 import type { ScanCommandResult, ScanSecretPatch, ScanSnapshot, ScanSourceView } from "../core/scan-types";
 import { defaultScanConfig, parseScanConfig } from "../scans/config";
+import { STAYS_WITH_BOT } from "../scans/presets";
 import { formatEtIso } from "../scans/time";
 
 let config = defaultScanConfig();
@@ -38,6 +39,13 @@ function source(partial: Pick<ScanSourceView, "id" | "name" | "kind"> & Partial<
     url: "",
     jsonPath: "",
     keyword: "",
+    bot: partial.bot || partial.name,
+    watchId: "",
+    xai: false,
+    xaiMode: "off",
+    module: "",
+    cron: "",
+    crons: [],
     ...partial,
   };
 }
@@ -53,6 +61,7 @@ export function previewSnapshot(): ScanSnapshot {
       shops: config.etsy.shops,
       wakeBot: config.etsy.wakeBot,
       phase: saved.etsy && config.etsy.shops.some((shop) => shop.shopId && shop.enabled) ? "idle" : "not_configured",
+      bot: "Betsy",
     }),
     source({
       id: "publix",
@@ -64,6 +73,7 @@ export function previewSnapshot(): ScanSnapshot {
       favorites: config.publix.favorites,
       wakeBot: config.publix.wakeBot,
       phase: config.publix.enabled ? "idle" : "disabled",
+      bot: "BOGO",
     }),
     source({
       id: "ebay",
@@ -74,19 +84,27 @@ export function previewSnapshot(): ScanSnapshot {
       wakeBot: config.ebay.wakeBot,
       phase: config.ebay.enabled ? "stub" : "not_configured",
       notice: "eBay calls stay off until that module is finished.",
+      bot: "Mickey",
     }),
     ...config.watches.map((watch) =>
       source({
-        id: `http:${watch.id}`,
+        id: watch.module === "http" ? `http:${watch.id}` : watch.id,
         name: watch.name,
-        kind: "http",
+        kind: watch.module === "http" ? "http" : watch.module,
         enabled: watch.enabled,
-        everyMinutes: watch.everyMinutes,
+        everyMinutes: watch.cron || watch.crons.length ? null : watch.everyMinutes,
         wakeBot: watch.wakeBot,
-        url: watch.url,
         jsonPath: watch.jsonPath,
+        phase: !watch.enabled ? "disabled" : watch.module === "canvas" || watch.module === "imap" || watch.module === "shopify" ? "not_configured" : "idle",
+        bot: watch.bot || "Web",
+        watchId: watch.id,
         keyword: watch.keyword,
-        phase: watch.url ? "idle" : "not_configured",
+        url: watch.url,
+        cron: watch.cron,
+        crons: watch.crons,
+        xai: watch.xai,
+        xaiMode: watch.xaiMode,
+        module: watch.module,
       }),
     ),
   ];
@@ -95,6 +113,11 @@ export function previewSnapshot(): ScanSnapshot {
     updatedAt: null,
     summaries: config.summaries,
     xaiSaved: saved.xai,
+    stays: STAYS_WITH_BOT,
+    xaiCapUsd: config.xaiCapUsd,
+    xaiUsage: { month: "", tokensIn: 0, tokensOut: 0, costUsd: 0 },
+    canvasSaved: false,
+    imapSaved: false,
     etsy: { keySaved: saved.etsy, secretSaved: saved.etsy, accessSaved: saved.etsy, refreshSaved: saved.etsy },
     ebay: { clientSaved: saved.ebay, secretSaved: saved.ebay, refreshSaved: saved.ebay },
     sources,

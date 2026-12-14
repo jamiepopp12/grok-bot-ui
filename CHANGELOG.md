@@ -2,7 +2,7 @@
 
 ## 2.4.0
 
-Scans run inside Popp Bot, grouped by bot. Etsy, Publix, health weather, hurricane and rain, obituaries, rates, and the news feeds that can be fetched without a login are on the schedule. Signed-in browser jobs stay listed under “Stays with the bot.” Optional grok-4.3 calls have a per-scan switch and a monthly cap. Results go to `%LOCALAPPDATA%\Grok UI\offload`. A webhook and a desktop notification fire only when a rule marks something important. API keys, tokens, and webhook secrets stay in the Windows secure store.
+Scans run inside Popp Bot, grouped by bot. Etsy (Betsy and Popp Custom Creations), Publix (BOGO), health weather, hurricane and rain, obituaries, rates, and the news feeds that can be fetched without a login are on the schedule. Signed-in browser jobs stay listed under “Stays with the bot.” Optional grok-4.3 calls have a per-scan switch and a monthly cap. Results go to `%LOCALAPPDATA%\Grok UI\offload`. A webhook and a desktop notification fire only when a rule marks something important. API keys, tokens, and webhook secrets stay in the Windows secure store.
 
 The CI artifact is `GrokBotUI-Setup-2.4.0`.
 

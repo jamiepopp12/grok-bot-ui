@@ -33,21 +33,37 @@ export interface ScanShopView {
   enabled: boolean;
 }
 
+export type WatchModule = "http" | "health" | "weather" | "rates" | "canvas" | "imap" | "shopify";
+export type XaiMode = "off" | "summary" | "us-famous";
+
 export interface HttpWatchView {
   id: string;
   name: string;
+  bot: string;
   url: string;
   jsonPath: string;
   keyword: string;
   everyMinutes: number;
   enabled: boolean;
   wakeBot: string;
+  cron: string;
+  crons: string[];
+  xai: boolean;
+  xaiMode: XaiMode;
+  module: WatchModule;
 }
 
 export interface ScanSourceView {
   id: string;
   name: string;
-  kind: "etsy" | "publix" | "ebay" | "http";
+  kind: "etsy" | "publix" | "ebay" | "http" | "health" | "weather" | "rates" | "canvas" | "imap" | "shopify";
+  bot: string;
+  watchId: string;
+  xai: boolean;
+  xaiMode: XaiMode;
+  module: WatchModule | "";
+  cron: string;
+  crons: string[];
   enabled: boolean;
   everyMinutes: number | null;
   thursday: string;
@@ -92,6 +108,11 @@ export interface ScanSnapshot {
     refreshSaved: boolean;
   };
   sources: ScanSourceView[];
+  stays: { bot: string; name: string; reason: string }[];
+  xaiCapUsd: number;
+  xaiUsage: { month: string; tokensIn: number; tokensOut: number; costUsd: number };
+  canvasSaved: boolean;
+  imapSaved: boolean;
 }
 
 export interface ScanConfig {
@@ -101,6 +122,7 @@ export interface ScanConfig {
     everyMinutes: number;
     wakeBot: string;
     shops: ScanShopView[];
+    shopWakes: { bot: string; shop: string }[];
   };
   publix: {
     enabled: boolean;
@@ -117,6 +139,8 @@ export interface ScanConfig {
     wakeBot: string;
   };
   watches: HttpWatchView[];
+  /** Monthly xAI ceiling in USD. A call is skipped once this month's cost reaches it. */
+  xaiCapUsd: number;
 }
 
 export type ScanSecretPatch =
@@ -137,7 +161,9 @@ export type ScanSecretPatch =
       clear?: ("clientId" | "clientSecret" | "refreshToken")[];
     }
   | { kind: "xai"; key?: string; clear?: boolean }
-  | { kind: "wake"; source: string; url?: string; bearer?: string; clear?: boolean };
+  | { kind: "wake"; source: string; url?: string; bearer?: string; clear?: boolean }
+  | { kind: "canvas"; token?: string; clear?: boolean }
+  | { kind: "imap"; user?: string; password?: string; clear?: boolean };
 
 export interface ScanCommandResult {
   ok: boolean;

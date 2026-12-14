@@ -2,14 +2,16 @@ import packageJson from "../../package.json";
 import type { ScanCommandResult, ScanConfig, ScanSecretPatch, ScanSnapshot, ScanSourceView } from "../core/scan-types";
 import { notificationBody, postWake } from "./alert";
 import { parseScanConfig } from "./config";
-import { dedupeEvents, eventIdFor, wakeBatch } from "./dedupe";
+import { dedupeEvents, eventIdFor, wakeBatch, type EventDraft } from "./dedupe";
 import { parseEtsyImport } from "./etsy/import";
 import type { ScanModule } from "./module";
-import { createModules, moduleEnabled, wakeBotName } from "./modules";
+import { createModules, moduleEnabled, wakeBotName, watchOf } from "./modules";
+import { botSlug, STAYS_WITH_BOT } from "./presets";
 import { redactText, secretStrings } from "./redact";
 import { afterFailure, afterSuccess, dueIds, startupPlan, nextTime, type ScanClock } from "./schedule";
 import { ebayConfigured, etsyConfigured, type ScanSecrets } from "./secrets";
-import { summarizeScan } from "./summary";
+import { summarizeScan, xaiChat } from "./summary";
+import { addSpend, freshSpend, monthKey, type XaiSpend } from "./xai-cost";
 import {
   appendEvents,
   emptyStatusSource,
@@ -45,6 +47,7 @@ export interface EngineDeps {
 export class ScanEngine {
   private clocks = new Map<string, ScanClock>();
   private running = new Set<string>();
+  private xaiSpend: XaiSpend | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private started = false;
 
@@ -163,6 +166,20 @@ export class ScanEngine {
       this.deps.writeSecrets(secrets);
       return { ok: true, message: "eBay secrets saved on this PC. Scanning stays off." };
     }
+    if (patch.kind === "canvas") {
+      secrets.canvas.token = patch.clear ? "" : patch.token?.trim() || secrets.canvas.token;
+      this.deps.writeSecrets(secrets);
+      return { ok: true, message: patch.clear ? "Canvas token removed." : "Canvas token saved on this PC. Requests stay off." };
+    }
+    if (patch.kind === "imap") {
+      if (patch.clear) secrets.imap = { user: "", password: "" };
+      else {
+        if (patch.user?.trim()) secrets.imap.user = patch.user.trim();
+        if (patch.password?.trim()) secrets.imap.password = patch.password.trim();
+      }
+      this.deps.writeSecrets(secrets);
+      return { ok: true, message: "Mailbox secret saved on this PC. IMAP stays off." };
+    }
     if (patch.kind === "xai") {
       secrets.xaiKey = patch.clear ? "" : patch.key?.trim() || secrets.xaiKey;
       if (patch.clear) secrets.xaiKey = "";
@@ -204,6 +221,16 @@ export class ScanEngine {
         refreshSaved: Boolean(secrets.ebay.refreshToken.trim()),
       },
       sources: modules.map((mod) => this.sourceView(mod, config, secrets, status)),
+      stays: STAYS_WITH_BOT,
+      xaiCapUsd: config.xaiCapUsd,
+      xaiUsage: {
+        month: status?.xai?.month ?? "",
+        tokensIn: status?.xai?.tokens_in ?? 0,
+        tokensOut: status?.xai?.tokens_out ?? 0,
+        costUsd: status?.xai?.cost_usd ?? 0,
+      },
+      canvasSaved: Boolean(secrets.canvas.token.trim()),
+      imapSaved: Boolean(secrets.imap.user.trim() && secrets.imap.password.trim()),
     };
   }
 
@@ -240,21 +267,23 @@ export class ScanEngine {
       });
       const scrubbedError = result.error ? redactText(result.error, secretStrings(secrets)).slice(0, 180) : "";
       const seen = new Set(state.seenIds);
-      const fresh = dedupeEvents(result.events, seen);
+      let fresh = dedupeEvents(result.events, seen);
+      const watch = watchOf(mod.id, config);
+      if (watch?.xai && watch.xaiMode === "us-famous") fresh = await this.judgeFame(fresh, now, config, secrets);
       const woken = new Set(state.wokenIds);
       const batch = wakeBatch([...state.pendingWakes, ...fresh], woken);
-      const wake = secrets.wakes[mod.id];
       const bot = wakeBotName(mod, config);
-      const target = wake?.url && wake.bearer ? { url: wake.url, bearer: wake.bearer, bot: bot || mod.name } : null;
+      const targets = wakeTargets(mod.id, bot, mod.kind === "etsy" ? config.etsy.shopWakes : [], secrets);
       let wakeError = "";
       let woke: { bot: string; at: string; http_status: number } | null = null;
-      if (batch.length && target) {
-        const posted = await postWake({ target, source: mod.id, detectedAt: now, events: batch, fetchImpl: this.deps.fetchImpl });
-        woke = posted.woke;
-        wakeError = posted.error ? redactText(posted.error, secretStrings(secrets)).slice(0, 180) : "";
-      } else if (batch.length && wake?.url && !wake.bearer) {
-        wakeError = "Wake target needs a bearer secret.";
+      for (const target of targets) {
+        const subset = target.shop ? batch.filter((event) => event.shop === target.shop) : batch;
+        if (!subset.length) continue;
+        const posted = await postWake({ target, source: mod.id, detectedAt: now, events: subset, fetchImpl: this.deps.fetchImpl });
+        if (!woke) woke = posted.woke;
+        if (posted.error) wakeError = redactText(posted.error, secretStrings(secrets)).slice(0, 180);
       }
+      if (batch.length && !targets.length && secrets.wakes[botSlug(bot) || mod.id]?.url) wakeError = "Wake target needs a bearer secret.";
       const wokeIds = new Set(woke ? batch.map((event) => eventIdFor(event)) : []);
       const lines = fresh.map((event) => eventLine(event, now, wokeIds.has(eventIdFor(event)) ? woke : null));
       appendEvents(this.deps.root, mod.id, lines, secretStrings(secrets));
@@ -263,7 +292,7 @@ export class ScanEngine {
         markEventsWoken(this.deps.root, mod.id, pendingIds, secretStrings(secrets));
         state.wokenIds = [...state.wokenIds, ...wokeIds];
         state.pendingWakes = [];
-      } else if (batch.length && target) {
+      } else if (batch.length && targets.length) {
         state.pendingWakes = batch.slice(0, 50);
       } else {
         state.pendingWakes = [];
@@ -283,9 +312,13 @@ export class ScanEngine {
         this.deps.notify("Popp Bot", notificationBody(mod.kind === "http" ? httpName(config, mod.id) : mod.name, importantFresh));
       }
       let summary = "";
-      if (config.summaries && importantFresh.length && result.ok) {
+      if ((config.summaries || (watch?.xai && watch.xaiMode === "summary")) && importantFresh.length && result.ok) {
         const key = (await this.deps.xaiKey()) || secrets.xaiKey;
-        summary = (await summarizeScan({ apiKey: key, source: mod.name, items: importantFresh, fetchImpl: this.deps.fetchImpl })) ?? "";
+        const spent = this.spend(now);
+        const chat = await summarizeScan({ apiKey: key, source: mod.name, items: importantFresh, fetchImpl: this.deps.fetchImpl, spentUsd: spent.cost_usd, capUsd: config.xaiCapUsd });
+        if (chat.tokensIn || chat.tokensOut) this.xaiSpend = addSpend(spent, chat.tokensIn, chat.tokensOut);
+        summary = chat.text;
+        if (chat.skipped === "cap") state.notice = "xAI monthly cap reached";
       }
       const previous = readLatest(this.deps.root, mod.id);
       const items = result.items.length || result.ok ? result.items : (previous?.items ?? []);
@@ -367,10 +400,12 @@ export class ScanEngine {
 
   private writeSourceStatus(id: string, source: StatusSource, secrets: string[]): void {
     const current = readStatus(this.deps.root) ?? { updated_at: formatEtIso(this.deps.now()), engine_version: packageJson.version, sources: {} };
+    const spent = this.spend(this.deps.now());
     const status: StatusFile = {
       updated_at: formatEtIso(this.deps.now()),
       engine_version: packageJson.version,
       sources: { ...current.sources, [id]: source },
+      xai: { ...spent, cap_usd: this.deps.readConfig().xaiCapUsd },
     };
     writeStatus(this.deps.root, status, secrets);
   }
@@ -380,13 +415,21 @@ export class ScanEngine {
     const latest = readLatest(this.deps.root, mod.id);
     const state = readState(this.deps.root, mod.id);
     const enabled = moduleEnabled(mod, config);
-    const watch = mod.kind === "http" ? config.watches.find((item) => item.id === mod.id.slice("http:".length)) : undefined;
+    const watch = watchOf(mod.id, config);
+    const botName = wakeBotName(mod, config);
     return {
       id: mod.id,
       name: watch?.name || mod.name,
       kind: mod.kind,
+      bot: watch?.bot || botName,
+      watchId: watch?.id ?? "",
+      xai: watch?.xai ?? false,
+      xaiMode: watch?.xaiMode ?? "off",
+      module: watch?.module ?? "",
+      cron: watch?.cron ?? "",
+      crons: watch?.crons ?? [],
       enabled,
-      everyMinutes: mod.kind === "etsy" ? config.etsy.everyMinutes : mod.kind === "ebay" ? config.ebay.everyMinutes : mod.kind === "http" ? watch?.everyMinutes ?? 30 : null,
+      everyMinutes: mod.kind === "etsy" ? config.etsy.everyMinutes : mod.kind === "ebay" ? config.ebay.everyMinutes : watch && !watch.cron && !watch.crons.length ? watch.everyMinutes : null,
       thursday: config.publix.thursday,
       saturday: config.publix.saturday,
       saturdayRecheck: config.publix.saturdayRecheck,
@@ -403,8 +446,8 @@ export class ScanEngine {
       counts: latest?.counts ?? { items: 0, new: 0, important: 0 },
       items: latest?.items ?? [],
       events: readEvents(this.deps.root, mod.id).slice().reverse(),
-      wakeBot: wakeBotName(mod, config),
-      wakeSaved: Boolean(secrets.wakes[mod.id]?.url),
+      wakeBot: botName,
+      wakeSaved: Boolean(lookupWake(secrets, botName, mod.id)?.url),
       notice: state.notice,
       summary: latest?.summary ?? "",
       url: watch?.url ?? "",
@@ -412,12 +455,43 @@ export class ScanEngine {
       keyword: watch?.keyword ?? "",
     };
   }
+
+  private spend(now: Date): XaiSpend {
+    const month = monthKey(now);
+    if (this.xaiSpend?.month === month) return this.xaiSpend;
+    const disk = readStatus(this.deps.root)?.xai;
+    this.xaiSpend = disk && disk.month === month ? { month, tokens_in: disk.tokens_in || 0, tokens_out: disk.tokens_out || 0, cost_usd: disk.cost_usd || 0 } : freshSpend(month);
+    return this.xaiSpend;
+  }
+
+  private async judgeFame(events: EventDraft[], now: Date, config: ScanConfig, secrets: ScanSecrets): Promise<EventDraft[]> {
+    const important = events.filter((event) => event.important);
+    if (!important.length) return events;
+    const key = (await this.deps.xaiKey()) || secrets.xaiKey;
+    const spent = this.spend(now);
+    const chat = await xaiChat({
+      apiKey: key,
+      system: "Reply with yes or no only. Are these newly reported deaths of people who are widely known in the United States?",
+      user: important.map((event) => event.title).join("\n"),
+      fetchImpl: this.deps.fetchImpl,
+      spentUsd: spent.cost_usd,
+      capUsd: config.xaiCapUsd,
+    });
+    if (chat.tokensIn || chat.tokensOut) this.xaiSpend = addSpend(spent, chat.tokensIn, chat.tokensOut);
+    if (chat.skipped || !chat.text) return events;
+    const famous = /^yes\b/i.test(chat.text.trim());
+    if (famous) return events;
+    return events.map((event) => (event.important ? { ...event, important: false, reason: "Not flagged as US-famous" } : event));
+  }
 }
 
 function phaseFor(mod: ScanModule, config: ScanConfig, secrets: ScanSecrets, lastError: string | null, lastOk: string | null): ScanSourceView["phase"] {
   if (!moduleEnabled(mod, config)) return "disabled";
   if (mod.kind === "ebay") return ebayConfigured(secrets) ? "stub" : "not_configured";
   if (mod.kind === "etsy" && (!etsyConfigured(secrets) || !config.etsy.shops.some((shop) => shop.enabled && shop.shopId.trim()))) return "not_configured";
+  if (mod.kind === "canvas") return secrets.canvas.token.trim() ? "stub" : "not_configured";
+  if (mod.kind === "imap") return secrets.imap.user.trim() && secrets.imap.password.trim() ? "stub" : "not_configured";
+  if (mod.kind === "shopify") return "not_configured";
   if (mod.kind === "http") {
     const watch = config.watches.find((item) => item.id === mod.id.slice("http:".length));
     if (!watch?.url.trim()) return "not_configured";
@@ -425,6 +499,22 @@ function phaseFor(mod: ScanModule, config: ScanConfig, secrets: ScanSecrets, las
   if (lastError) return "error";
   if (lastOk) return "ok";
   return "idle";
+}
+
+function lookupWake(secrets: ScanSecrets, bot: string, scanId: string): { url: string; bearer: string } | null {
+  const slug = botSlug(bot);
+  return (slug && secrets.wakes[slug]) || secrets.wakes[scanId] || null;
+}
+
+function wakeTargets(scanId: string, bot: string, shopWakes: { bot: string; shop: string }[], secrets: ScanSecrets): { url: string; bearer: string; bot: string; shop?: string }[] {
+  const targets: { url: string; bearer: string; bot: string; shop?: string }[] = [];
+  const primary = lookupWake(secrets, bot, scanId);
+  if (primary?.url && primary.bearer) targets.push({ url: primary.url, bearer: primary.bearer, bot: bot || scanId });
+  for (const extra of shopWakes) {
+    const saved = lookupWake(secrets, extra.bot, "");
+    if (saved?.url && saved.bearer) targets.push({ url: saved.url, bearer: saved.bearer, bot: extra.bot, shop: extra.shop });
+  }
+  return targets;
 }
 
 function httpName(config: ScanConfig, id: string): string {

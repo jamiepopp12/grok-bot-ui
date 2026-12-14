@@ -19,6 +19,7 @@ export interface StatusFile {
   updated_at: string;
   engine_version: string;
   sources: Record<string, StatusSource>;
+  xai?: { month: string; tokens_in: number; tokens_out: number; cost_usd: number; cap_usd: number };
 }
 
 export interface LatestFile {

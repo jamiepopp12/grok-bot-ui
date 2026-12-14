@@ -31,7 +31,7 @@ export interface ScanRunResult {
 export interface ScanModule {
   id: string;
   name: string;
-  kind: "etsy" | "publix" | "ebay" | "http";
+  kind: "etsy" | "publix" | "ebay" | "http" | "health" | "weather" | "rates" | "canvas" | "imap" | "shopify";
   schedule(config: ScanConfig): Schedule;
   run(ctx: ScanContext): Promise<ScanRunResult>;
 }

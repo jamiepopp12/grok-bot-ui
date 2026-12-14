@@ -31,7 +31,7 @@ export function createEbayModule(): ScanModule {
           items: [],
           events: [],
           apiCalls: 0,
-          notice: "eBay is not configured. Orders, buyer messages, inquiries, cases, and returns stay idle until API keys are saved.",
+          notice: "eBay is not configured. Orders, messages, and returns stay idle until API keys are saved. Price suggestions and relists stay with Mickey.",
         };
       }
       return {

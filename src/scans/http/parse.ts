@@ -5,6 +5,35 @@ export interface FeedEntry {
   title: string;
 }
 
+export function parseJsonItems(body: string): FeedEntry[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return [];
+  }
+  const rows = findRows(parsed);
+  const entries: FeedEntry[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as Record<string, unknown>;
+    const title = String(record.Title || record.title || record.name || record.ProductName || "").trim();
+    const id = String(record.RecallID || record.RecallNumber || record.id || record.guid || title).trim();
+    if (!title || !id) continue;
+    entries.push({ id, title });
+  }
+  return entries;
+}
+
+function findRows(node: unknown): unknown[] {
+  if (Array.isArray(node)) return node;
+  if (!node || typeof node !== "object") return [];
+  for (const value of Object.values(node)) {
+    if (Array.isArray(value) && value.some((row) => row && typeof row === "object")) return value;
+  }
+  return [];
+}
+
 export function looksLikeFeed(body: string): boolean {
   const head = body.slice(0, 500).toLowerCase();
   return head.includes("<rss") || head.includes("<feed") || head.includes("<rdf:rdf");

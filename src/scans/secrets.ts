@@ -11,6 +11,8 @@ export interface ScanSecrets {
   ebay: { clientId: string; clientSecret: string; refreshToken: string };
   xaiKey: string;
   wakes: Record<string, { url: string; bearer: string }>;
+  canvas: { token: string };
+  imap: { user: string; password: string };
 }
 
 export function emptySecrets(): ScanSecrets {
@@ -19,6 +21,8 @@ export function emptySecrets(): ScanSecrets {
     ebay: { clientId: "", clientSecret: "", refreshToken: "" },
     xaiKey: "",
     wakes: {},
+    canvas: { token: "" },
+    imap: { user: "", password: "" },
   };
 }
 
@@ -39,5 +43,7 @@ export function loadScanSecrets(raw: unknown): ScanSecrets {
     ebay: { ...base.ebay, ...(record.ebay ?? {}) },
     xaiKey: typeof record.xaiKey === "string" ? record.xaiKey : "",
     wakes: record.wakes && typeof record.wakes === "object" ? record.wakes : {},
+    canvas: { token: record.canvas?.token ?? "" },
+    imap: { user: record.imap?.user ?? "", password: record.imap?.password ?? "" },
   };
 }

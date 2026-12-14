@@ -3,7 +3,7 @@ import { redactSecrets } from "../core/errors";
 const SECRET_KEY = /token|secret|keystring|authorization|bearer|password|api[_-]?key|webhook|shared/i;
 
 function isSecretKey(key: string): boolean {
-  if (/expires|event_id|detected_at|http_status/i.test(key)) return false;
+  if (/expires|event_id|detected_at|http_status|tokens_in|tokens_out|cost_usd|cap_usd/i.test(key)) return false;
   return SECRET_KEY.test(key);
 }
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T/;

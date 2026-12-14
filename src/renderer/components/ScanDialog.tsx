@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ScanConfig, ScanSnapshot, ScanSourceView } from "../../core/scan-types";
+import { botSlug } from "../../scans/presets";
 import { getBridge } from "../bridge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
@@ -67,8 +68,20 @@ export function ScanDialog({ open, onOpenChange }: { open: boolean; onOpenChange
               </div>
               <SummaryKey saved={snapshot.xaiSaved} onNote={setNote} onSaved={() => void reload()} />
             </section>
-            <div className="space-y-2">
-              {snapshot.sources.map((row) => (
+            <div className="space-y-4">
+              <label className="block space-y-2">
+                <span className="text-sm text-[#f4f7fb]">Monthly xAI cap (USD)</span>
+                <Input className="field" inputMode="decimal" defaultValue={String(snapshot.xaiCapUsd)} aria-label="Monthly xAI cap" onBlur={(event) => {
+                  const cap = Number(event.target.value);
+                  if (!Number.isFinite(cap)) return;
+                  void save({ ...configFrom(snapshot), xaiCapUsd: Math.min(100, Math.max(0, cap)) }, "Cap saved.");
+                }} />
+                <p className="setting-hint">This month: {snapshot.xaiUsage.tokensIn + snapshot.xaiUsage.tokensOut} tokens, ${snapshot.xaiUsage.costUsd.toFixed(4)}. grok-4.3. Calls stop at the cap.</p>
+              </label>
+              {groupSources(snapshot.sources).map((group) => (
+                <section key={group.bot} className="space-y-2">
+                  <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">{group.bot}</p>
+                  {group.rows.map((row) => (
                 <button key={row.id} type="button" className={`scan-row${row.id === selected ? " is-selected" : ""}`} data-testid={`scan-row-${row.id}`} onClick={() => setSelected(row.id)}>
                   <span>
                     <strong>{row.name}</strong>
@@ -80,7 +93,17 @@ export function ScanDialog({ open, onOpenChange }: { open: boolean; onOpenChange
                     Last {stamp(row.lastRunAt)} · Next {stamp(row.nextRunAt)}
                   </span>
                 </button>
+                  ))}
+                </section>
               ))}
+              {snapshot.stays.length ? (
+                <section className="space-y-2">
+                  <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Stays with the bot</p>
+                  {snapshot.stays.map((row) => (
+                    <p key={`${row.bot}-${row.name}`} className="setting-hint"><span className="text-[#f4f7fb]">{row.bot}: {row.name}.</span> {row.reason}</p>
+                  ))}
+                </section>
+              ) : null}
             </div>
             {source ? <SourceEditor source={source} snapshot={snapshot} busy={busy} onSave={save} onNote={setNote} onBusy={setBusy} onReload={() => void reload()} /> : null}
             <AddWatch snapshot={snapshot} onSave={save} />
@@ -144,18 +167,33 @@ function SourceEditor({
             if (source.kind === "etsy") config.etsy.enabled = checked;
             if (source.kind === "publix") config.publix.enabled = checked;
             if (source.kind === "ebay") config.ebay.enabled = checked;
-            if (source.kind === "http") {
-              const watch = config.watches.find((row) => row.id === source.id.slice(5));
+            if (source.watchId) {
+              const watch = config.watches.find((row) => row.id === source.watchId);
               if (watch) watch.enabled = checked;
             }
             void onSave(config);
           }}
         />
       </div>
+      {source.xaiMode !== "off" ? (
+        <div className="setting-row">
+          <div>
+            <p className="text-sm text-[#f4f7fb]">xAI on this scan</p>
+            <p className="setting-hint">{source.xaiMode === "us-famous" ? "grok-4.3 decides whether a new obituary is widely known in the US. Off wakes on every new item." : "grok-4.3 writes a short summary. Off leaves the file and the wake as they are."}</p>
+          </div>
+          <Switch checked={source.xai} aria-label={`xAI for ${source.name}`} onCheckedChange={(checked) => {
+            const next = configFrom(snapshot);
+            const watch = next.watches.find((row) => row.id === source.watchId);
+            if (watch) watch.xai = checked;
+            void onSave(next);
+          }} />
+        </div>
+      ) : null}
       {source.summary ? <p className="setting-hint">{source.summary}</p> : null}
+      {source.cron || source.crons.length ? <p className="setting-hint">Schedule {source.cron || source.crons.join(" and ")} America/New_York.</p> : null}
       {source.kind === "publix" ? (
         <PublixFields source={source} thursday={thursday} saturday={saturday} setThursday={setThursday} setSaturday={setSaturday} config={config} onSave={onSave} />
-      ) : (
+      ) : source.cron || source.crons.length ? null : (
         <div className="space-y-2">
           <Label htmlFor={`every-${source.id}`}>Minutes between checks</Label>
           <Input id={`every-${source.id}`} className="field" inputMode="numeric" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
@@ -173,8 +211,8 @@ function SourceEditor({
               config.publix.thursday = thursday || "08:00";
               config.publix.saturday = saturday || "08:00";
             }
-            if (source.kind === "http") {
-              const watch = config.watches.find((row) => row.id === source.id.slice(5));
+            if (source.watchId) {
+              const watch = config.watches.find((row) => row.id === source.watchId);
               if (watch) watch.everyMinutes = every;
             }
             void onSave(config);
@@ -200,6 +238,7 @@ function SourceEditor({
       </div>
       {source.kind === "etsy" ? <EtsyFields source={source} config={config} saved={snapshot.etsy} onSave={onSave} onNote={onNote} onReload={onReload} /> : null}
       {source.kind === "ebay" ? <EbayFields onNote={onNote} onReload={onReload} saved={snapshot.ebay} /> : null}
+      {source.kind === "canvas" || source.kind === "imap" ? <StubSecrets kind={source.kind} snapshot={snapshot} onNote={onNote} onReload={onReload} /> : null}
       {source.kind === "http" ? <HttpFields source={source} config={config} onSave={onSave} /> : null}
       <div className="space-y-2">
         <Label htmlFor={`wake-bot-${source.id}`}>Wake bot name</Label>
@@ -221,7 +260,7 @@ function SourceEditor({
                 if (watch) watch.wakeBot = wakeBot;
               }
               void onSave(config, "Wake name saved.");
-              void bridge.scansSaveSecrets({ kind: "wake", source: source.id, url: wakeUrl, bearer: wakeBearer }).then((result) => {
+              void bridge.scansSaveSecrets({ kind: "wake", source: botSlug(wakeBot) || source.id, url: wakeUrl, bearer: wakeBearer }).then((result) => {
                 onNote(result.message);
                 setWakeUrl("");
                 setWakeBearer("");
@@ -231,7 +270,7 @@ function SourceEditor({
           >
             Save wake target
           </Button>
-          <Button type="button" variant="quiet" onClick={() => void bridge.scansSaveSecrets({ kind: "wake", source: source.id, clear: true }).then((result) => { onNote(result.message); onReload(); })}>
+          <Button type="button" variant="quiet" onClick={() => void bridge.scansSaveSecrets({ kind: "wake", source: botSlug(source.wakeBot) || source.id, clear: true }).then((result) => { onNote(result.message); onReload(); })}>
             Clear wake secret
           </Button>
         </div>
@@ -474,7 +513,7 @@ function AddWatch({ snapshot, onSave }: { snapshot: ScanSnapshot; onSave: (confi
         data-testid="add-watch"
         onClick={() => {
           const config = configFrom(snapshot);
-          config.watches.push({ id: `w${Date.now().toString(36)}`, name: name.trim() || "Web watch", url: url.trim(), jsonPath: "", keyword: "", everyMinutes: 30, enabled: true, wakeBot: "" });
+          config.watches.push({ id: `w${Date.now().toString(36)}`, name: name.trim() || "Web watch", bot: "Web", url: url.trim(), jsonPath: "", keyword: "", everyMinutes: 30, enabled: true, wakeBot: "", cron: "", crons: [], xai: false, xaiMode: "off", module: "http" });
           setName("");
           setUrl("");
           void onSave(config, "Watch added.");
@@ -483,6 +522,31 @@ function AddWatch({ snapshot, onSave }: { snapshot: ScanSnapshot; onSave: (confi
         Add watch
       </Button>
     </section>
+  );
+}
+
+function StubSecrets({ kind, snapshot, onNote, onReload }: { kind: "canvas" | "imap"; snapshot: ScanSnapshot; onNote: (note: string) => void; onReload: () => void }) {
+  const bridge = getBridge();
+  const [token, setToken] = useState("");
+  const [user, setUser] = useState("");
+  const [password, setPassword] = useState("");
+  if (kind === "canvas") {
+    return (
+      <div className="space-y-2">
+        <Label htmlFor="canvas-token">Canvas read-only token</Label>
+        <Input id="canvas-token" className="field" type="password" autoComplete="new-password" value={token} placeholder={snapshot.canvasSaved ? "Saved on this PC" : "Not saved yet"} onChange={(event) => setToken(event.target.value)} />
+        <Button type="button" variant="ghost" onClick={() => void bridge.scansSaveSecrets({ kind: "canvas", token }).then((result) => { onNote(result.message); setToken(""); onReload(); })}>Save Canvas token</Button>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="imap-user">Mailbox</Label>
+      <Input id="imap-user" className="field" value={user} placeholder={snapshot.imapSaved ? "Saved on this PC" : "Not saved yet"} onChange={(event) => setUser(event.target.value)} />
+      <Label htmlFor="imap-password">App password</Label>
+      <Input id="imap-password" className="field" type="password" autoComplete="new-password" value={password} placeholder={snapshot.imapSaved ? "Saved on this PC" : "Not saved yet"} onChange={(event) => setPassword(event.target.value)} />
+      <Button type="button" variant="ghost" onClick={() => void bridge.scansSaveSecrets({ kind: "imap", user, password }).then((result) => { onNote(result.message); setUser(""); setPassword(""); onReload(); })}>Save mailbox</Button>
+    </div>
   );
 }
 
@@ -541,17 +605,30 @@ function ItemList({ source }: { source: ScanSourceView }) {
   );
 }
 
+function groupSources(sources: ScanSourceView[]): { bot: string; rows: ScanSourceView[] }[] {
+  const groups: { bot: string; rows: ScanSourceView[] }[] = [];
+  for (const source of sources) {
+    const bot = source.bot || "Scans";
+    const group = groups.find((row) => row.bot === bot);
+    if (group) group.rows.push(source);
+    else groups.push({ bot, rows: [source] });
+  }
+  return groups;
+}
+
 function configFrom(snapshot: ScanSnapshot): ScanConfig {
   const etsy = snapshot.sources.find((source) => source.kind === "etsy");
   const publix = snapshot.sources.find((source) => source.kind === "publix");
   const ebay = snapshot.sources.find((source) => source.kind === "ebay");
   return {
     summaries: snapshot.summaries,
+    xaiCapUsd: snapshot.xaiCapUsd,
     etsy: {
       enabled: etsy?.enabled ?? true,
       everyMinutes: etsy?.everyMinutes ?? 10,
-      wakeBot: etsy?.wakeBot ?? "",
+      wakeBot: etsy?.wakeBot ?? "Betsy",
       shops: etsy?.shops ?? [],
+      shopWakes: [{ bot: "Popp Custom Creations", shop: "Popp Custom Creations" }],
     },
     publix: {
       enabled: publix?.enabled ?? true,
@@ -564,16 +641,22 @@ function configFrom(snapshot: ScanSnapshot): ScanConfig {
     },
     ebay: { enabled: ebay?.enabled ?? false, everyMinutes: ebay?.everyMinutes ?? 15, wakeBot: ebay?.wakeBot ?? "" },
     watches: snapshot.sources
-      .filter((source) => source.kind === "http")
+      .filter((source) => source.watchId)
       .map((source) => ({
-        id: source.id.slice(5),
+        id: source.watchId,
         name: source.name,
+        bot: source.bot,
         url: source.url,
         jsonPath: source.jsonPath,
         keyword: source.keyword,
-        everyMinutes: source.everyMinutes ?? 30,
+        everyMinutes: source.everyMinutes ?? 60,
         enabled: source.enabled,
         wakeBot: source.wakeBot,
+        cron: source.cron,
+        crons: source.crons,
+        xai: source.xai,
+        xaiMode: source.xaiMode,
+        module: source.module || "http",
       })),
   };
 }

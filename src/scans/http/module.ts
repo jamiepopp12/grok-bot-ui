@@ -3,7 +3,8 @@ import type { EventDraft } from "../dedupe";
 import type { ScanContext, ScanModule, ScanRunResult } from "../module";
 import { redactText } from "../redact";
 import { formatEtIso } from "../time";
-import { digest, looksLikeFeed, parseFeed, readJsonPath } from "./parse";
+import { APP_USER_AGENT, matchesKeyword, scheduleFromWatch } from "../presets";
+import { digest, looksLikeFeed, parseFeed, parseJsonItems, readJsonPath } from "./parse";
 
 export function createHttpModule(watchId: string): ScanModule {
   return {
@@ -11,8 +12,7 @@ export function createHttpModule(watchId: string): ScanModule {
     name: "Web watch",
     kind: "http",
     schedule(config: ScanConfig) {
-      const watch = config.watches.find((row) => row.id === watchId);
-      return { kind: "interval", everyMs: (watch?.everyMinutes ?? 30) * 60_000, expressions: [] };
+      return scheduleFromWatch(config.watches.find((row) => row.id === watchId));
     },
     async run(ctx: ScanContext): Promise<ScanRunResult> {
       const watch = ctx.config.watches.find((row) => row.id === watchId);
@@ -22,7 +22,7 @@ export function createHttpModule(watchId: string): ScanModule {
       }
       let response: Response;
       try {
-        response = await ctx.fetch(watch.url, { headers: { accept: "application/json, application/rss+xml, application/atom+xml, text/plain, */*" }, signal: AbortSignal.timeout(20_000) });
+        response = await ctx.fetch(watch.url, { headers: { accept: "application/json, application/rss+xml, application/atom+xml, text/plain, */*", "user-agent": APP_USER_AGENT }, signal: AbortSignal.timeout(20_000) });
       } catch (error) {
         const message = error instanceof Error ? error.message : "Request failed";
         return { ok: false, items: [], events: [], error: redactText(message, [watch.url]).slice(0, 180), apiCalls: 1 };
@@ -31,8 +31,9 @@ export function createHttpModule(watchId: string): ScanModule {
       const body = await response.text();
       const at = formatEtIso(ctx.now);
       const ready = ctx.state.cursor.ready === true;
-      if (looksLikeFeed(body) && !watch.jsonPath.trim()) {
-        const entries = parseFeed(body);
+      const jsonItems = !watch.jsonPath.trim() && !looksLikeFeed(body) ? parseJsonItems(body) : [];
+      if ((looksLikeFeed(body) || jsonItems.length) && !watch.jsonPath.trim()) {
+        const entries = looksLikeFeed(body) ? parseFeed(body) : jsonItems;
         const seen = new Set(ctx.state.seenIds);
         const items: ScanItem[] = entries.slice(0, 20).map((entry) => ({
           id: entry.id,
@@ -45,10 +46,18 @@ export function createHttpModule(watchId: string): ScanModule {
         const events: EventDraft[] = [];
         const seenAdd: string[] = [];
         for (const entry of entries) {
-          const event: EventDraft = { id: entry.id, source: `http:${watchId}`, shop: "", type: "feed", title: entry.title, important: true, reason: "New feed item" };
           const key = `http:${watchId}:feed:${entry.id}`;
-          if (!ready) seenAdd.push(key);
-          else if (!seen.has(key)) events.push(event);
+          const matched = matchesKeyword(entry.title, watch.keyword);
+          if (!ready) {
+            seenAdd.push(key);
+            continue;
+          }
+          if (seen.has(key)) continue;
+          if (watch.keyword.trim() && !matched) {
+            seenAdd.push(key);
+            continue;
+          }
+          events.push({ id: entry.id, source: `http:${watchId}`, shop: "", type: "feed", title: entry.title, important: true, reason: watch.keyword.trim() ? "Keyword match" : "New feed item" });
         }
         for (const event of events) {
           const item = items.find((row) => row.id === event.id);

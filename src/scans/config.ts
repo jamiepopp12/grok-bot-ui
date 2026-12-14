@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ScanConfig } from "../core/scan-types";
+import { builtinWatches, ETSY_SHOP_IDS } from "./presets";
 
 export const DEFAULT_FAVORITES = [
   "coffee",
@@ -31,12 +32,18 @@ const shopSchema = z.object({
 const watchSchema = z.object({
   id: z.string().min(1),
   name: z.string().default("Web watch"),
+  bot: z.string().default(""),
   url: z.string().default(""),
   jsonPath: z.string().default(""),
   keyword: z.string().default(""),
   everyMinutes: z.number().int().min(1).max(1440).default(30),
   enabled: z.boolean().default(true),
   wakeBot: z.string().default(""),
+  cron: z.string().default(""),
+  crons: z.array(z.string()).default([]),
+  xai: z.boolean().default(false),
+  xaiMode: z.enum(["off", "summary", "us-famous"]).default("off"),
+  module: z.enum(["http", "health", "weather", "rates", "canvas", "imap", "shopify"]).default("http"),
 });
 
 const configSchema = z.object({
@@ -45,10 +52,11 @@ const configSchema = z.object({
     .object({
       enabled: z.boolean().default(true),
       everyMinutes: z.number().int().min(1).max(1440).default(10),
-      wakeBot: z.string().default(""),
+      wakeBot: z.string().default("Betsy"),
       shops: z.array(shopSchema).default(DEFAULT_SHOPS),
+      shopWakes: z.array(z.object({ bot: z.string(), shop: z.string() })).default([{ bot: "Popp Custom Creations", shop: "Popp Custom Creations" }]),
     })
-    .default({ enabled: true, everyMinutes: 10, wakeBot: "", shops: DEFAULT_SHOPS }),
+    .default({ enabled: true, everyMinutes: 10, wakeBot: "Betsy", shops: DEFAULT_SHOPS, shopWakes: [{ bot: "Popp Custom Creations", shop: "Popp Custom Creations" }] }),
   publix: z
     .object({
       enabled: z.boolean().default(true),
@@ -57,7 +65,7 @@ const configSchema = z.object({
       saturdayRecheck: z.boolean().default(true),
       postalCodes: z.array(z.string()).default(["34747", "33896"]),
       favorites: z.array(z.string()).default(DEFAULT_FAVORITES),
-      wakeBot: z.string().default(""),
+      wakeBot: z.string().default("BOGO"),
     })
     .default({
       enabled: true,
@@ -66,20 +74,21 @@ const configSchema = z.object({
       saturdayRecheck: true,
       postalCodes: ["34747", "33896"],
       favorites: DEFAULT_FAVORITES,
-      wakeBot: "",
+      wakeBot: "BOGO",
     }),
   ebay: z
     .object({
       enabled: z.boolean().default(false),
       everyMinutes: z.number().int().min(1).max(1440).default(15),
-      wakeBot: z.string().default(""),
+      wakeBot: z.string().default("Mickey"),
     })
-    .default({ enabled: false, everyMinutes: 15, wakeBot: "" }),
+    .default({ enabled: false, everyMinutes: 15, wakeBot: "Mickey" }),
   watches: z.array(watchSchema).default([]),
+  xaiCapUsd: z.number().min(0).max(100).default(1),
 });
 
 export function defaultScanConfig(): ScanConfig {
-  return configSchema.parse({});
+  return parseScanConfig({});
 }
 
 export function parseScanConfig(raw: unknown): ScanConfig {
@@ -87,9 +96,20 @@ export function parseScanConfig(raw: unknown): ScanConfig {
   if (!parsed.success) return defaultScanConfig();
   const config = parsed.data;
   config.etsy.shops = (config.etsy.shops.length ? config.etsy.shops : DEFAULT_SHOPS).map((shop) => ({ ...shop }));
+  config.etsy.shopWakes = (config.etsy.shopWakes.length ? config.etsy.shopWakes : [{ bot: "Popp Custom Creations", shop: "Popp Custom Creations" }]).map((row) => ({ ...row }));
+  for (const shop of config.etsy.shops) {
+    if (!shop.shopId.trim()) shop.shopId = ETSY_SHOP_IDS[shop.name as keyof typeof ETSY_SHOP_IDS] ?? "";
+  }
+  if (!config.etsy.wakeBot.trim()) config.etsy.wakeBot = "Betsy";
+  if (!config.publix.wakeBot.trim()) config.publix.wakeBot = "BOGO";
+  if (!config.ebay.wakeBot.trim()) config.ebay.wakeBot = "Mickey";
   config.publix.postalCodes = [...(config.publix.postalCodes.length ? config.publix.postalCodes : ["34747", "33896"])];
   config.publix.favorites = [...(config.publix.favorites.length ? config.publix.favorites : DEFAULT_FAVORITES)];
-  config.watches = config.watches.map((watch) => ({ ...watch }));
+  const seen = new Set(config.watches.map((row) => row.id));
+  config.watches = [
+    ...config.watches.map((row) => ({ ...row, crons: [...(row.crons ?? [])] })),
+    ...builtinWatches().filter((row) => !seen.has(row.id)).map((row) => ({ ...row, crons: [...row.crons] })),
+  ];
   return config;
 }
 
