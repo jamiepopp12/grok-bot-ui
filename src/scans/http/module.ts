@@ -1,0 +1,84 @@
+import type { ScanConfig, ScanItem } from "../../core/scan-types";
+import type { EventDraft } from "../dedupe";
+import type { ScanContext, ScanModule, ScanRunResult } from "../module";
+import { redactText } from "../redact";
+import { formatEtIso } from "../time";
+import { digest, looksLikeFeed, parseFeed, readJsonPath } from "./parse";
+
+export function createHttpModule(watchId: string): ScanModule {
+  return {
+    id: `http:${watchId}`,
+    name: "Web watch",
+    kind: "http",
+    schedule(config: ScanConfig) {
+      const watch = config.watches.find((row) => row.id === watchId);
+      return { kind: "interval", everyMs: (watch?.everyMinutes ?? 30) * 60_000, expressions: [] };
+    },
+    async run(ctx: ScanContext): Promise<ScanRunResult> {
+      const watch = ctx.config.watches.find((row) => row.id === watchId);
+      const name = watch?.name?.trim() || "Web watch";
+      if (!watch?.url.trim()) {
+        return { ok: true, skipped: "not_configured", items: [], events: [], notice: "Add a URL.", apiCalls: 0 };
+      }
+      let response: Response;
+      try {
+        response = await ctx.fetch(watch.url, { headers: { accept: "application/json, application/rss+xml, application/atom+xml, text/plain, */*" }, signal: AbortSignal.timeout(20_000) });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Request failed";
+        return { ok: false, items: [], events: [], error: redactText(message, [watch.url]).slice(0, 180), apiCalls: 1 };
+      }
+      if (!response.ok) return { ok: false, items: [], events: [], error: `Watch returned ${response.status}`, apiCalls: 1 };
+      const body = await response.text();
+      const at = formatEtIso(ctx.now);
+      const ready = ctx.state.cursor.ready === true;
+      if (looksLikeFeed(body) && !watch.jsonPath.trim()) {
+        const entries = parseFeed(body);
+        const seen = new Set(ctx.state.seenIds);
+        const items: ScanItem[] = entries.slice(0, 20).map((entry) => ({
+          id: entry.id,
+          type: "feed",
+          title: entry.title,
+          at,
+          important: false,
+          reason: "Feed item",
+        }));
+        const events: EventDraft[] = [];
+        const seenAdd: string[] = [];
+        for (const entry of entries) {
+          const event: EventDraft = { id: entry.id, source: `http:${watchId}`, shop: "", type: "feed", title: entry.title, important: true, reason: "New feed item" };
+          const key = `http:${watchId}:feed:${entry.id}`;
+          if (!ready) seenAdd.push(key);
+          else if (!seen.has(key)) events.push(event);
+        }
+        for (const event of events) {
+          const item = items.find((row) => row.id === event.id);
+          if (item) {
+            item.important = true;
+            item.reason = "New feed item";
+          }
+        }
+        return { ok: true, items, events, seenAdd, apiCalls: 1, cursor: { ready: true }, notice: ready ? "" : "Baseline saved. Later changes alert." };
+      }
+
+      let watched: unknown = body.slice(0, 20_000);
+      if (watch.jsonPath.trim()) {
+        try {
+          watched = readJsonPath(JSON.parse(body), watch.jsonPath);
+        } catch {
+          return { ok: false, items: [], events: [], error: "The page was not JSON.", apiCalls: 1 };
+        }
+      } else if (watch.keyword.trim()) {
+        watched = body.toLowerCase().includes(watch.keyword.trim().toLowerCase());
+      }
+      const next = digest(watched);
+      const previous = typeof ctx.state.cursor.digest === "string" ? ctx.state.cursor.digest : "";
+      const changed = ready && previous !== next;
+      const keyword = watch.keyword.trim();
+      const title = name;
+      const reason = !ready ? "Baseline saved. Later changes alert." : changed ? (keyword ? `Keyword “${keyword}” changed` : "Watched value changed") : "No change";
+      const item: ScanItem = { id: watchId, type: "watch", title, at, important: changed, reason };
+      const events: EventDraft[] = changed ? [{ id: `${watchId}:${next.slice(0, 12)}`, source: `http:${watchId}`, shop: "", type: "watch", title, important: true, reason }] : [];
+      return { ok: true, items: [item], events, apiCalls: 1, cursor: { ready: true, digest: next }, notice: reason };
+    },
+  };
+}

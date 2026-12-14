@@ -1,0 +1,21 @@
+{
+  "count": 2,
+  "results": [
+    {
+      "listing_id": 42,
+      "transaction_id": 9101,
+      "buyer_user_id": 88,
+      "rating": 2,
+      "review": "The color was off.",
+      "created_timestamp": 1797264000
+    },
+    {
+      "listing_id": 43,
+      "transaction_id": 9102,
+      "buyer_user_id": 89,
+      "rating": 5,
+      "review": "Beautiful.",
+      "created_timestamp": 1797264000
+    }
+  ]
+}

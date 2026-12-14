@@ -17,6 +17,7 @@ import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
+import { ScanDialog } from "./ScanDialog";
 import { StatusPill } from "./StatusPill";
 import { SettingsDialog } from "./SettingsDialog";
 
@@ -32,6 +33,7 @@ export function SecretaryOverlay({
   const bridge = getBridge();
   const desk = useSecretary(settings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scansOpen, setScansOpen] = useState(false);
   const [focusKey, setFocusKey] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextAt, setContextAt] = useState<{ x: number; y: number } | null>(null);
@@ -236,6 +238,10 @@ export function SecretaryOverlay({
       setAboutOpen(true);
       setMenuOpen(false);
     };
+    const openScans = () => {
+      setScansOpen(true);
+      setMenuOpen(false);
+    };
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "s") {
         event.preventDefault();
@@ -248,6 +254,7 @@ export function SecretaryOverlay({
       bridge.onTrayKey(openKey),
       bridge.onTrayEmotes(openEmotes),
       bridge.onTrayAbout(openAbout),
+      bridge.onTrayScans(openScans),
       bridge.onTrayPatch((partial) => onSettings({ ...settingsRef.current, ...partial })),
     ];
     return () => {
@@ -394,6 +401,10 @@ export function SecretaryOverlay({
                     setAboutOpen(true);
                     setMenuOpen(false);
                   }}
+                  onScans={() => {
+                    setScansOpen(true);
+                    setMenuOpen(false);
+                  }}
                   onPatch={(partial) => void patch(partial)}
                   onQuit={() => void bridge.quit()}
                 />
@@ -418,6 +429,10 @@ export function SecretaryOverlay({
                     }}
                     onAbout={() => {
                       setAboutOpen(true);
+                      setContextAt(null);
+                    }}
+                    onScans={() => {
+                      setScansOpen(true);
                       setContextAt(null);
                     }}
                     onPatch={(partial) => {
@@ -445,7 +460,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.3.8"}</p>
+                  <p>Version {version || "2.4.0"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close
@@ -456,6 +471,7 @@ export function SecretaryOverlay({
             document.body,
           )
         : null}
+      <ScanDialog open={scansOpen} onOpenChange={setScansOpen} />
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={(open) => {
@@ -488,16 +504,21 @@ interface MenuProps {
   onKey: () => void;
   onEmotes: () => void;
   onAbout: () => void;
+  onScans: () => void;
   onPatch: (partial: Partial<Settings>) => void;
   onQuit: () => void;
 }
 
-function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onPatch, onQuit }: MenuProps) {
+function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onScans, onPatch, onQuit }: MenuProps) {
   return (
     <>
       <button type="button" role="menuitem" onClick={onSettings}>
         <MenuIcon name="settings" />
         <span>Settings</span>
+      </button>
+      <button type="button" role="menuitem" data-testid="menu-scans" onClick={onScans}>
+        <MenuIcon name="scans" />
+        <span>Scans</span>
       </button>
       <button type="button" role="menuitem" data-testid="menu-key" onClick={onKey}>
         <MenuIcon name="key" />
@@ -547,7 +568,7 @@ function Switch({ on }: { on: boolean }) {
   );
 }
 
-function MenuIcon({ name }: { name: "settings" | "key" | "emotes" | "pin" | "windows" | "spark" | "about" | "quit" }) {
+function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "pin" | "windows" | "spark" | "about" | "quit" }) {
   const common = {
     width: 16,
     height: 16,
@@ -564,6 +585,14 @@ function MenuIcon({ name }: { name: "settings" | "key" | "emotes" | "pin" | "win
       <svg {...common}>
         <circle cx="12" cy="12" r="3" />
         <path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6" />
+      </svg>
+    );
+  }
+  if (name === "scans") {
+    return (
+      <svg {...common}>
+        <circle cx="11" cy="11" r="6" />
+        <path d="M16 16l4 4M8 11h6M11 8v6" />
       </svg>
     );
   }

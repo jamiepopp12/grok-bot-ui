@@ -1,0 +1,10 @@
+{
+  "_recorded_from": "https://backflipp.wishabi.com/flipp/flyers?locale=en-us&postal_code=34747",
+  "_recorded_at": "2026-12-14",
+  "flyers": [
+    { "id": 100, "merchant": "Kroger", "name": "Weekly Ad", "valid_from": "2026-12-10T00:00:00-05:00", "valid_to": "2026-12-16T23:59:59-05:00" },
+    { "id": 8239061, "merchant": "Publix", "name": "Extra Savings", "valid_from": "2026-12-02T00:00:00-05:00", "valid_to": "2026-12-15T23:59:59-05:00" },
+    { "id": 8256781, "merchant": "Publix", "name": "Weekly Ad", "valid_from": "2026-12-10T00:00:00-05:00", "valid_to": "2026-12-16T23:59:59-05:00" },
+    { "id": 8256708, "merchant": "Publix", "name": "Anuncio Semanal Español", "valid_from": "2026-12-10T00:00:00-05:00", "valid_to": "2026-12-16T23:59:59-05:00" }
+  ]
+}

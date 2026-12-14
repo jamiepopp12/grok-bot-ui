@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type { ScanConfig, ScanSecretPatch } from "../core/scan-types";
 import type { ApiMessage, ReasoningEffort, Settings, TtsPreference, VoiceSettings } from "../core/types";
 
 interface ChatRequest {
@@ -133,6 +134,20 @@ contextBridge.exposeInMainWorld("desk", {
     const listener = (_event: IpcRendererEvent, partial: Partial<Settings>) => onPatch(partial);
     ipcRenderer.on("tray-patch", listener);
     return () => ipcRenderer.removeListener("tray-patch", listener);
+  },
+  scansSnapshot: () => ipcRenderer.invoke("scans:snapshot"),
+  scansSaveConfig: (config: ScanConfig) => ipcRenderer.invoke("scans:config", config),
+  scansSaveSecrets: (patch: ScanSecretPatch) => ipcRenderer.invoke("scans:secrets", patch),
+  scansRun: (id: string) => ipcRenderer.invoke("scans:run", id),
+  onScansUpdated: (onUpdate: () => void) => {
+    const listener = () => onUpdate();
+    ipcRenderer.on("scans-updated", listener);
+    return () => ipcRenderer.removeListener("scans-updated", listener);
+  },
+  onTrayScans: (onOpen: () => void) => {
+    const listener = () => onOpen();
+    ipcRenderer.on("tray-scans", listener);
+    return () => ipcRenderer.removeListener("tray-scans", listener);
   },
   onTransferProbe: (onMessage: (message: { id?: number; kind?: string; text?: string }) => void) => {
     const listener = (_event: IpcRendererEvent, message: { id?: number; kind?: string; text?: string }) => onMessage(message);

@@ -1468,3 +1468,73 @@ html[data-overlay="float"] #root {
   to { opacity: 1; }
 }
 
+.scan-sheet {
+  width: min(920px, calc(100vw - 1.5rem));
+}
+
+.scan-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-radius: 1.2rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  padding: 0.85rem 1rem;
+  color: #f4f7fb;
+  text-align: left;
+}
+
+.scan-row.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.scan-row strong {
+  margin-right: 0.6rem;
+  font-weight: 600;
+}
+
+.scan-meta {
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 0.78rem;
+  text-align: right;
+}
+
+.scan-pill {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 0.1rem 0.5rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.scan-pill.is-ok {
+  color: #b8ffd4;
+}
+
+.scan-pill.is-error {
+  color: #ffc1c1;
+}
+
+.scan-pill.is-not_configured,
+.scan-pill.is-stub,
+.scan-pill.is-disabled {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+@media (max-width: 640px) {
+  .scan-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .scan-meta {
+    text-align: left;
+  }
+}
+

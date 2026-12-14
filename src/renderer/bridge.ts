@@ -7,8 +7,10 @@ import { parseSettings } from "../core/settings";
 import { NEW_BOT_TEMPLATE } from "../core/template";
 import type { PhraseBook } from "../bots/personality";
 import { freshPhraseBook, parsePhraseBook } from "../bots/personality";
+import type { ScanCommandResult, ScanConfig, ScanSecretPatch, ScanSnapshot } from "../core/scan-types";
 import type { ApiMessage, Character, ReasoningEffort, Settings, TtsPreference, VoiceSettings } from "../core/types";
 import { testXaiKey } from "../core/xai";
+import { previewRun, previewSaveConfig, previewSaveSecrets, previewSnapshot, previewSubscribe } from "./scan-preview";
 import leaderJson from "../../public/characters/popp-bot.json";
 
 export interface SpeakResult {
@@ -94,6 +96,12 @@ export interface DeskBridge {
   onTrayAbout(onOpen: () => void): () => void;
   onTrayPatch(onPatch: (partial: Partial<Settings>) => void): () => void;
   onTransferProbe(onMessage: (message: { id?: number; kind?: string; text?: string }) => void): () => void;
+  scansSnapshot(): Promise<ScanSnapshot>;
+  scansSaveConfig(config: ScanConfig): Promise<ScanCommandResult>;
+  scansSaveSecrets(patch: ScanSecretPatch): Promise<ScanCommandResult>;
+  scansRun(id: string): Promise<ScanCommandResult>;
+  onScansUpdated(onUpdate: () => void): () => void;
+  onTrayScans(onOpen: () => void): () => void;
 }
 
 export interface SecretaryPoll {
@@ -362,6 +370,24 @@ const previewBridge: DeskBridge = {
     return () => undefined;
   },
   onTransferProbe() {
+    return () => undefined;
+  },
+  async scansSnapshot() {
+    return previewSnapshot();
+  },
+  async scansSaveConfig(config) {
+    return previewSaveConfig(config);
+  },
+  async scansSaveSecrets(patch) {
+    return previewSaveSecrets(patch);
+  },
+  async scansRun(id) {
+    return previewRun(id);
+  },
+  onScansUpdated(onUpdate) {
+    return previewSubscribe(onUpdate);
+  },
+  onTrayScans() {
     return () => undefined;
   },
 };

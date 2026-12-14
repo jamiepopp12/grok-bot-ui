@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.0
+
+Scans run inside Popp Bot, grouped by bot. Etsy, Publix, health weather, hurricane and rain, obituaries, rates, and the news feeds that can be fetched without a login are on the schedule. Signed-in browser jobs stay listed under “Stays with the bot.” Optional grok-4.3 calls have a per-scan switch and a monthly cap. Results go to `%LOCALAPPDATA%\Grok UI\offload`. A webhook and a desktop notification fire only when a rule marks something important. API keys, tokens, and webhook secrets stay in the Windows secure store.
+
+The CI artifact is `GrokBotUI-Setup-2.4.0`.
+
 ## 2.3.8
 
 The status is one pill: Sleeping, Idle, Connecting with a seconds count, Live only when the call is detected, Transferring to the chosen bot, or Heard for two seconds. A ring around the avatar follows the microphone. Every phase change is written to the desk log.

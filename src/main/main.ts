@@ -35,6 +35,7 @@ import { driveCall, parseActions } from "../secretary/drive";
 import { migrateSilenceDefault } from "../secretary/silence";
 import { createHostPort, UiaHost } from "./uia-host";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
+import { startScanHost, stopScanHost } from "./scan-host";
 
 const vault = new SecretVault();
 const chatJobs = new Map<string, AbortController>();
@@ -530,6 +531,7 @@ function refreshTray(): void {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Settings", click: () => openSettingsFromTray() },
+      { label: "Scans", click: () => reveal("tray-scans") },
       { label: "xAI key", click: () => reveal("tray-key") },
       { label: "Emotes", click: () => reveal("tray-emotes") },
       {
@@ -1475,6 +1477,7 @@ if (gotLock) {
     seedPoppBot();
     registerIpc();
     createWindow();
+    startScanHost(log, () => vault.get("xai"));
     void probeSidecar();
     uiaHost.start();
     try {
@@ -1493,6 +1496,7 @@ app.on("window-all-closed", () => {
   sidecar?.kill();
   uiaHost.stop();
   stopForegroundWatch();
+  stopScanHost();
   app.quit();
 });
 
@@ -1500,4 +1504,5 @@ app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   uiaHost.stop();
   stopForegroundWatch();
+  stopScanHost();
 });
