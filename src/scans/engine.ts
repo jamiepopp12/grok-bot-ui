@@ -12,7 +12,7 @@ import { redactText, secretStrings } from "./redact";
 import { afterFailure, afterSuccess, dueIds, startupPlan, nextTime, type ScanClock } from "./schedule";
 import { ebayConfigured, etsyConfigured, type ScanSecrets } from "./secrets";
 import { summarizeScan, xaiChat } from "./summary";
-import { addSpend, estimateMonthlyAiUsd, freshSpend, monthKey, underCap, type XaiSpend } from "./xai-cost";
+import { addSpend, estimateMonthlyAi, freshSpend, monthKey, underCap, type XaiSpend } from "./xai-cost";
 import {
   appendEvents,
   emptyStatusSource,
@@ -50,6 +50,9 @@ export class ScanEngine {
   private running = new Set<string>();
   private xaiSpend: XaiSpend | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private voiceBusy = false;
+  private draining = false;
+  private drainAgain = false;
   private started = false;
 
   constructor(private readonly deps: EngineDeps) {}
@@ -61,19 +64,50 @@ export class ScanEngine {
     const modules = this.sync(config);
     const status = readStatus(this.deps.root);
     const now = this.deps.now().getTime();
-    const due: ScanModule[] = [];
     for (const mod of modules) {
       const clock = this.clocks.get(mod.id);
       if (!clock) continue;
       const plan = startupPlan(clock, parseIso(status?.sources[mod.id]?.last_run_at ?? null), now);
       clock.nextRunAt = plan.nextRunAt;
-      if (plan.runNow) due.push(mod);
     }
     this.persistClocks(config);
-    for (const mod of due) await this.execute(mod, "startup");
-    await this.flushDigests();
-    this.timer = setInterval(() => void this.tick(), 15_000);
+    await this.drain("startup");
+    this.timer = setInterval(() => void this.drain("schedule"), 15_000);
     this.timer.unref?.();
+  }
+
+  /** Pause automatic scans while a call is being placed, is up, or is moving to another bot. */
+  setVoicePhase(phase: string): void {
+    this.voiceBusy = phase === "waking" || phase === "calling" || phase === "transferring";
+  }
+
+  private async drain(reason: "startup" | "schedule"): Promise<void> {
+    if (this.draining) {
+      this.drainAgain = true;
+      return;
+    }
+    this.draining = true;
+    try {
+      while (!this.voiceBusy) {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (this.voiceBusy) break;
+        const config = this.deps.readConfig();
+        const modules = this.sync(config);
+        const now = this.deps.now().getTime();
+        const id = dueIds([...this.clocks.values()], now)[0];
+        if (!id) break;
+        const mod = modules.find((row) => row.id === id);
+        if (!mod) break;
+        await this.execute(mod, reason);
+      }
+      if (!this.voiceBusy) await this.flushDigests();
+    } finally {
+      this.draining = false;
+      if (this.drainAgain) {
+        this.drainAgain = false;
+        if (!this.voiceBusy) void this.drain("schedule");
+      }
+    }
   }
 
   stop(): void {
@@ -83,14 +117,7 @@ export class ScanEngine {
   }
 
   async tick(): Promise<void> {
-    const config = this.deps.readConfig();
-    const modules = this.sync(config);
-    const now = this.deps.now().getTime();
-    for (const id of dueIds([...this.clocks.values()], now)) {
-      const mod = modules.find((row) => row.id === id);
-      if (mod) await this.execute(mod, "schedule");
-    }
-    await this.flushDigests();
+    await this.drain("schedule");
   }
 
   async runNow(id: string): Promise<ScanCommandResult> {
@@ -207,6 +234,7 @@ export class ScanEngine {
     const secrets = this.deps.readSecrets();
     const status = readStatus(this.deps.root);
     const modules = this.sync(config);
+    const estimate = estimateMonthlyAi(config);
     return {
       engineVersion: packageJson.version,
       updatedAt: status?.updated_at ?? null,
@@ -226,7 +254,8 @@ export class ScanEngine {
       sources: modules.map((mod) => this.sourceView(mod, config, secrets, status)),
       stays: STAYS_WITH_BOT,
       xaiCapUsd: config.xaiCapUsd,
-      xaiEstimateUsd: estimateMonthlyAiUsd(config),
+      xaiEstimateUsd: estimate.expectedUsd,
+      xaiEstimateMaxUsd: estimate.maxUsd,
       xaiUsage: {
         month: status?.xai?.month ?? "",
         tokensIn: status?.xai?.tokens_in ?? 0,

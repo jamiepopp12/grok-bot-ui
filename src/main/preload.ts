@@ -139,6 +139,7 @@ contextBridge.exposeInMainWorld("desk", {
   scansSaveConfig: (config: ScanConfig) => ipcRenderer.invoke("scans:config", config),
   scansSaveSecrets: (patch: ScanSecretPatch) => ipcRenderer.invoke("scans:secrets", patch),
   scansRun: (id: string) => ipcRenderer.invoke("scans:run", id),
+  scansVoicePhase: (phase: string) => ipcRenderer.send("scans:voice-phase", phase),
   onScansUpdated: (onUpdate: () => void) => {
     const listener = () => onUpdate();
     ipcRenderer.on("scans-updated", listener);

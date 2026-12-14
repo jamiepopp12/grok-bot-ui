@@ -1,6 +1,6 @@
 import type { ScanCommandResult, ScanSecretPatch, ScanSnapshot, ScanSourceView } from "../core/scan-types";
 import { defaultScanConfig, parseScanConfig } from "../scans/config";
-import { estimateMonthlyAiUsd } from "../scans/xai-cost";
+import { estimateMonthlyAi } from "../scans/xai-cost";
 import { STAYS_WITH_BOT } from "../scans/presets";
 import { formatEtIso } from "../scans/time";
 
@@ -117,7 +117,8 @@ export function previewSnapshot(): ScanSnapshot {
     xaiSaved: saved.xai,
     stays: STAYS_WITH_BOT,
     xaiCapUsd: config.xaiCapUsd,
-    xaiEstimateUsd: estimateMonthlyAiUsd(config),
+    xaiEstimateUsd: estimateMonthlyAi(config).expectedUsd,
+    xaiEstimateMaxUsd: estimateMonthlyAi(config).maxUsd,
     xaiUsage: { month: "", tokensIn: 0, tokensOut: 0, costUsd: 0 },
     canvasSaved: false,
     imapSaved: false,

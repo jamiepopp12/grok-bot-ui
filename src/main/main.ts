@@ -1477,7 +1477,6 @@ if (gotLock) {
     seedPoppBot();
     registerIpc();
     createWindow();
-    startScanHost(log, () => vault.get("xai"));
     void probeSidecar();
     uiaHost.start();
     try {
@@ -1488,6 +1487,7 @@ if (gotLock) {
     const settings = readSettings();
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.launchAtStartup });
     startTransferProbe();
+    startScanHost(log, () => vault.get("xai"));
     void setupUpdates({ packaged: app.isPackaged, log });
   });
 }

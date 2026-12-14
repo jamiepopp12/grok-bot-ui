@@ -55,7 +55,8 @@ export function ScanDialog({ open, onOpenChange }: { open: boolean; onOpenChange
           <p className="mt-2 text-sm text-[#f4f7fb]" data-testid="scan-spend">
             This month ${snapshot.xaiUsage.costUsd.toFixed(2)} of ${snapshot.xaiCapUsd.toFixed(2)} on grok-4.3
             <span className="setting-hint block">{snapshot.xaiUsage.tokensIn + snapshot.xaiUsage.tokensOut} tokens. Calls stop at the cap.</span>
-            <span className="setting-hint block" data-testid="scan-estimate">About ${snapshot.xaiEstimateUsd.toFixed(2)} / month if every run called grok-4.3 once. Real calls are only for items not seen before.</span>
+            <span className="setting-hint block" data-testid="scan-estimate">About ${snapshot.xaiEstimateUsd.toFixed(2)} / month for new items.</span>
+            <span className="setting-hint block" data-testid="scan-estimate-max">At most ${snapshot.xaiEstimateMaxUsd.toFixed(2)} / month if every run called grok-4.3 once.</span>
           </p>
         ) : null}
         <DialogDescription>Recurring checks run here and write files under Local AppData. A webhook fires only when something important is new.</DialogDescription>

@@ -100,6 +100,7 @@ export interface DeskBridge {
   scansSaveConfig(config: ScanConfig): Promise<ScanCommandResult>;
   scansSaveSecrets(patch: ScanSecretPatch): Promise<ScanCommandResult>;
   scansRun(id: string): Promise<ScanCommandResult>;
+  scansVoicePhase(phase: string): void;
   onScansUpdated(onUpdate: () => void): () => void;
   onTrayScans(onOpen: () => void): () => void;
 }
@@ -383,6 +384,9 @@ const previewBridge: DeskBridge = {
   },
   async scansRun(id) {
     return previewRun(id);
+  },
+  scansVoicePhase() {
+    return;
   },
   onScansUpdated(onUpdate) {
     return previewSubscribe(onUpdate);

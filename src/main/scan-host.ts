@@ -95,6 +95,9 @@ export function startScanHost(log: (line: string) => void, xaiKey: () => Promise
       return { ok: false, message: safeMessage(error) };
     }
   });
+  ipcMain.on("scans:voice-phase", (_event, phase: unknown) => {
+    engine?.setVoicePhase(typeof phase === "string" ? phase : "idle");
+  });
   void engine.start().catch((error) => log(`scan start ${safeMessage(error)}`));
 }
 

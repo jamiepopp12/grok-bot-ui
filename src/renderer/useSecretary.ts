@@ -65,6 +65,7 @@ export function useSecretary(settings: Settings): {
     if (next.phase !== previous) {
       const reason = event.type === "observe" ? `observe:${event.call}` : event.type === "intent" ? `intent:${event.intent.type}` : event.type;
       bridge.deskLog(`phase ${previous}->${next.phase} reason=${reason}`);
+      bridge.scansVoicePhase(next.phase);
     }
     if (event.type === "intent" && (event.intent.type === "transfer" || event.intent.type === "hangup")) {
       const text = event.intent.type === "transfer" ? `transfer to ${event.intent.botName}` : "hang up";

@@ -46,12 +46,36 @@ export function underCap(spent: number, cap: number): boolean {
 export const ESTIMATE_TOKENS_IN = 400;
 export const ESTIMATE_TOKENS_OUT = 60;
 
-export function estimateMonthlyAiUsd(config: ScanConfig): number {
+/** New items a scan is expected to send per day. Faster polling does not multiply this. */
+const EXPECTED_NEW_PER_DAY: Record<string, number> = {
+  "reaper-deadline": 4,
+  "reaper-variety": 2,
+  "apu-snorerx": 0.2,
+  hibbert: 0.1,
+  "burns-brief": 0.4,
+  "burns-alert": 0,
+};
+
+function expectedNewPerDay(watch: ScanConfig["watches"][number]): number {
+  if (watch.id in EXPECTED_NEW_PER_DAY) return EXPECTED_NEW_PER_DAY[watch.id];
+  if (watch.xaiMode === "us-famous") return 3;
+  if (watch.module === "http") return 2;
+  if (watch.module === "rates") return 0.4;
+  if (watch.module === "health" || watch.module === "weather") return 0.1;
+  return 0.2;
+}
+
+export function estimateMonthlyAi(config: ScanConfig): { expectedUsd: number; maxUsd: number } {
   let runs = 0;
+  let items = 0;
   for (const watch of config.watches) {
     if (!watch.enabled || !watch.xai || watch.xaiMode === "off") continue;
     const expressions = [watch.cron, ...watch.crons].filter(Boolean);
     runs += runsPerMonth(expressions, watch.everyMinutes);
+    items += expectedNewPerDay(watch) * 30;
   }
-  return xaiCost(runs * ESTIMATE_TOKENS_IN, runs * ESTIMATE_TOKENS_OUT);
+  return {
+    expectedUsd: xaiCost(items * ESTIMATE_TOKENS_IN, items * ESTIMATE_TOKENS_OUT),
+    maxUsd: xaiCost(runs * ESTIMATE_TOKENS_IN, runs * ESTIMATE_TOKENS_OUT),
+  };
 }

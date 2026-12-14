@@ -112,6 +112,7 @@ export interface ScanSnapshot {
   stays: { bot: string; name: string; reason: string }[];
   xaiCapUsd: number;
   xaiEstimateUsd: number;
+  xaiEstimateMaxUsd: number;
   xaiUsage: { month: string; tokensIn: number; tokensOut: number; costUsd: number };
   canvasSaved: boolean;
   imapSaved: boolean;

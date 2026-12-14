@@ -144,6 +144,47 @@ describe("scan engine", () => {
     expect(Date.parse(second.sources.etsy.next_run_at) - now).toBe(afterFailure({ id: "etsy", enabled: true, schedule: { kind: "interval", everyMs: 600_000, expressions: [] }, nextRunAt: null, failStreak: 1 }, now).nextRunAt! - now);
     engine.stop();
   });
+
+  it("does not fetch while a call is waking, live, or transferring", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "popp-scans-"));
+    const fetches: string[] = [];
+    const held: ScanModule = {
+      id: "etsy",
+      name: "Etsy",
+      kind: "etsy",
+      schedule: () => ({ kind: "interval", everyMs: 60_000, expressions: [] }),
+      async run(ctx) {
+        await ctx.fetch("https://example.test/scan");
+        return { ok: true, items: [], events: [], apiCalls: 1 };
+      },
+    };
+    const engine = new ScanEngine({
+      root,
+      now: () => new Date("2026-12-14T17:00:00.000Z"),
+      readConfig: () => defaultScanConfig(),
+      writeConfig: () => undefined,
+      readSecrets: () => emptySecrets(),
+      writeSecrets: () => undefined,
+      fetchImpl: async (url) => {
+        fetches.push(String(url));
+        return new Response("{}", { status: 200 });
+      },
+      notify: () => undefined,
+      log: () => undefined,
+      xaiKey: async () => null,
+      modules: () => [held],
+    });
+    engine.setVoicePhase("calling");
+    await engine.start();
+    expect(fetches).toEqual([]);
+    engine.setVoicePhase("transferring");
+    await engine.tick();
+    expect(fetches).toEqual([]);
+    engine.setVoicePhase("idle");
+    await engine.tick();
+    expect(fetches).toEqual(["https://example.test/scan"]);
+    engine.stop();
+  });
 });
 
 describe("http watch parser", () => {

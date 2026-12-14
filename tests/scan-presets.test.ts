@@ -3,7 +3,7 @@ import { defaultScanConfig, parseScanConfig } from "../src/scans/config";
 import { matchesKeyword } from "../src/scans/presets";
 import { createCanvasModule } from "../src/scans/stubs";
 import { emptySecrets } from "../src/scans/secrets";
-import { estimateMonthlyAiUsd, xaiCost, underCap } from "../src/scans/xai-cost";
+import { estimateMonthlyAi, xaiCost, underCap } from "../src/scans/xai-cost";
 import { xaiChat } from "../src/scans/summary";
 
 describe("scan presets", () => {
@@ -48,7 +48,9 @@ describe("scan presets", () => {
     expect(xaiCost(0, 1_000_000)).toBe(2.5);
     expect(underCap(1, 1)).toBe(false);
     expect(underCap(0.2, 1)).toBe(true);
-    expect(estimateMonthlyAiUsd(config)).toBeGreaterThan(0);
+    const estimate = estimateMonthlyAi(config);
+    expect(estimate.expectedUsd).toBeGreaterThan(0);
+    expect(estimate.expectedUsd).toBeLessThan(estimate.maxUsd);
   });
 
   it("keeps a custom schedule and replaces a schedule that is still the old default", () => {
