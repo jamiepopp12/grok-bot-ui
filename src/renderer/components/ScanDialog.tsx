@@ -179,7 +179,7 @@ function SourceEditor({
         <div className="setting-row">
           <div>
             <p className="text-sm text-[#f4f7fb]">xAI on this scan</p>
-            <p className="setting-hint">{source.xaiMode === "us-famous" ? "grok-4.3 decides whether a new obituary is widely known in the US. Off wakes on every new item." : "grok-4.3 writes a short summary. Off leaves the file and the wake as they are."}</p>
+            <p className="setting-hint">{source.xaiMode === "us-famous" ? "On by default. grok-4.3 wakes only for a death widely known in the United States. With no key, or once the monthly cap is hit, new obituaries wait for one digest at 7 PM ET." : "With grok-4.3 on, a keyword match can wake this bot. With no key, or once the cap is hit, matches wait for one digest at 7 PM ET."}</p>
           </div>
           <Switch checked={source.xai} aria-label={`xAI for ${source.name}`} onCheckedChange={(checked) => {
             const next = configFrom(snapshot);

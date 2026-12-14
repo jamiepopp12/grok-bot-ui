@@ -17,7 +17,9 @@ describe("scan presets", () => {
     expect(config.etsy.shopWakes[0]).toEqual({ bot: "Popp Custom Creations", shop: "Popp Custom Creations" });
     expect(config.watches.find((row) => row.id === "hibbert")?.cron).toBe("0 7 * * *");
     expect(config.watches.find((row) => row.id === "brockman-rain")?.cron).toBe("0,30 7-21 * * *");
+    expect(config.watches.find((row) => row.id === "reaper-deadline")?.xai).toBe(true);
     expect(config.watches.find((row) => row.id === "reaper-deadline")?.xaiMode).toBe("us-famous");
+    expect(config.watches.find((row) => row.id === "quimby-playbook")?.xai).toBe(false);
     expect(config.watches.some((row) => row.url.includes("tiktok"))).toBe(false);
     expect(config.xaiCapUsd).toBe(1);
   });

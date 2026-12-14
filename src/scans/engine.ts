@@ -3,6 +3,7 @@ import type { ScanCommandResult, ScanConfig, ScanSecretPatch, ScanSnapshot, Scan
 import { notificationBody, postWake } from "./alert";
 import { parseScanConfig } from "./config";
 import { dedupeEvents, eventIdFor, wakeBatch, type EventDraft } from "./dedupe";
+import { digestDue, digestTitle, holdsForDigest, queueDigest, readDigestQueue, type DigestItem } from "./digest";
 import { parseEtsyImport } from "./etsy/import";
 import type { ScanModule } from "./module";
 import { createModules, moduleEnabled, wakeBotName, watchOf } from "./modules";
@@ -11,7 +12,7 @@ import { redactText, secretStrings } from "./redact";
 import { afterFailure, afterSuccess, dueIds, startupPlan, nextTime, type ScanClock } from "./schedule";
 import { ebayConfigured, etsyConfigured, type ScanSecrets } from "./secrets";
 import { summarizeScan, xaiChat } from "./summary";
-import { addSpend, freshSpend, monthKey, type XaiSpend } from "./xai-cost";
+import { addSpend, freshSpend, monthKey, underCap, type XaiSpend } from "./xai-cost";
 import {
   appendEvents,
   emptyStatusSource,
@@ -70,6 +71,7 @@ export class ScanEngine {
     }
     this.persistClocks(config);
     for (const mod of due) await this.execute(mod, "startup");
+    await this.flushDigests();
     this.timer = setInterval(() => void this.tick(), 15_000);
     this.timer.unref?.();
   }
@@ -88,6 +90,7 @@ export class ScanEngine {
       const mod = modules.find((row) => row.id === id);
       if (mod) await this.execute(mod, "schedule");
     }
+    await this.flushDigests();
   }
 
   async runNow(id: string): Promise<ScanCommandResult> {
@@ -269,7 +272,23 @@ export class ScanEngine {
       const seen = new Set(state.seenIds);
       let fresh = dedupeEvents(result.events, seen);
       const watch = watchOf(mod.id, config);
-      if (watch?.xai && watch.xaiMode === "us-famous") fresh = await this.judgeFame(fresh, now, config, secrets);
+      if (holdsForDigest(watch) && watch) {
+        const ready = Boolean(watch.xai) && (await this.aiReady(now, config, secrets));
+        if (watch.xaiMode === "us-famous" && ready) {
+          const judged = await this.judgeFame(fresh, now, config, secrets);
+          if (judged.skipped) {
+            const held = queueDigest(fresh, state.cursor);
+            fresh = held.events;
+            state.cursor = held.cursor;
+          } else {
+            fresh = judged.events;
+          }
+        } else if (!ready) {
+          const held = queueDigest(fresh, state.cursor);
+          fresh = held.events;
+          state.cursor = held.cursor;
+        }
+      }
       const woken = new Set(state.wokenIds);
       const batch = wakeBatch([...state.pendingWakes, ...fresh], woken);
       const bot = wakeBotName(mod, config);
@@ -464,9 +483,15 @@ export class ScanEngine {
     return this.xaiSpend;
   }
 
-  private async judgeFame(events: EventDraft[], now: Date, config: ScanConfig, secrets: ScanSecrets): Promise<EventDraft[]> {
+  private async aiReady(now: Date, config: ScanConfig, secrets: ScanSecrets): Promise<boolean> {
+    const key = ((await this.deps.xaiKey()) || secrets.xaiKey).trim();
+    if (!key) return false;
+    return underCap(this.spend(now).cost_usd, config.xaiCapUsd);
+  }
+
+  private async judgeFame(events: EventDraft[], now: Date, config: ScanConfig, secrets: ScanSecrets): Promise<{ events: EventDraft[]; skipped: boolean }> {
     const important = events.filter((event) => event.important);
-    if (!important.length) return events;
+    if (!important.length) return { events, skipped: false };
     const key = (await this.deps.xaiKey()) || secrets.xaiKey;
     const spent = this.spend(now);
     const chat = await xaiChat({
@@ -478,10 +503,66 @@ export class ScanEngine {
       capUsd: config.xaiCapUsd,
     });
     if (chat.tokensIn || chat.tokensOut) this.xaiSpend = addSpend(spent, chat.tokensIn, chat.tokensOut);
-    if (chat.skipped || !chat.text) return events;
+    if (chat.skipped || !chat.text) return { events, skipped: true };
     const famous = /^yes\b/i.test(chat.text.trim());
-    if (famous) return events;
-    return events.map((event) => (event.important ? { ...event, important: false, reason: "Not flagged as US-famous" } : event));
+    if (famous) return { events, skipped: false };
+    return { events: events.map((event) => (event.important ? { ...event, important: false, reason: "Not flagged as US-famous" } : event)), skipped: false };
+  }
+
+  private async flushDigests(): Promise<void> {
+    const now = this.deps.now();
+    const config = this.deps.readConfig();
+    const secrets = this.deps.readSecrets();
+    const modules = (this.deps.modules ?? createModules)(config);
+    const day = etDateKey(now);
+    const groups = new Map<string, { bot: string; scanId: string; items: DigestItem[] }[]>();
+    for (const mod of modules) {
+      const watch = watchOf(mod.id, config);
+      if (!holdsForDigest(watch)) continue;
+      const state = readState(this.deps.root, mod.id);
+      const sent = typeof state.cursor.digestDay === "string" ? state.cursor.digestDay : "";
+      if (!digestDue(now, sent)) continue;
+      const queue = readDigestQueue(state.cursor);
+      if (!queue.length) {
+        state.cursor = { ...state.cursor, digestDay: day };
+        writeState(this.deps.root, mod.id, state, secretStrings(secrets));
+        continue;
+      }
+      const bot = wakeBotName(mod, config) || mod.name;
+      const slug = botSlug(bot) || mod.id;
+      const rows = groups.get(slug) ?? [];
+      rows.push({ bot, scanId: mod.id, items: queue });
+      groups.set(slug, rows);
+    }
+    for (const [slug, scans] of groups) {
+      const bot = scans[0]?.bot || slug;
+      const items = scans.flatMap((scan) => scan.items);
+      const draft: EventDraft = {
+        id: `digest:${day}`,
+        source: slug,
+        shop: "",
+        type: "digest",
+        title: digestTitle(items.length),
+        important: true,
+        reason: items.slice(0, 12).map((item) => item.title).join("; ").slice(0, 500),
+      };
+      const target = lookupWake(secrets, bot, scans[0]?.scanId ?? slug);
+      let woke: { bot: string; at: string; http_status: number } | null = null;
+      if (target?.url && target.bearer) {
+        const posted = await postWake({ target: { url: target.url, bearer: target.bearer, bot }, source: slug, detectedAt: now, events: [draft], fetchImpl: this.deps.fetchImpl });
+        woke = posted.woke;
+      }
+      this.deps.notify("Popp Bot", notificationBody(bot, [draft]));
+      for (const scan of scans) {
+        const state = readState(this.deps.root, scan.scanId);
+        const line = eventLine({ ...draft, source: scan.scanId }, now, woke);
+        appendEvents(this.deps.root, scan.scanId, [line], secretStrings(secrets));
+        state.cursor = { ...state.cursor, digestQueue: [], digestDay: day };
+        state.seenIds = [...state.seenIds, line.event_id].slice(-5000);
+        if (woke) state.wokenIds = [...state.wokenIds, line.event_id].slice(-5000);
+        writeState(this.deps.root, scan.scanId, state, secretStrings(secrets));
+      }
+    }
   }
 }
 

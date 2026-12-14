@@ -78,6 +78,7 @@ export function builtinWatches(): HttpWatchView[] {
       keyword: "died, dies, dead, obituary, obituaries",
       cron: "*/15 * * * *",
       everyMinutes: 15,
+      xai: true,
       xaiMode: "us-famous",
     }),
     watch({
@@ -88,6 +89,7 @@ export function builtinWatches(): HttpWatchView[] {
       keyword: "died, dies, dead, obituary, obituaries",
       cron: "0 9,19 * * *",
       everyMinutes: 600,
+      xai: true,
       xaiMode: "us-famous",
     }),
     watch({
