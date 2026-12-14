@@ -538,17 +538,33 @@ function Get-GrokWindows {
     $script:WindowMiss = "no-hwnd pids=$($ids -join ',')"
     return @()
   }
+  $fromTree = @{}
+  $root = [System.Windows.Automation.AutomationElement]::RootElement
+  foreach ($child in @($root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition))) {
+    try {
+      if (-not $ids.Contains([int]$child.Current.ProcessId)) { continue }
+      $fromTree[([int64]$child.Current.NativeWindowHandle).ToString()] = $child
+    } catch {}
+  }
   $found = @()
   foreach ($hwnd in $hwnds) {
+    $key = ([int64]$hwnd).ToString()
+    if ($fromTree.ContainsKey($key)) {
+      $found += $fromTree[$key]
+      continue
+    }
     try {
       $element = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$hwnd)
-      if ($element) { $found += $element }
+      if ($element) {
+        $found += $element
+        $script:WindowMiss = "fromhandle-fallback"
+      }
     } catch {
       $script:WindowMiss = "fromhandle-failed pids=$($ids -join ',')"
     }
   }
   if ($found.Count -eq 0 -and -not $script:WindowMiss) { $script:WindowMiss = "fromhandle-empty pids=$($ids -join ',')" }
-  if ($found.Count -gt 0) { $script:WindowMiss = "" }
+  if ($found.Count -gt 0 -and $script:WindowMiss -eq "fromhandle-fallback") { $script:WindowMiss = "" }
   return $found
 }
 
