@@ -55,6 +55,7 @@ export function useSecretary(settings: Settings): {
   const pollLogAt = useRef(0);
   const pollLogKey = useRef("");
   const unknownSince = useRef(0);
+  const callRef = useRef<"live" | "connecting" | "idle" | "unknown">("unknown");
   const heldLines = useRef<string[]>([]);
   const flushHeld = useRef<(lines: string[]) => void>(() => undefined);
 
@@ -316,7 +317,33 @@ export function useSecretary(settings: Settings): {
       .catch(() => {
         if (!stopped) setMicReady(false);
       });
+    const noteCall = (next: "live" | "connecting" | "idle" | "unknown", reason: string) => {
+      if (callRef.current === next) return;
+      bridge.deskLog(`call ${callRef.current}->${next} reason=${reason}`);
+      if (reason === "unknown-no-start") bridge.deskLog("poll unknown without start treated as live");
+      callRef.current = next;
+      setCallState(next);
+    };
     let polling = false;
+    const promoteTimer = setInterval(() => {
+      if (stopped) return;
+      const phase = stateRef.current.phase;
+      const promoted = promoteUnknownCall({
+        phase,
+        call: callRef.current,
+        startPresent: false,
+        unknownSince: unknownSince.current,
+        now: Date.now(),
+      });
+      if (promoted === callRef.current) return;
+      noteCall(promoted, "unknown-no-start");
+      applyRef.current({
+        type: "observe",
+        call: promoted,
+        micSpeech: speakingRef.current || Date.now() < micUntilRef.current,
+        callAudio: callAudioRef.current,
+      });
+    }, 200);
     const timer = setInterval(() => {
       if (polling || stopped) return;
       polling = true;
@@ -327,7 +354,7 @@ export function useSecretary(settings: Settings): {
           const audio = callAudioFromHost(poll);
           callAudioRef.current = callAudioActive(audio.peak);
           setCallTalking((prev) => (prev === callAudioRef.current ? prev : callAudioRef.current));
-          let call = interpretCall({
+          const raw = interpretCall({
             startName: poll.startName,
             hangupName: poll.hangupName,
             connecting: poll.connecting,
@@ -335,23 +362,19 @@ export function useSecretary(settings: Settings): {
           });
           const phase = stateRef.current.phase;
           const startPresent = Boolean(poll.startName);
-          if ((phase === "waking" || phase === "calling" || phase === "transferring") && call === "unknown" && !startPresent) {
+          if ((phase === "waking" || phase === "calling" || phase === "transferring") && raw === "unknown" && !startPresent) {
             if (!unknownSince.current) unknownSince.current = Date.now();
           } else {
             unknownSince.current = 0;
           }
-          const promoted = promoteUnknownCall({
+          const call = promoteUnknownCall({
             phase,
-            call,
+            call: raw,
             startPresent,
             unknownSince: unknownSince.current,
             now: Date.now(),
           });
-          if (promoted !== call) {
-            call = promoted;
-            bridge.deskLog("poll unknown without start treated as live");
-          }
-          setCallState((prev) => (prev === call ? prev : call));
+          noteCall(call, call === raw ? "poll" : "unknown-no-start");
           if (phase === "waking" || phase === "calling" || phase === "transferring" || (poll.windows ?? 0) === 0) {
             const key = `${poll.windows ?? 0}|${call}|${(poll.signals ?? []).join(",")}|${poll.note ?? ""}`;
             const now = Date.now();
@@ -414,6 +437,7 @@ export function useSecretary(settings: Settings): {
     return () => {
       stopped = true;
       stopProbe();
+      clearInterval(promoteTimer);
       clearInterval(timer);
       void loop.stop();
     };
