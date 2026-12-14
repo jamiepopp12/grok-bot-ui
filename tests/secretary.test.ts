@@ -98,12 +98,17 @@ describe("secretary state machine", () => {
     expect(state.actions.map((action) => action.type)).toEqual(["hang-up", "select-sidebar", "start-voice-chat", "set-avatar"]);
     expect(JSON.stringify(state.actions)).not.toMatch(/speak|handback/);
 
+    const stillLeaving = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: false }, 3_700, { timeoutSec: TIMEOUT });
+    expect(stillLeaving.phase).toBe("transferring");
+    const gap = reduceSecretary(stillLeaving, { type: "observe", call: "idle", micSpeech: false, callAudio: false }, 4_400, { timeoutSec: TIMEOUT });
+    expect(gap.phase).toBe("transferring");
+
     port.call = "live";
     const moved = await driveCall(state.actions, port);
     expect(moved.ok).toBe(true);
     expect(moved.clicks).toEqual(["hang-up", "sidebar:Homer - Designer", "start-voice-chat"]);
 
-    state = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: true }, 4_000, { timeoutSec: TIMEOUT });
+    state = reduceSecretary(gap, { type: "observe", call: "live", micSpeech: false, callAudio: true }, 5_000, { timeoutSec: TIMEOUT });
     expect(state.phase).toBe("calling");
     expect(state.pose).toBe("talking");
     expect(state.botId).toBe("homer");

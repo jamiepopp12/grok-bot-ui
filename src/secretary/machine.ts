@@ -21,6 +21,8 @@ export interface SecretaryState {
   pose: OverlayPose;
   quietSince: number | null;
   hangupIn: number | null;
+  /** Ignore a still-live call until this time. The transfer has not hung up yet. */
+  handoffUntil: number | null;
   /** Actions produced by the latest event. The driver runs them once. */
   actions: SecretaryAction[];
 }
@@ -44,6 +46,7 @@ export function createSecretary(): SecretaryState {
     pose: "idle",
     quietSince: null,
     hangupIn: null,
+    handoffUntil: null,
     actions: [],
   };
 }
@@ -117,6 +120,7 @@ export function reduceSecretary(state: SecretaryState, event: SecretaryEvent, no
       botId: event.intent.botId,
       pose: "connecting",
       quietSince: null,
+      handoffUntil: now + 1_600,
       actions: [
         { type: "hang-up" },
         { type: "select-sidebar", queries: queriesFor(event.intent.botId, event.intent.botName) },
@@ -126,7 +130,10 @@ export function reduceSecretary(state: SecretaryState, event: SecretaryEvent, no
     });
   }
   if (state.phase === "waking" || state.phase === "transferring") {
-    if (event.call === "live") return enterCalling({ ...state, quietSince: null }, event, now, timeoutSec);
+    if (event.call === "live") {
+      if (state.phase === "transferring" && state.handoffUntil != null && now < state.handoffUntil) return cleared(state, { actions: [] });
+      return enterCalling({ ...state, quietSince: null, handoffUntil: null }, event, now, timeoutSec);
+    }
     if (event.call === "connecting") return cleared(state, { pose: "connecting" });
     return cleared(state, { actions: [] });
   }
