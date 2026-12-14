@@ -600,6 +600,10 @@ function Test-Listed([string]$text, $list) {
   return $false
 }
 
+function Test-Button($element) {
+  try { return [string]$element.Current.ControlType.ProgrammaticName -eq "ControlType.Button" } catch { return $false }
+}
+
 function Test-HangupName([string]$name) {
   return Test-Listed $name $script:HangupButtons
 }
@@ -697,7 +701,7 @@ function Get-Snapshot($id) {
         if ($candidates.Count -lt 16 -and $text.Length -le 80 -and -not ($candidates -contains $text)) { $candidates += $text }
         if ((Test-Listed $text $script:LiveSignals) -and -not ($signals -contains $text)) { $signals += $text }
         if ((Test-StartName $text) -and -not $startName) { $startName = "Start voice chat" }
-        if ((Test-HangupName $text) -and -not $hangupName) {
+        if ((Test-HangupName $text) -and (Test-Button $element) -and -not $hangupName) {
           $hangupName = $text
           $script:CachedHangup = $element
         }
@@ -714,9 +718,10 @@ function Get-Snapshot($id) {
 
 $script:CachedHangup = $null
 
-function Find-AcrossGrok([scriptblock]$match) {
+function Find-AcrossGrok([scriptblock]$match, [switch]$buttonsOnly) {
   foreach ($window in @(Get-GrokWindows)) {
     foreach ($element in @(Get-WindowElements $window)) {
+      if ($buttonsOnly -and -not (Test-Button $element)) { continue }
       foreach ($text in @(Get-ControlTexts $element)) {
         if (& $match $text) { return @{ element = $element; text = $text } }
       }
@@ -733,7 +738,7 @@ function Get-CachedHangup($window) {
     } catch {}
     $script:CachedHangup = $null
   }
-  $hit = Find-AcrossGrok { param($text) Test-HangupName $text }
+  $hit = Find-AcrossGrok { param($text) Test-HangupName $text } -buttonsOnly
   if ($hit) {
     $script:CachedHangup = $hit.element
     return $hit.element
@@ -742,9 +747,11 @@ function Get-CachedHangup($window) {
 }
 
 function Invoke-Click($id, $target, $queries) {
+  $windows = @(Get-GrokWindows)
+  if ($windows.Count -eq 0) { return @{ id = $id; ok = $false; error = "no_window" } }
   $window = Get-GrokRoot
-  if (-not $window) { return @{ id = $id; ok = $false; error = "no_window" } }
-  $buttons = @(Get-Buttons $window)
+  $buttons = @()
+  foreach ($one in $windows) { $buttons += @(Get-Buttons $one) }
   $chosen = $null
   if ($target -eq "start-voice-chat") {
     foreach ($element in $buttons) {
@@ -756,7 +763,7 @@ function Invoke-Click($id, $target, $queries) {
   } elseif ($target -eq "hang-up") {
     $chosen = Get-CachedHangup $window
     if (-not $chosen) {
-      $back = Find-AcrossGrok { param($text) Test-Listed $text $script:ReturnToCall }
+      $back = Find-AcrossGrok { param($text) Test-Listed $text $script:ReturnToCall } -buttonsOnly
       if ($back) {
         [void](Invoke-Allowed $back.element)
         Start-Sleep -Milliseconds 400
