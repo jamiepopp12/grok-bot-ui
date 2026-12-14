@@ -51,15 +51,16 @@ const configSchema = z.object({
   etsy: z
     .object({
       enabled: z.boolean().default(true),
-      everyMinutes: z.number().int().min(1).max(1440).default(10),
+      everyMinutes: z.number().int().min(1).max(1440).default(5),
       wakeBot: z.string().default("Betsy"),
       shops: z.array(shopSchema).default(DEFAULT_SHOPS),
       shopWakes: z.array(z.object({ bot: z.string(), shop: z.string() })).default([{ bot: "Popp Custom Creations", shop: "Popp Custom Creations" }]),
     })
-    .default({ enabled: true, everyMinutes: 10, wakeBot: "Betsy", shops: DEFAULT_SHOPS, shopWakes: [{ bot: "Popp Custom Creations", shop: "Popp Custom Creations" }] }),
+    .default({ enabled: true, everyMinutes: 5, wakeBot: "Betsy", shops: DEFAULT_SHOPS, shopWakes: [{ bot: "Popp Custom Creations", shop: "Popp Custom Creations" }] }),
   publix: z
     .object({
       enabled: z.boolean().default(true),
+      daily: z.string().default("08:00"),
       thursday: z.string().default("08:00"),
       saturday: z.string().default("08:00"),
       saturdayRecheck: z.boolean().default(true),
@@ -69,6 +70,7 @@ const configSchema = z.object({
     })
     .default({
       enabled: true,
+      daily: "08:00",
       thursday: "08:00",
       saturday: "08:00",
       saturdayRecheck: true,
@@ -100,17 +102,72 @@ export function parseScanConfig(raw: unknown): ScanConfig {
   for (const shop of config.etsy.shops) {
     if (!shop.shopId.trim()) shop.shopId = ETSY_SHOP_IDS[shop.name as keyof typeof ETSY_SHOP_IDS] ?? "";
   }
+  if (config.etsy.everyMinutes === 10) config.etsy.everyMinutes = 5;
   if (!config.etsy.wakeBot.trim()) config.etsy.wakeBot = "Betsy";
   if (!config.publix.wakeBot.trim()) config.publix.wakeBot = "BOGO";
   if (!config.ebay.wakeBot.trim()) config.ebay.wakeBot = "Mickey";
   config.publix.postalCodes = [...(config.publix.postalCodes.length ? config.publix.postalCodes : ["34747", "33896"])];
   config.publix.favorites = [...(config.publix.favorites.length ? config.publix.favorites : DEFAULT_FAVORITES)];
+  const builtins = builtinWatches();
   const seen = new Set(config.watches.map((row) => row.id));
   config.watches = [
-    ...config.watches.map((row) => ({ ...row, crons: [...(row.crons ?? [])] })),
-    ...builtinWatches().filter((row) => !seen.has(row.id)).map((row) => ({ ...row, crons: [...row.crons] })),
+    ...config.watches.map((row) => refreshSchedule(row, builtins)),
+    ...builtins.filter((row) => !seen.has(row.id)).map((row) => ({ ...row, crons: [...row.crons] })),
   ];
   return config;
+}
+
+/** Schedules shipped before the faster defaults. A saved row is updated only when it still matches one of these. */
+const PREVIOUS_SCHEDULE: Record<string, { cron: string; crons: string[]; everyMinutes: number; enabled?: boolean }> = {
+  "apu-snorerx": { cron: "0 8,20 * * *", crons: [], everyMinutes: 720 },
+  hibbert: { cron: "0 7 * * *", crons: [], everyMinutes: 1440 },
+  "brockman-severe": { cron: "0 8,14,20 * * *", crons: [], everyMinutes: 360 },
+  "brockman-rain": { cron: "0,30 7-21 * * *", crons: [], everyMinutes: 30 },
+  "reaper-deadline": { cron: "*/15 * * * *", crons: [], everyMinutes: 15 },
+  "reaper-variety": { cron: "0 9,19 * * *", crons: [], everyMinutes: 600 },
+  "quimby-playbook": { cron: "0 8,18 * * *", crons: [], everyMinutes: 600 },
+  "wiggum-wesh": { cron: "0 8 * * *", crons: [], everyMinutes: 60 },
+  "wiggum-wftv": { cron: "0 8 * * *", crons: [], everyMinutes: 60 },
+  "wiggum-clickorlando": { cron: "0 8 * * *", crons: [], everyMinutes: 60 },
+  "wiggum-tbt": { cron: "0 8 * * *", crons: [], everyMinutes: 60 },
+  "wiggum-weekly": { cron: "0 8 * * *", crons: [], everyMinutes: 60 },
+  "wiggum-cpsc": { cron: "0 8 * * *", crons: [], everyMinutes: 60 },
+  "wiggum-snopes": { cron: "0 8 * * *", crons: [], everyMinutes: 60 },
+  "moe-disney": { cron: "0 9 * * 4", crons: [], everyMinutes: 1440 },
+  "moe-wdwnt": { cron: "0 9 * * 4", crons: [], everyMinutes: 1440 },
+  "moe-itm": { cron: "0 9 * * 4", crons: [], everyMinutes: 1440 },
+  "moe-attractions": { cron: "0 9 * * 4", crons: [], everyMinutes: 1440 },
+  "luigi-disney": { cron: "0 9 * * 4", crons: [], everyMinutes: 1440 },
+  "luigi-wdwnt": { cron: "0 9 * * 4", crons: [], everyMinutes: 1440 },
+  "luigi-itm": { cron: "0 9 * * 4", crons: [], everyMinutes: 1440 },
+  "luigi-attractions": { cron: "0 9 * * 4", crons: [], everyMinutes: 1440 },
+  "park-disney": { cron: "0 9 * * *", crons: [], everyMinutes: 1440 },
+  "park-wdwnt": { cron: "0 9 * * *", crons: [], everyMinutes: 1440 },
+  "park-itm": { cron: "0 9 * * *", crons: [], everyMinutes: 1440 },
+  "park-attractions": { cron: "0 9 * * *", crons: [], everyMinutes: 1440 },
+  "park-celebrity": { cron: "0 9 * * *", crons: [], everyMinutes: 60 },
+  "burns-brief": { cron: "0 9 * * 1-5", crons: [], everyMinutes: 1440 },
+  "burns-alert": { cron: "", crons: ["35 14 * * 1-5", "20 16 * * 1-5"], everyMinutes: 120, enabled: false },
+  freelancer: { cron: "0 9 * * 1-5", crons: [], everyMinutes: 60 },
+};
+
+function refreshSchedule<T extends { id: string; cron: string; crons: string[]; everyMinutes: number; enabled: boolean }>(row: T, builtins: T[]): T {
+  const previous = PREVIOUS_SCHEDULE[row.id];
+  const fresh = builtins.find((item) => item.id === row.id);
+  const crons = [...(row.crons ?? [])];
+  if (!previous || !fresh) return { ...row, crons };
+  const same =
+    row.cron === previous.cron &&
+    row.everyMinutes === previous.everyMinutes &&
+    crons.join("|") === previous.crons.join("|");
+  if (!same) return { ...row, crons };
+  return {
+    ...row,
+    cron: fresh.cron,
+    crons: [...fresh.crons],
+    everyMinutes: fresh.everyMinutes,
+    enabled: previous.enabled === undefined ? row.enabled : fresh.enabled,
+  };
 }
 
 export function stripConfigSecrets(raw: unknown): unknown {

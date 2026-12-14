@@ -1,3 +1,6 @@
+import { runsPerMonth } from "./cron";
+import type { ScanConfig } from "../core/scan-types";
+
 /** grok-4.3 list price used only for the local spend cap. */
 export const XAI_INPUT_USD_PER_MILLION = 1.25;
 export const XAI_OUTPUT_USD_PER_MILLION = 2.5;
@@ -37,4 +40,18 @@ export function addSpend(current: XaiSpend, tokensIn: number, tokensOut: number)
 
 export function underCap(spent: number, cap: number): boolean {
   return cap > 0 && spent < cap;
+}
+
+/** Assumed size of one short call. Real calls happen only for items not seen before. */
+export const ESTIMATE_TOKENS_IN = 400;
+export const ESTIMATE_TOKENS_OUT = 60;
+
+export function estimateMonthlyAiUsd(config: ScanConfig): number {
+  let runs = 0;
+  for (const watch of config.watches) {
+    if (!watch.enabled || !watch.xai || watch.xaiMode === "off") continue;
+    const expressions = [watch.cron, ...watch.crons].filter(Boolean);
+    runs += runsPerMonth(expressions, watch.everyMinutes);
+  }
+  return xaiCost(runs * ESTIMATE_TOKENS_IN, runs * ESTIMATE_TOKENS_OUT);
 }

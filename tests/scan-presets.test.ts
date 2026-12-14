@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { defaultScanConfig } from "../src/scans/config";
+import { defaultScanConfig, parseScanConfig } from "../src/scans/config";
 import { matchesKeyword } from "../src/scans/presets";
 import { createCanvasModule } from "../src/scans/stubs";
 import { emptySecrets } from "../src/scans/secrets";
-import { xaiCost, underCap } from "../src/scans/xai-cost";
+import { estimateMonthlyAiUsd, xaiCost, underCap } from "../src/scans/xai-cost";
 import { xaiChat } from "../src/scans/summary";
 
 describe("scan presets", () => {
@@ -15,8 +15,22 @@ describe("scan presets", () => {
     expect(config.etsy.wakeBot).toBe("Betsy");
     expect(config.publix.wakeBot).toBe("BOGO");
     expect(config.etsy.shopWakes[0]).toEqual({ bot: "Popp Custom Creations", shop: "Popp Custom Creations" });
-    expect(config.watches.find((row) => row.id === "hibbert")?.cron).toBe("0 7 * * *");
-    expect(config.watches.find((row) => row.id === "brockman-rain")?.cron).toBe("0,30 7-21 * * *");
+    expect(config.etsy.everyMinutes).toBe(5);
+    expect(config.publix.daily).toBe("08:00");
+    expect(config.watches.find((row) => row.id === "hibbert")?.cron).toBe("0 6-22 * * *");
+    expect(config.watches.find((row) => row.id === "brockman-nws")?.everyMinutes).toBe(10);
+    expect(config.watches.find((row) => row.id === "brockman-severe")?.everyMinutes).toBe(30);
+    expect(config.watches.find((row) => row.id === "brockman-severe")?.cron).toBe("");
+    expect(config.watches.find((row) => row.id === "brockman-rain")?.cron).toBe("*/15 6-21 * * *");
+    expect(config.watches.find((row) => row.id === "brockman-rain")?.crons).toEqual(["0 22 * * *"]);
+    expect(config.watches.find((row) => row.id === "reaper-deadline")?.everyMinutes).toBe(10);
+    expect(config.watches.find((row) => row.id === "reaper-variety")?.everyMinutes).toBe(30);
+    expect(config.watches.find((row) => row.id === "quimby-playbook")?.everyMinutes).toBe(15);
+    expect(config.watches.find((row) => row.id === "apu-snorerx")?.everyMinutes).toBe(15);
+    expect(config.watches.find((row) => row.id === "freelancer")?.everyMinutes).toBe(15);
+    expect(config.watches.find((row) => row.id === "burns-brief")?.cron).toBe("0,30 8-16 * * 1-5");
+    expect(config.watches.find((row) => row.id === "burns-brief")?.crons).toEqual(["0 17 * * 1-5"]);
+    expect(config.watches.find((row) => row.id === "burns-alert")?.enabled).toBe(false);
     expect(config.watches.find((row) => row.id === "reaper-deadline")?.xai).toBe(true);
     expect(config.watches.find((row) => row.id === "reaper-deadline")?.xaiMode).toBe("us-famous");
     expect(config.watches.find((row) => row.id === "quimby-playbook")?.xai).toBe(true);
@@ -34,6 +48,22 @@ describe("scan presets", () => {
     expect(xaiCost(0, 1_000_000)).toBe(2.5);
     expect(underCap(1, 1)).toBe(false);
     expect(underCap(0.2, 1)).toBe(true);
+    expect(estimateMonthlyAiUsd(config)).toBeGreaterThan(0);
+  });
+
+  it("keeps a custom schedule and replaces a schedule that is still the old default", () => {
+    const custom = parseScanConfig({
+      etsy: { everyMinutes: 12 },
+      watches: [{ id: "hibbert", name: "Health weather", bot: "Dr. Hibbert", cron: "0 9 * * *", everyMinutes: 1440, module: "health", xaiMode: "summary", xai: true }],
+    });
+    expect(custom.etsy.everyMinutes).toBe(12);
+    expect(custom.watches.find((row) => row.id === "hibbert")?.cron).toBe("0 9 * * *");
+    const upgraded = parseScanConfig({
+      etsy: { everyMinutes: 10 },
+      watches: [{ id: "hibbert", name: "Health weather", bot: "Dr. Hibbert", cron: "0 7 * * *", everyMinutes: 1440, module: "health" }],
+    });
+    expect(upgraded.etsy.everyMinutes).toBe(5);
+    expect(upgraded.watches.find((row) => row.id === "hibbert")?.cron).toBe("0 6-22 * * *");
   });
 
   it("does not call Canvas or spend past the cap", async () => {

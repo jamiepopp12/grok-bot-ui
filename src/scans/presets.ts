@@ -54,7 +54,7 @@ const PARK = [
 ] as const;
 
 export function builtinWatches(): HttpWatchView[] {
-  const park = (bot: string, idPrefix: string, keyword: string, cron: string, mode: XaiMode): HttpWatchView[] =>
+  const park = (bot: string, idPrefix: string, keyword: string, mode: XaiMode): HttpWatchView[] =>
     PARK.map(([slug, name, url]) =>
       watch({
         id: `${idPrefix}-${slug}`,
@@ -62,24 +62,23 @@ export function builtinWatches(): HttpWatchView[] {
         bot,
         url,
         keyword,
-        cron,
-        everyMinutes: 1440,
+        everyMinutes: 15,
         xaiMode: mode,
       }),
     );
   return [
-    watch({ id: "apu-snorerx", name: "SnoreRx price", bot: "Apu", url: "https://snorerx.com/", keyword: "", cron: "0 8,20 * * *", everyMinutes: 720, module: "http", xaiMode: "summary" }),
-    watch({ id: "hibbert", name: "Health weather", bot: "Dr. Hibbert", cron: "0 7 * * *", everyMinutes: 1440, module: "health", xaiMode: "summary" }),
-    watch({ id: "brockman-severe", name: "Hurricane and extreme weather", bot: "Kent Brockman", cron: "0 8,14,20 * * *", everyMinutes: 360, module: "weather" }),
-    watch({ id: "brockman-rain", name: "Rain heads-up", bot: "Kent Brockman", cron: "0,30 7-21 * * *", everyMinutes: 30, module: "weather" }),
+    watch({ id: "apu-snorerx", name: "SnoreRx price", bot: "Apu", url: "https://snorerx.com/", keyword: "", everyMinutes: 15, module: "http", xaiMode: "summary" }),
+    watch({ id: "hibbert", name: "Health weather", bot: "Dr. Hibbert", cron: "0 6-22 * * *", everyMinutes: 60, module: "health", xaiMode: "summary" }),
+    watch({ id: "brockman-nws", name: "NWS alerts", bot: "Kent Brockman", everyMinutes: 10, module: "weather" }),
+    watch({ id: "brockman-severe", name: "NHC and SPC", bot: "Kent Brockman", everyMinutes: 30, module: "weather" }),
+    watch({ id: "brockman-rain", name: "Rain heads-up", bot: "Kent Brockman", cron: "*/15 6-21 * * *", crons: ["0 22 * * *"], everyMinutes: 15, module: "weather" }),
     watch({
       id: "reaper-deadline",
       name: "Deadline obituaries",
       bot: "Grim Reaper",
       url: "https://deadline.com/category/obituaries/feed/",
       keyword: "died, dies, dead, obituary, obituaries",
-      cron: "*/15 * * * *",
-      everyMinutes: 15,
+      everyMinutes: 10,
       xai: true,
       xaiMode: "us-famous",
     }),
@@ -89,8 +88,7 @@ export function builtinWatches(): HttpWatchView[] {
       bot: "Grim Reaper",
       url: "https://variety.com/v/obituaries/feed/",
       keyword: "died, dies, dead, obituary, obituaries",
-      cron: "0 9,19 * * *",
-      everyMinutes: 600,
+      everyMinutes: 30,
       xai: true,
       xaiMode: "us-famous",
     }),
@@ -100,8 +98,7 @@ export function builtinWatches(): HttpWatchView[] {
       bot: "Mayor Quimby",
       url: "https://rss.politico.com/florida-playbook.xml",
       keyword: "DeSantis, Legislature, tariff, Florida",
-      cron: "0 8,18 * * *",
-      everyMinutes: 600,
+      everyMinutes: 15,
       xaiMode: "summary",
     }),
     watch({
@@ -110,7 +107,7 @@ export function builtinWatches(): HttpWatchView[] {
       bot: "Chief Wiggum",
       url: "https://www.wesh.com/topstories-rss",
       keyword: "ChampionsGate, Celebration, Kissimmee, I-4, US-27, recall, shooting, crash",
-      cron: "0 8 * * *",
+      everyMinutes: 15,
       xaiMode: "summary",
     }),
     watch({
@@ -119,7 +116,7 @@ export function builtinWatches(): HttpWatchView[] {
       bot: "Chief Wiggum",
       url: "https://www.wftv.com/topstories-rss",
       keyword: "ChampionsGate, Celebration, Kissimmee, I-4, US-27, recall",
-      cron: "0 8 * * *",
+      everyMinutes: 15,
       xaiMode: "summary",
     }),
     watch({
@@ -128,7 +125,7 @@ export function builtinWatches(): HttpWatchView[] {
       bot: "Chief Wiggum",
       url: "https://www.clickorlando.com/arc/outboundfeeds/rss/",
       keyword: "ChampionsGate, Celebration, Kissimmee, I-4, US-27, recall",
-      cron: "0 8 * * *",
+      everyMinutes: 15,
       xaiMode: "summary",
     }),
     watch({
@@ -137,7 +134,7 @@ export function builtinWatches(): HttpWatchView[] {
       bot: "Chief Wiggum",
       url: "https://www.tampabay.com/feeds/rss/",
       keyword: "ChampionsGate, Celebration, Kissimmee, I-4, US-27, recall",
-      cron: "0 8 * * *",
+      everyMinutes: 15,
       xaiMode: "summary",
     }),
     watch({
@@ -146,7 +143,7 @@ export function builtinWatches(): HttpWatchView[] {
       bot: "Chief Wiggum",
       url: "https://www.orlandoweekly.com/orlando/Rss.xml",
       keyword: "ChampionsGate, Celebration, Kissimmee, recall",
-      cron: "0 8 * * *",
+      everyMinutes: 15,
       xaiMode: "summary",
     }),
     watch({
@@ -155,7 +152,7 @@ export function builtinWatches(): HttpWatchView[] {
       bot: "Chief Wiggum",
       url: "https://www.saferproducts.gov/RestWebServices/Recall?format=json",
       keyword: "recall",
-      cron: "0 8 * * *",
+      everyMinutes: 15,
       xaiMode: "summary",
     }),
     watch({
@@ -164,30 +161,30 @@ export function builtinWatches(): HttpWatchView[] {
       bot: "Chief Wiggum",
       url: "https://www.snopes.com/feed/",
       keyword: "false, rumor, hoax",
-      cron: "0 8 * * *",
+      everyMinutes: 15,
       xaiMode: "summary",
     }),
-    ...park("Moe", "moe", "cocktail, drink, margarita, menu", "0 9 * * 4", "summary"),
-    ...park("Luigi", "luigi", "food, menu, snack, festival", "0 9 * * 4", "summary"),
-    ...park("Park Scout", "park", "event, opening, refurbishment, closing", "0 9 * * *", "summary"),
+    ...park("Moe", "moe", "cocktail, drink, margarita, menu", "summary"),
+    ...park("Luigi", "luigi", "food, menu, snack, festival", "summary"),
+    ...park("Park Scout", "park", "event, opening, refurbishment, closing", "summary"),
     watch({
       id: "park-celebrity",
       name: "Celebrity sightings",
       bot: "Park Scout",
       url: "https://news.google.com/rss/search?q=celebrity+Disney+OR+Universal+Orlando&hl=en-US&gl=US&ceid=US:en",
       keyword: "celebrity, spotted, appearance",
-      cron: "0 9 * * *",
+      everyMinutes: 15,
       xaiMode: "summary",
     }),
-    watch({ id: "burns-brief", name: "Morning rates", bot: "Mr. Burns", cron: "0 9 * * 1-5", everyMinutes: 1440, module: "rates", xaiMode: "summary" }),
-    watch({ id: "burns-alert", name: "Big-event alert", bot: "Mr. Burns", crons: ["35 14 * * 1-5", "20 16 * * 1-5"], everyMinutes: 120, module: "rates", xaiMode: "summary" }),
+    watch({ id: "burns-brief", name: "Rates and releases", bot: "Mr. Burns", cron: "0,30 8-16 * * 1-5", crons: ["0 17 * * 1-5"], everyMinutes: 30, module: "rates", xaiMode: "summary" }),
+    watch({ id: "burns-alert", name: "Big-event alert", bot: "Mr. Burns", cron: "0,30 8-16 * * 1-5", crons: ["0 17 * * 1-5"], everyMinutes: 30, enabled: false, module: "rates", xaiMode: "summary" }),
     watch({
       id: "freelancer",
       name: "Freelancer jobs",
       bot: "Freelancer",
       url: "https://www.freelancer.com/rss.xml",
       keyword: "electrical, CAD, controls, drafting",
-      cron: "0 9 * * 1-5",
+      everyMinutes: 15,
       xaiMode: "summary",
     }),
     watch({ id: "canvas-skinner", name: "Canvas homework", bot: "Seymour Skinner", cron: "0 12-16 * * 1-5", everyMinutes: 60, enabled: false, module: "canvas" }),

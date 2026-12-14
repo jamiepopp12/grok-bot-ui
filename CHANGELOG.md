@@ -4,6 +4,8 @@
 
 Scans run inside Popp Bot, grouped by bot. Etsy (Betsy and Popp Custom Creations), Publix (BOGO), health weather, hurricane and rain, obituaries, rates, and the news feeds that can be fetched without a login are on the schedule. Signed-in browser jobs stay listed under “Stays with the bot.” The obituary check asks grok-4.3 by default, and only a widely known death wakes Grim Reaper immediately. If that key is missing or the monthly cap is hit, obituaries and the other optional news feeds wait for one digest at 7 PM ET. Rule alerts such as a new Etsy order, a Publix BOGO, a weather warning, or a rate move still wake right away. Optional grok-4.3 calls have a per-scan switch and a monthly cap. Results go to `%LOCALAPPDATA%\Grok UI\offload`. A webhook and a desktop notification fire only when a rule marks something important. API keys, tokens, and webhook secrets stay in the Windows secure store.
 
+Etsy checks every 5 minutes. Obituaries, news, weather, health, and rates use the faster schedules in the Scan menu, and each one can be edited there. met.no and the RSS feeds are fetched with conditional requests, and grok-4.3 only sees items that have not been seen before. The menu shows an estimate of the monthly AI cost if every run made one call.
+
 The CI artifact is `GrokBotUI-Setup-2.4.0`.
 
 ## 2.3.8

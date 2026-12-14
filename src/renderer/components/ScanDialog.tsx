@@ -55,6 +55,7 @@ export function ScanDialog({ open, onOpenChange }: { open: boolean; onOpenChange
           <p className="mt-2 text-sm text-[#f4f7fb]" data-testid="scan-spend">
             This month ${snapshot.xaiUsage.costUsd.toFixed(2)} of ${snapshot.xaiCapUsd.toFixed(2)} on grok-4.3
             <span className="setting-hint block">{snapshot.xaiUsage.tokensIn + snapshot.xaiUsage.tokensOut} tokens. Calls stop at the cap.</span>
+            <span className="setting-hint block" data-testid="scan-estimate">About ${snapshot.xaiEstimateUsd.toFixed(2)} / month if every run called grok-4.3 once. Real calls are only for items not seen before.</span>
           </p>
         ) : null}
         <DialogDescription>Recurring checks run here and write files under Local AppData. A webhook fires only when something important is new.</DialogDescription>
@@ -140,7 +141,9 @@ function SourceEditor({
   onReload: () => void;
 }) {
   const bridge = getBridge();
-  const [minutes, setMinutes] = useState(String(source.everyMinutes ?? 10));
+  const [minutes, setMinutes] = useState(String(source.everyMinutes ?? 5));
+  const [cronText, setCronText] = useState(scheduleText(source));
+  const [daily, setDaily] = useState(source.daily);
   const [thursday, setThursday] = useState(source.thursday);
   const [saturday, setSaturday] = useState(source.saturday);
   const [wakeBot, setWakeBot] = useState(source.wakeBot);
@@ -148,13 +151,15 @@ function SourceEditor({
   const [wakeBearer, setWakeBearer] = useState("");
 
   useEffect(() => {
-    setMinutes(String(source.everyMinutes ?? 10));
+    setMinutes(String(source.everyMinutes ?? 5));
+    setCronText(scheduleText(source));
+    setDaily(source.daily);
     setThursday(source.thursday);
     setSaturday(source.saturday);
     setWakeBot(source.wakeBot);
     setWakeUrl("");
     setWakeBearer("");
-  }, [source.id, source.everyMinutes, source.thursday, source.saturday, source.wakeBot]);
+  }, [source.id, source.everyMinutes, source.cron, source.crons, source.daily, source.thursday, source.saturday, source.wakeBot]);
 
   const config = configFrom(snapshot);
 
@@ -196,13 +201,15 @@ function SourceEditor({
         </div>
       ) : null}
       {source.summary ? <p className="setting-hint">{source.summary}</p> : null}
-      {source.cron || source.crons.length ? <p className="setting-hint">Schedule {source.cron || source.crons.join(" and ")} America/New_York.</p> : null}
       {source.kind === "publix" ? (
-        <PublixFields source={source} thursday={thursday} saturday={saturday} setThursday={setThursday} setSaturday={setSaturday} config={config} onSave={onSave} />
-      ) : source.cron || source.crons.length ? null : (
+        <PublixFields source={source} daily={daily} thursday={thursday} saturday={saturday} setDaily={setDaily} setThursday={setThursday} setSaturday={setSaturday} config={config} onSave={onSave} />
+      ) : (
         <div className="space-y-2">
           <Label htmlFor={`every-${source.id}`}>Minutes between checks</Label>
           <Input id={`every-${source.id}`} className="field" inputMode="numeric" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
+          <Label htmlFor={`cron-${source.id}`}>Schedule (cron, America/New_York)</Label>
+          <Textarea id={`cron-${source.id}`} className="min-h-16" value={cronText} onChange={(event) => setCronText(event.target.value)} placeholder="Leave blank to use the minutes field. One expression per line." />
+          <p className="setting-hint">A cron line wins over the minutes field. Example for hourly 6 AM to 10 PM: 0 6-22 * * *</p>
         </div>
       )}
       <div className="flex flex-wrap gap-2">
@@ -214,12 +221,18 @@ function SourceEditor({
             if (source.kind === "etsy") config.etsy.everyMinutes = every;
             if (source.kind === "ebay") config.ebay.everyMinutes = every;
             if (source.kind === "publix") {
+              config.publix.daily = daily || "08:00";
               config.publix.thursday = thursday || "08:00";
               config.publix.saturday = saturday || "08:00";
             }
             if (source.watchId) {
               const watch = config.watches.find((row) => row.id === source.watchId);
-              if (watch) watch.everyMinutes = every;
+              const lines = cronText.split(/\n/).map((line) => line.trim()).filter(Boolean);
+              if (watch) {
+                watch.everyMinutes = every;
+                watch.cron = lines[0] ?? "";
+                watch.crons = lines.slice(1);
+              }
             }
             void onSave(config);
           }}
@@ -289,16 +302,20 @@ function SourceEditor({
 
 function PublixFields({
   source,
+  daily,
   thursday,
   saturday,
+  setDaily,
   setThursday,
   setSaturday,
   config,
   onSave,
 }: {
   source: ScanSourceView;
+  daily: string;
   thursday: string;
   saturday: string;
+  setDaily: (value: string) => void;
   setThursday: (value: string) => void;
   setSaturday: (value: string) => void;
   config: ScanConfig;
@@ -312,7 +329,11 @@ function PublixFields({
   }, [source.id, source.postalCodes, source.favorites]);
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div>
+          <Label htmlFor="publix-daily">Every day</Label>
+          <Input id="publix-daily" className="field" value={daily} onChange={(event) => setDaily(event.target.value)} />
+        </div>
         <div>
           <Label htmlFor="publix-thu">Thursday morning</Label>
           <Input id="publix-thu" className="field" value={thursday} onChange={(event) => setThursday(event.target.value)} />
@@ -339,6 +360,7 @@ function PublixFields({
             ...config,
             publix: {
               ...config.publix,
+              daily: daily || "08:00",
               thursday: thursday || "08:00",
               saturday: saturday || "08:00",
               postalCodes: codes.split(/[,\s]+/).map((code) => code.trim()).filter(Boolean),
@@ -631,13 +653,14 @@ function configFrom(snapshot: ScanSnapshot): ScanConfig {
     xaiCapUsd: snapshot.xaiCapUsd,
     etsy: {
       enabled: etsy?.enabled ?? true,
-      everyMinutes: etsy?.everyMinutes ?? 10,
+      everyMinutes: etsy?.everyMinutes ?? 5,
       wakeBot: etsy?.wakeBot ?? "Betsy",
       shops: etsy?.shops ?? [],
       shopWakes: [{ bot: "Popp Custom Creations", shop: "Popp Custom Creations" }],
     },
     publix: {
       enabled: publix?.enabled ?? true,
+      daily: publix?.daily || "08:00",
       thursday: publix?.thursday || "08:00",
       saturday: publix?.saturday || "08:00",
       saturdayRecheck: publix?.saturdayRecheck ?? true,
@@ -665,6 +688,10 @@ function configFrom(snapshot: ScanSnapshot): ScanConfig {
         module: source.module || "http",
       })),
   };
+}
+
+function scheduleText(source: ScanSourceView): string {
+  return [source.cron, ...source.crons].filter(Boolean).join("\n");
 }
 
 function clampMinutes(value: string): number {

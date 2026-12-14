@@ -66,6 +66,7 @@ export interface ScanSourceView {
   crons: string[];
   enabled: boolean;
   everyMinutes: number | null;
+  daily: string;
   thursday: string;
   saturday: string;
   saturdayRecheck: boolean;
@@ -110,6 +111,7 @@ export interface ScanSnapshot {
   sources: ScanSourceView[];
   stays: { bot: string; name: string; reason: string }[];
   xaiCapUsd: number;
+  xaiEstimateUsd: number;
   xaiUsage: { month: string; tokensIn: number; tokensOut: number; costUsd: number };
   canvasSaved: boolean;
   imapSaved: boolean;
@@ -126,6 +128,7 @@ export interface ScanConfig {
   };
   publix: {
     enabled: boolean;
+    daily: string;
     thursday: string;
     saturday: string;
     saturdayRecheck: boolean;

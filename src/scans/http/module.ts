@@ -3,6 +3,7 @@ import type { EventDraft } from "../dedupe";
 import type { ScanContext, ScanModule, ScanRunResult } from "../module";
 import { redactText } from "../redact";
 import { formatEtIso } from "../time";
+import { cacheBag, pullCached } from "../conditional";
 import { APP_USER_AGENT, matchesKeyword, scheduleFromWatch } from "../presets";
 import { digest, looksLikeFeed, parseFeed, parseJsonItems, readJsonPath } from "./parse";
 
@@ -20,15 +21,18 @@ export function createHttpModule(watchId: string): ScanModule {
       if (!watch?.url.trim()) {
         return { ok: true, skipped: "not_configured", items: [], events: [], notice: "Add a URL.", apiCalls: 0 };
       }
-      let response: Response;
-      try {
-        response = await ctx.fetch(watch.url, { headers: { accept: "application/json, application/rss+xml, application/atom+xml, text/plain, */*", "user-agent": APP_USER_AGENT }, signal: AbortSignal.timeout(20_000) });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Request failed";
-        return { ok: false, items: [], events: [], error: redactText(message, [watch.url]).slice(0, 180), apiCalls: 1 };
-      }
-      if (!response.ok) return { ok: false, items: [], events: [], error: `Watch returned ${response.status}`, apiCalls: 1 };
-      const body = await response.text();
+      const bag = cacheBag(ctx.state.cursor);
+      const pulled = await pullCached({
+        fetchImpl: ctx.fetch,
+        now: ctx.now.getTime(),
+        bag,
+        key: "feed",
+        url: watch.url,
+        headers: { accept: "application/json, application/rss+xml, application/atom+xml, text/plain, */*", "user-agent": APP_USER_AGENT },
+      });
+      if (!pulled.ok) return { ok: false, items: [], events: [], error: redactText(pulled.error, [watch.url]).slice(0, 180), apiCalls: pulled.calls, cursor: { httpCache: bag } };
+      if (pulled.notModified) return { ok: true, items: [], events: [], apiCalls: pulled.calls, cursor: { ready: true, httpCache: bag }, notice: "Not modified" };
+      const body = pulled.text;
       const at = formatEtIso(ctx.now);
       const ready = ctx.state.cursor.ready === true;
       const jsonItems = !watch.jsonPath.trim() && !looksLikeFeed(body) ? parseJsonItems(body) : [];
@@ -66,7 +70,7 @@ export function createHttpModule(watchId: string): ScanModule {
             item.reason = "New feed item";
           }
         }
-        return { ok: true, items, events, seenAdd, apiCalls: 1, cursor: { ready: true }, notice: ready ? "" : "Baseline saved. Later changes alert." };
+        return { ok: true, items, events, seenAdd, apiCalls: pulled.calls, cursor: { ready: true, httpCache: bag }, notice: ready ? "" : "Baseline saved. Later changes alert." };
       }
 
       let watched: unknown = body.slice(0, 20_000);
@@ -74,7 +78,7 @@ export function createHttpModule(watchId: string): ScanModule {
         try {
           watched = readJsonPath(JSON.parse(body), watch.jsonPath);
         } catch {
-          return { ok: false, items: [], events: [], error: "The page was not JSON.", apiCalls: 1 };
+          return { ok: false, items: [], events: [], error: "The page was not JSON.", apiCalls: pulled.calls, cursor: { httpCache: bag } };
         }
       } else if (watch.keyword.trim()) {
         watched = body.toLowerCase().includes(watch.keyword.trim().toLowerCase());
@@ -87,7 +91,7 @@ export function createHttpModule(watchId: string): ScanModule {
       const reason = !ready ? "Baseline saved. Later changes alert." : changed ? (keyword ? `Keyword “${keyword}” changed` : "Watched value changed") : "No change";
       const item: ScanItem = { id: watchId, type: "watch", title, at, important: changed, reason };
       const events: EventDraft[] = changed ? [{ id: `${watchId}:${next.slice(0, 12)}`, source: `http:${watchId}`, shop: "", type: "watch", title, important: true, reason }] : [];
-      return { ok: true, items: [item], events, apiCalls: 1, cursor: { ready: true, digest: next }, notice: reason };
+      return { ok: true, items: [item], events, apiCalls: pulled.calls, cursor: { ready: true, digest: next, httpCache: bag }, notice: reason };
     },
   };
 }

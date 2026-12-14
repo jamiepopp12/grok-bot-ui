@@ -1,5 +1,6 @@
 import type { ScanCommandResult, ScanSecretPatch, ScanSnapshot, ScanSourceView } from "../core/scan-types";
 import { defaultScanConfig, parseScanConfig } from "../scans/config";
+import { estimateMonthlyAiUsd } from "../scans/xai-cost";
 import { STAYS_WITH_BOT } from "../scans/presets";
 import { formatEtIso } from "../scans/time";
 
@@ -15,7 +16,8 @@ function emit(): void {
 function source(partial: Pick<ScanSourceView, "id" | "name" | "kind"> & Partial<ScanSourceView>): ScanSourceView {
   return {
     enabled: true,
-    everyMinutes: 10,
+    everyMinutes: 5,
+    daily: config.publix.daily,
     thursday: config.publix.thursday,
     saturday: config.publix.saturday,
     saturdayRecheck: config.publix.saturdayRecheck,
@@ -92,7 +94,7 @@ export function previewSnapshot(): ScanSnapshot {
         name: watch.name,
         kind: watch.module === "http" ? "http" : watch.module,
         enabled: watch.enabled,
-        everyMinutes: watch.cron || watch.crons.length ? null : watch.everyMinutes,
+        everyMinutes: watch.everyMinutes,
         wakeBot: watch.wakeBot,
         jsonPath: watch.jsonPath,
         phase: !watch.enabled ? "disabled" : watch.module === "canvas" || watch.module === "imap" || watch.module === "shopify" ? "not_configured" : "idle",
@@ -115,6 +117,7 @@ export function previewSnapshot(): ScanSnapshot {
     xaiSaved: saved.xai,
     stays: STAYS_WITH_BOT,
     xaiCapUsd: config.xaiCapUsd,
+    xaiEstimateUsd: estimateMonthlyAiUsd(config),
     xaiUsage: { month: "", tokensIn: 0, tokensOut: 0, costUsd: 0 },
     canvasSaved: false,
     imapSaved: false,

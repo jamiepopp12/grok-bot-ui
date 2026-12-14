@@ -1,6 +1,6 @@
 import type { ScanConfig, ScanItem } from "../../core/scan-types";
 import type { EventDraft } from "../dedupe";
-import { morningCron } from "../cron";
+import { dailyCron, morningCron } from "../cron";
 import type { ScanContext, ScanModule, ScanRunResult } from "../module";
 import { redactText } from "../redact";
 import { findPublixFlyer, parsePublixItems, type FlippFlyer, type FlippItem } from "./parse";
@@ -13,7 +13,7 @@ export function createPublixModule(): ScanModule {
     name: "Publix BOGO",
     kind: "publix",
     schedule(config: ScanConfig) {
-      const expressions = [morningCron(config.publix.thursday || "08:00", 4)];
+      const expressions = [dailyCron(config.publix.daily || "08:00"), morningCron(config.publix.thursday || "08:00", 4)];
       if (config.publix.saturdayRecheck) expressions.push(morningCron(config.publix.saturday || "08:00", 6));
       return { kind: "cron", everyMs: 0, expressions };
     },

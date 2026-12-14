@@ -12,7 +12,7 @@ import { redactText, secretStrings } from "./redact";
 import { afterFailure, afterSuccess, dueIds, startupPlan, nextTime, type ScanClock } from "./schedule";
 import { ebayConfigured, etsyConfigured, type ScanSecrets } from "./secrets";
 import { summarizeScan, xaiChat } from "./summary";
-import { addSpend, freshSpend, monthKey, underCap, type XaiSpend } from "./xai-cost";
+import { addSpend, estimateMonthlyAiUsd, freshSpend, monthKey, underCap, type XaiSpend } from "./xai-cost";
 import {
   appendEvents,
   emptyStatusSource,
@@ -226,6 +226,7 @@ export class ScanEngine {
       sources: modules.map((mod) => this.sourceView(mod, config, secrets, status)),
       stays: STAYS_WITH_BOT,
       xaiCapUsd: config.xaiCapUsd,
+      xaiEstimateUsd: estimateMonthlyAiUsd(config),
       xaiUsage: {
         month: status?.xai?.month ?? "",
         tokensIn: status?.xai?.tokens_in ?? 0,
@@ -448,7 +449,8 @@ export class ScanEngine {
       cron: watch?.cron ?? "",
       crons: watch?.crons ?? [],
       enabled,
-      everyMinutes: mod.kind === "etsy" ? config.etsy.everyMinutes : mod.kind === "ebay" ? config.ebay.everyMinutes : watch && !watch.cron && !watch.crons.length ? watch.everyMinutes : null,
+      everyMinutes: mod.kind === "etsy" ? config.etsy.everyMinutes : mod.kind === "ebay" ? config.ebay.everyMinutes : watch ? watch.everyMinutes : null,
+      daily: config.publix.daily,
       thursday: config.publix.thursday,
       saturday: config.publix.saturday,
       saturdayRecheck: config.publix.saturdayRecheck,

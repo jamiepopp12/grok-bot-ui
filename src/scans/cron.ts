@@ -92,6 +92,42 @@ export function cronFiredBetween(expressions: string[], afterMs: number, nowMs: 
   return false;
 }
 
+/** "08:00" every day becomes `0 8 * * *`. */
+export function dailyCron(hhmm: string): string {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  const hour = match ? Number(match[1]) : 8;
+  const minute = match ? Number(match[2]) : 0;
+  const safeHour = Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 8;
+  const safeMinute = Number.isInteger(minute) && minute >= 0 && minute <= 59 ? minute : 0;
+  return `${safeMinute} ${safeHour} * * *`;
+}
+
+function fieldHits(field: CronField, span: number): number {
+  if (field.any || !field.values) return span;
+  return field.values.size;
+}
+
+/** Approximate runs in 30 days. A cron line wins over the interval. */
+export function runsPerMonth(expressions: string[], everyMinutes = 60): number {
+  const rows = expressions.filter(Boolean);
+  if (!rows.length) return Math.round((30 * 24 * 60) / Math.max(1, everyMinutes));
+  let total = 0;
+  for (const expr of rows) {
+    const cron = parseCron(expr);
+    const perHour = fieldHits(cron.minute, 60);
+    const hours = fieldHits(cron.hour, 24);
+    const monthShare = cron.month.any || !cron.month.values ? 1 : cron.month.values.size / 12;
+    const domRestricted = !cron.dom.any;
+    const dowRestricted = !cron.dow.any;
+    let days = 30;
+    if (domRestricted && dowRestricted) days = Math.min(fieldHits(cron.dom, 31), 30) * (fieldHits(cron.dow, 7) / 7);
+    else if (domRestricted) days = Math.min(fieldHits(cron.dom, 31), 30);
+    else if (dowRestricted) days = 30 * (fieldHits(cron.dow, 7) / 7);
+    total += perHour * hours * days * monthShare;
+  }
+  return Math.round(total);
+}
+
 /** "08:00" and Thursday (4) becomes `0 8 * * 4`. */
 export function morningCron(hhmm: string, weekday: number): string {
   const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());

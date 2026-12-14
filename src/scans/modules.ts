@@ -7,10 +7,11 @@ import type { ScanModule } from "./module";
 import { createPublixModule } from "./publix/module";
 import { createRatesModule } from "./rates/module";
 import { createCanvasModule, createImapModule, createShopifyModule } from "./stubs";
-import { createRainModule, createSevereModule } from "./weather/module";
+import { createNwsModule, createRainModule, createSevereModule } from "./weather/module";
 
 const SPECIAL: Record<string, () => ScanModule> = {
   hibbert: createHealthModule,
+  "brockman-nws": createNwsModule,
   "brockman-severe": createSevereModule,
   "brockman-rain": createRainModule,
   "burns-brief": () => createRatesModule("burns-brief"),
