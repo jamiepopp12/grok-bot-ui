@@ -11,12 +11,13 @@ import { popbotLibrary } from "../emotes/library";
 import { FUN_EMOTE_MS, pickFunEmote, resolveClip, resolveClipById } from "../emotes/manifest";
 import { transferredAvatar } from "../../secretary/avatar";
 import { faceForCall } from "../../secretary/call-emote";
-import { statusLamp } from "../../secretary/call-signals";
+import { deskPresence } from "../../secretary/call-signals";
 import { dozeDue } from "../../secretary/doze";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
+import { StatusPill } from "./StatusPill";
 import { SettingsDialog } from "./SettingsDialog";
 
 export function SecretaryOverlay({
@@ -70,7 +71,64 @@ export function SecretaryOverlay({
   const avatar = transferredAvatar(desk.state.botId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   const portrait = avatar.src;
   const resting = asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
-  const lamp = statusLamp(desk.callState, desk.state.phase, resting);
+  const [heardLabel, setHeardLabel] = useState<string | null>(null);
+  const [connectingForSec, setConnectingForSec] = useState(0);
+  const connectStart = useRef(0);
+  const ringRef = useRef<HTMLDivElement>(null);
+  const statusMark = useRef("");
+  const basePresence = deskPresence({
+    phase: desk.state.phase,
+    call: desk.callState,
+    resting,
+    botName: name,
+    heard: null,
+    connectingForSec,
+  });
+  const presence = heardLabel
+    ? deskPresence({ phase: desk.state.phase, call: desk.callState, resting, botName: name, heard: heardLabel, connectingForSec })
+    : basePresence;
+
+  useEffect(() => {
+    if (!desk.command) return;
+    setHeardLabel(desk.command.text);
+    const timer = window.setTimeout(() => setHeardLabel(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [desk.command]);
+
+  useEffect(() => {
+    if (basePresence.id !== "connecting") {
+      connectStart.current = 0;
+      setConnectingForSec(0);
+      return;
+    }
+    if (!connectStart.current) connectStart.current = Date.now();
+    const timer = window.setInterval(() => {
+      setConnectingForSec(Math.floor((Date.now() - connectStart.current) / 1000));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [basePresence.id]);
+
+  useEffect(() => {
+    const key = `${presence.id}:${presence.label}`;
+    if (statusMark.current === key) return;
+    statusMark.current = key;
+    bridge.deskLog(`status ${presence.id} ${presence.label}`);
+  }, [bridge, presence.id, presence.label]);
+
+  useEffect(() => {
+    let frame = 0;
+    const tick = () => {
+      const node = ringRef.current;
+      if (node) {
+        const level = desk.micReady ? Math.max(0, Math.min(1, desk.levelRef.current)) : 0;
+        node.style.setProperty("--mic", level.toFixed(3));
+        node.dataset.listening = desk.micReady ? "true" : "false";
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [desk.levelRef, desk.micReady]);
 
   useEffect(() => {
     document.title = APP_VISIBLE_NAME;
@@ -256,9 +314,6 @@ export function SecretaryOverlay({
         >
           <Emblem className="popp-portrait-mark" />
           <p className="popbot-word">{APP_VISIBLE_NAME}</p>
-          <p className={`popbot-live is-${lamp}`} data-status={lamp}>
-            {lamp === "live" ? "Live" : lamp === "connecting" ? "Connecting" : "Idle"}
-          </p>
         </div>
         <div className="popbot-window-controls">
           <button type="button" aria-label="Minimize" data-testid="minimize" onClick={() => void bridge.windowControl("minimize")}>
@@ -273,6 +328,13 @@ export function SecretaryOverlay({
         </div>
       </header>
       <section className="popbot-stage" onClick={closeMenus}>
+        <div
+          className="popbot-avatar-wrap"
+          ref={ringRef}
+          data-listening="false"
+          data-presence={presence.id}
+        >
+          <div className="popbot-mic-ring" aria-hidden="true" />
         <div
           className="secretary-stage"
           onContextMenu={(event) => {
@@ -294,6 +356,8 @@ export function SecretaryOverlay({
             <img className={`secretary-portrait${popping ? " is-pop" : " is-bob"}`} src={portrait} alt="" />
           )}
         </div>
+        </div>
+        <StatusPill id={presence.id} label={presence.label} />
       </section>
       {menuOpen || contextAt || emotesOpen || aboutOpen
         ? createPortal(
@@ -381,7 +445,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.3.7"}</p>
+                  <p>Version {version || "2.3.8"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close

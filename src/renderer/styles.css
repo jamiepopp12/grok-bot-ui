@@ -1031,17 +1031,101 @@ html[data-overlay="float"] #root {
   letter-spacing: 0.04em;
 }
 
-.popbot-live {
-  margin: 0;
-  color: var(--pb-gold);
-  font-size: 11px;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
+.popbot-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  margin-top: 28px;
+  pointer-events: none;
+  user-select: none;
 }
 
-.popbot-live.is-idle { color: #ff5d6c; }
-.popbot-live.is-connecting { color: #f5c451; }
-.popbot-live.is-live { color: #3dd68c; }
+.popbot-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  margin: 0;
+  padding: 0 12px 0 10px;
+  border-radius: 999px;
+  background: rgba(8, 12, 20, 0.62);
+  color: rgba(244, 247, 251, 0.9);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  pointer-events: none;
+  cursor: default;
+  user-select: none;
+}
+
+.popbot-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #ff5d6c;
+}
+
+.popbot-status.is-connecting .popbot-status-dot {
+  background: #f5c451;
+  animation: status-pulse 1.6s ease-in-out infinite;
+}
+
+.popbot-status.is-live .popbot-status-dot {
+  background: #3dd68c;
+  box-shadow: 0 0 0 3px rgba(61, 214, 140, 0.28);
+}
+
+.popbot-status.is-sleeping {
+  color: rgba(244, 247, 251, 0.55);
+}
+
+.popbot-status.is-sleeping .popbot-status-dot {
+  background: #8ea0b8;
+}
+
+.popbot-status.is-transferring .popbot-status-dot {
+  background: #7eb6ff;
+}
+
+.popbot-status.is-heard .popbot-status-dot {
+  background: #e4c27a;
+}
+
+.popbot-avatar-wrap {
+  position: relative;
+  width: min(42vw, 360px);
+}
+
+.popbot-avatar-wrap[data-presence="sleeping"] {
+  filter: brightness(0.62);
+}
+
+.popbot-mic-ring {
+  position: absolute;
+  inset: -7px;
+  z-index: 1;
+  border: 2px solid rgba(180, 196, 214, 0.28);
+  border-radius: 36px;
+  opacity: 0.28;
+  pointer-events: none;
+  transform: scale(1);
+  will-change: transform, opacity;
+}
+
+.popbot-avatar-wrap[data-listening="true"] .popbot-mic-ring {
+  border-color: rgba(127, 231, 255, 0.9);
+  opacity: calc(0.35 + var(--mic, 0) * 0.65);
+  transform: scale(calc(1 + var(--mic, 0) * 0.035));
+}
+
+@keyframes status-pulse {
+  0%,
+  100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
 
 .popbot-menu-btn,
 .popbot-window-controls button,
@@ -1215,7 +1299,7 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-shell .secretary-stage {
-  width: min(42vw, 360px);
+  width: 100%;
   height: auto;
   padding-bottom: 0;
 }

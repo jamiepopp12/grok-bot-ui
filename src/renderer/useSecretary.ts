@@ -26,6 +26,7 @@ export function useSecretary(settings: Settings): {
   heardLine: string;
   callState: "live" | "connecting" | "idle" | "unknown";
   resting: boolean;
+  command: { id: number; text: string } | null;
 } {
   const bridge = getBridge();
   const settingsRef = useRef(settings);
@@ -40,6 +41,7 @@ export function useSecretary(settings: Settings): {
   const [heardLine, setHeardLine] = useState("");
   const [callState, setCallState] = useState<"live" | "connecting" | "idle" | "unknown">("unknown");
   const [resting, setResting] = useState(false);
+  const [command, setCommand] = useState<{ id: number; text: string } | null>(null);
   const levelRef = useRef(0);
   const callAudioRef = useRef(false);
   const speakingRef = useRef(false);
@@ -59,6 +61,14 @@ export function useSecretary(settings: Settings): {
   const apply = (event: SecretaryEvent, now = Date.now()) => {
     const previous = stateRef.current.phase;
     const next = reduceSecretary(stateRef.current, event, now, { timeoutSec: settingsRef.current.silenceSeconds });
+    if (next.phase !== previous) {
+      const reason = event.type === "observe" ? `observe:${event.call}` : event.type === "intent" ? `intent:${event.intent.type}` : event.type;
+      bridge.deskLog(`phase ${previous}->${next.phase} reason=${reason}`);
+    }
+    if (event.type === "intent" && (event.intent.type === "transfer" || event.intent.type === "hangup")) {
+      const text = event.intent.type === "transfer" ? `transfer to ${event.intent.botName}` : "hang up";
+      setCommand({ id: Date.now(), text: text.slice(0, 42) });
+    }
     if (next.phase === "calling" && previous !== "calling") {
       connectedAtRef.current = now;
       const lines = heldLines.current.splice(0);
@@ -409,7 +419,7 @@ export function useSecretary(settings: Settings): {
     };
   }, [bridge]);
 
-  return { state, levelRef, micReady, note, heard, callTalking, micLive, heardLine, callState, resting };
+  return { state, levelRef, micReady, note, heard, callTalking, micLive, heardLine, callState, resting, command };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

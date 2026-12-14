@@ -137,9 +137,23 @@ namespace MockGrok
             Log("START");
         }
 
+        void Blank()
+        {
+            popup.Hide();
+            progress.Visible = false;
+            back.Visible = false;
+            if (Controls.Contains(start)) Controls.Remove(start);
+        }
+
         void OnTick()
         {
             tick += 1;
+            string blank = Path.Combine(controlDir, "blank-ui");
+            if (File.Exists(blank))
+            {
+                try { File.Delete(blank); } catch { }
+                Blank();
+            }
             string arm = Path.Combine(controlDir, "arm-reply");
             if (!replyDone && replyAt == DateTime.MinValue && File.Exists(arm))
             {

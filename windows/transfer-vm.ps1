@@ -253,6 +253,17 @@ try {
   Add-Check "emote follows the call" ($emote.Count -ge 1) $(if ($emote[0]) { $emote[0] } else { "no call emote log" })
   $livePoll = @(Read-Lines $deskLog | Where-Object { $_ -match "poll windows=\d+ call=live" -and $_ -match "End call|Mute|Voice chat in progress" })
   Add-Check "live signal from the 1.10.1 popup" ($livePoll.Count -ge 1) $(if ($livePoll[0]) { $livePoll[0] } else { "no live poll" })
+  $armLine = @(Read-Lines $deskLog | Where-Object { $_ -match "probe arm phase=calling" } | Select-Object -First 1)
+  $statusLive = @(Read-Lines $deskLog | Where-Object { $_ -match "status live" } | Select-Object -First 1)
+  $armAt = Stamp $armLine
+  $statusAt = Stamp $statusLive
+  $liveSoon = $armAt -and $statusAt -and (($statusAt - $armAt).TotalSeconds -le 2) -and (($statusAt - $armAt).TotalSeconds -ge -1)
+  Add-Check "live within 2s of the call" $liveSoon "arm=$armAt status=$statusAt"
+  [System.IO.File]::WriteAllText((Join-Path $control "blank-ui"), "1")
+  $promoted = Wait-Line $deskLog "unknown without start treated as live" 6
+  Add-Check "unknown without start becomes live" ([bool]$promoted) $(if ($promoted) { $promoted } else { "promotion did not log" })
+  $phaseLog = @(Read-Lines $deskLog | Where-Object { $_ -match "phase \w+->\w+ reason=" })
+  Add-Check "phase changes are logged" ($phaseLog.Count -ge 1) $(if ($phaseLog[0]) { $phaseLog[0] } else { "no phase log" })
 
   $recording = "skipped"
   if ($ff) {

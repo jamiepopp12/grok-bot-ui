@@ -4,6 +4,7 @@ import { localIntent } from "../src/secretary/intent";
 import { interpretCall } from "../src/secretary/buttons";
 import {
   callerQuietDue,
+  deskPresence,
   hangupPlan,
   keepCallAfterMiss,
   promoteUnknownCall,
@@ -98,6 +99,14 @@ describe("Grok Bot 1.10.1 call signals", () => {
     expect(findTransfer("send me to Homer", ["send me to"])?.id).toBe("homer");
     expect(findTransfer("get me Marge", ["get me"])?.id).toBe("marge");
     expect(findTransfer("transfer to homr", ["transfer to"])?.id).toBe("homer");
+    const base = { phase: "idle", call: "unknown" as const, resting: false, botName: "Homer", heard: null, connectingForSec: 3 };
+    expect(deskPresence(base).id).toBe("idle");
+    expect(deskPresence({ ...base, resting: true }).id).toBe("sleeping");
+    expect(deskPresence({ ...base, phase: "waking", call: "unknown" }).label).toBe("Connecting 3s");
+    expect(deskPresence({ ...base, phase: "calling", call: "unknown" }).id).toBe("connecting");
+    expect(deskPresence({ ...base, phase: "calling", call: "live" }).id).toBe("live");
+    expect(deskPresence({ ...base, phase: "transferring", call: "live" }).label).toBe("Transferring to Homer");
+    expect(deskPresence({ ...base, heard: "hang up" }).label).toBe("Heard: hang up");
     expect(localIntent("switch to Homer").type).toBe("transfer");
     expect(intentLog("final", "send me to Homer please", { type: "transfer", botId: "homer", botName: "Homer" }, "matcher")).toContain("result=transfer:Homer");
     expect(intentLog("final", "x".repeat(200), { type: "none" }, "model").length).toBeLessThan(180);

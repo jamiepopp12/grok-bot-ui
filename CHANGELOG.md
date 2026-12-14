@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.8
+
+The status is one pill: Sleeping, Idle, Connecting with a seconds count, Live only when the call is detected, Transferring to the chosen bot, or Heard for two seconds. A ring around the avatar follows the microphone. Every phase change is written to the desk log.
+
+The CI artifact is `GrokBotUI-Setup-2.3.8`.
+
 ## 2.3.7
 
 A missing Start voice chat button during wake is treated as a live call after a second and a half. Window lookup follows the Grok Bot process, not the window title, and says why the list is empty. Speech heard before the call is live is kept and matched when the call starts. Transfer lines such as "send me to Homer" match, including a slurred name. The big name under the avatar, the drive-error note, and the microphone warning are no longer drawn in the middle of the window.

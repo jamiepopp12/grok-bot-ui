@@ -54,10 +54,36 @@ export function verdictFromSignals(input: { labels: string[]; connecting: boolea
   return "unknown";
 }
 
+export type DeskPresenceId = "sleeping" | "idle" | "connecting" | "live" | "transferring" | "heard";
+
+export interface DeskPresence {
+  id: DeskPresenceId;
+  label: string;
+}
+
+/** Exactly one status. Live is only the detected call, not the desk phase by itself. */
+export function deskPresence(input: {
+  phase: string;
+  call: CallVerdict;
+  resting: boolean;
+  botName: string;
+  heard: string | null;
+  connectingForSec: number;
+}): DeskPresence {
+  if (input.heard) return { id: "heard", label: `Heard: ${input.heard}` };
+  if (input.phase === "transferring") return { id: "transferring", label: `Transferring to ${input.botName || "bot"}` };
+  const asleep = input.resting && input.phase !== "calling" && input.phase !== "waking" && input.phase !== "transferring";
+  if (asleep) return { id: "sleeping", label: "Sleeping" };
+  if (input.call === "live") return { id: "live", label: "Live" };
+  const connecting = input.phase === "waking" || input.phase === "hanging-up" || input.phase === "calling" || input.call === "connecting";
+  if (connecting) return { id: "connecting", label: `Connecting ${Math.max(0, input.connectingForSec)}s` };
+  return { id: "idle", label: "Idle" };
+}
+
 export function statusLamp(call: CallVerdict, phase: string, resting: boolean): "idle" | "connecting" | "live" {
-  if (resting && phase !== "calling" && phase !== "waking") return "idle";
-  if (call === "live" || phase === "calling") return "live";
-  if (call === "connecting" || phase === "waking" || phase === "transferring" || phase === "hanging-up") return "connecting";
+  const presence = deskPresence({ phase, call, resting, botName: "", heard: null, connectingForSec: 0 });
+  if (presence.id === "live") return "live";
+  if (presence.id === "connecting" || presence.id === "transferring") return "connecting";
   return "idle";
 }
 
