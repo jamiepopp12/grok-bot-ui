@@ -17,7 +17,11 @@ export function digestDue(now: Date, sentDay: string | undefined): boolean {
   return sentDay !== etDateKey(now);
 }
 
-/** Feed and obituary scans hold per-item wakes when grok cannot judge them. Rule scans do not. */
+/** Feed and obituary scans can hold per-item wakes. Rule scans never do. */
+export function deferToDigest(xaiOn: boolean, keyReady: boolean): boolean {
+  return xaiOn && !keyReady;
+}
+
 export function holdsForDigest(watch: { xaiMode?: string; module?: string } | undefined): boolean {
   if (!watch) return false;
   if (watch.xaiMode === "us-famous") return true;

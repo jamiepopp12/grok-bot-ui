@@ -3,7 +3,7 @@ import type { ScanCommandResult, ScanConfig, ScanSecretPatch, ScanSnapshot, Scan
 import { notificationBody, postWake } from "./alert";
 import { parseScanConfig } from "./config";
 import { dedupeEvents, eventIdFor, wakeBatch, type EventDraft } from "./dedupe";
-import { digestDue, digestTitle, holdsForDigest, queueDigest, readDigestQueue, type DigestItem } from "./digest";
+import { deferToDigest, digestDue, digestTitle, holdsForDigest, queueDigest, readDigestQueue, type DigestItem } from "./digest";
 import { parseEtsyImport } from "./etsy/import";
 import type { ScanModule } from "./module";
 import { createModules, moduleEnabled, wakeBotName, watchOf } from "./modules";
@@ -272,9 +272,13 @@ export class ScanEngine {
       const seen = new Set(state.seenIds);
       let fresh = dedupeEvents(result.events, seen);
       const watch = watchOf(mod.id, config);
-      if (holdsForDigest(watch) && watch) {
-        const ready = Boolean(watch.xai) && (await this.aiReady(now, config, secrets));
-        if (watch.xaiMode === "us-famous" && ready) {
+      if (holdsForDigest(watch) && watch?.xai) {
+        const ready = await this.aiReady(now, config, secrets);
+        if (deferToDigest(true, ready)) {
+          const held = queueDigest(fresh, state.cursor);
+          fresh = held.events;
+          state.cursor = held.cursor;
+        } else if (watch.xaiMode === "us-famous") {
           const judged = await this.judgeFame(fresh, now, config, secrets);
           if (judged.skipped) {
             const held = queueDigest(fresh, state.cursor);
@@ -283,10 +287,6 @@ export class ScanEngine {
           } else {
             fresh = judged.events;
           }
-        } else if (!ready) {
-          const held = queueDigest(fresh, state.cursor);
-          fresh = held.events;
-          state.cursor = held.cursor;
         }
       }
       const woken = new Set(state.wokenIds);

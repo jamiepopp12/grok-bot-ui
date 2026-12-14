@@ -28,7 +28,7 @@ export function scheduleFromWatch(watch: { cron?: string; crons?: string[]; ever
 }
 
 function watch(partial: Partial<HttpWatchView> & Pick<HttpWatchView, "id" | "name" | "bot">): HttpWatchView {
-  return {
+  const row: HttpWatchView = {
     url: "",
     jsonPath: "",
     keyword: "",
@@ -42,6 +42,8 @@ function watch(partial: Partial<HttpWatchView> & Pick<HttpWatchView, "id" | "nam
     module: "http",
     ...partial,
   };
+  if (partial.xai === undefined && row.xaiMode !== "off") row.xai = true;
+  return row;
 }
 
 const PARK = [
@@ -66,7 +68,7 @@ export function builtinWatches(): HttpWatchView[] {
       }),
     );
   return [
-    watch({ id: "apu-snorerx", name: "SnoreRx price", bot: "Apu", url: "https://snorerx.com/", keyword: "", cron: "0 8,20 * * *", everyMinutes: 720, module: "http" }),
+    watch({ id: "apu-snorerx", name: "SnoreRx price", bot: "Apu", url: "https://snorerx.com/", keyword: "", cron: "0 8,20 * * *", everyMinutes: 720, module: "http", xaiMode: "summary" }),
     watch({ id: "hibbert", name: "Health weather", bot: "Dr. Hibbert", cron: "0 7 * * *", everyMinutes: 1440, module: "health", xaiMode: "summary" }),
     watch({ id: "brockman-severe", name: "Hurricane and extreme weather", bot: "Kent Brockman", cron: "0 8,14,20 * * *", everyMinutes: 360, module: "weather" }),
     watch({ id: "brockman-rain", name: "Rain heads-up", bot: "Kent Brockman", cron: "0,30 7-21 * * *", everyMinutes: 30, module: "weather" }),

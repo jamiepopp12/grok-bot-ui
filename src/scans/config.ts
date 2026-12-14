@@ -84,7 +84,7 @@ const configSchema = z.object({
     })
     .default({ enabled: false, everyMinutes: 15, wakeBot: "Mickey" }),
   watches: z.array(watchSchema).default([]),
-  xaiCapUsd: z.number().min(0).max(100).default(1),
+  xaiCapUsd: z.number().min(0).max(100).default(5),
 });
 
 export function defaultScanConfig(): ScanConfig {

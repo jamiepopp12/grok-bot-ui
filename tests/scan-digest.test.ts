@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { digestDue, digestTitle, holdsForDigest, queueDigest } from "../src/scans/digest";
+import { deferToDigest, digestDue, digestTitle, holdsForDigest, queueDigest } from "../src/scans/digest";
 import type { EventDraft } from "../src/scans/dedupe";
 import { etWallTimeToUtc } from "../src/scans/time";
 
@@ -13,6 +13,12 @@ describe("daily digest", () => {
     expect(digestDue(evening, undefined)).toBe(true);
     expect(digestDue(evening, "2026-12-14")).toBe(false);
     expect(digestDue(etWallTimeToUtc(2026, 12, 15, 19, 5, 0), "2026-12-14")).toBe(true);
+  });
+
+  it("uses the digest only when the model switch is on and the key cannot run", () => {
+    expect(deferToDigest(true, false)).toBe(true);
+    expect(deferToDigest(true, true)).toBe(false);
+    expect(deferToDigest(false, false)).toBe(false);
   });
 
   it("holds obituary and keyword feeds, and leaves rule scans immediate", () => {

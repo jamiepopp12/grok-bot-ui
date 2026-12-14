@@ -19,9 +19,12 @@ describe("scan presets", () => {
     expect(config.watches.find((row) => row.id === "brockman-rain")?.cron).toBe("0,30 7-21 * * *");
     expect(config.watches.find((row) => row.id === "reaper-deadline")?.xai).toBe(true);
     expect(config.watches.find((row) => row.id === "reaper-deadline")?.xaiMode).toBe("us-famous");
-    expect(config.watches.find((row) => row.id === "quimby-playbook")?.xai).toBe(false);
+    expect(config.watches.find((row) => row.id === "quimby-playbook")?.xai).toBe(true);
+    expect(config.watches.find((row) => row.id === "apu-snorerx")?.xai).toBe(true);
+    expect(config.watches.find((row) => row.id === "hibbert")?.xai).toBe(true);
+    expect(config.xaiCapUsd).toBe(5);
     expect(config.watches.some((row) => row.url.includes("tiktok"))).toBe(false);
-    expect(config.xaiCapUsd).toBe(1);
+    expect(config.watches.find((row) => row.id === "burns-brief")?.xai).toBe(true);
   });
 
   it("matches feed keywords and prices grok-4.3 under the cap", () => {

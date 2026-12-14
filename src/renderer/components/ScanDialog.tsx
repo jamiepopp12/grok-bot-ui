@@ -51,6 +51,12 @@ export function ScanDialog({ open, onOpenChange }: { open: boolean; onOpenChange
       <DialogContent className="settings-sheet scan-sheet" style={{ ["--accent" as string]: "#3ddcff", ["--accent-2" as string]: "#2f6bff" }} data-testid="scan-dialog" footer={<p className="text-center text-sm text-white/70">{note || "Checks run in the app. A bot is woken only for an alert."}</p>}>
         <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">Popp Bot</p>
         <DialogTitle className="mt-1">Scans</DialogTitle>
+        {snapshot ? (
+          <p className="mt-2 text-sm text-[#f4f7fb]" data-testid="scan-spend">
+            This month ${snapshot.xaiUsage.costUsd.toFixed(2)} of ${snapshot.xaiCapUsd.toFixed(2)} on grok-4.3
+            <span className="setting-hint block">{snapshot.xaiUsage.tokensIn + snapshot.xaiUsage.tokensOut} tokens. Calls stop at the cap.</span>
+          </p>
+        ) : null}
         <DialogDescription>Recurring checks run here and write files under Local AppData. A webhook fires only when something important is new.</DialogDescription>
         {snapshot ? (
           <div className="mt-5 space-y-4">
@@ -76,7 +82,7 @@ export function ScanDialog({ open, onOpenChange }: { open: boolean; onOpenChange
                   if (!Number.isFinite(cap)) return;
                   void save({ ...configFrom(snapshot), xaiCapUsd: Math.min(100, Math.max(0, cap)) }, "Cap saved.");
                 }} />
-                <p className="setting-hint">This month: {snapshot.xaiUsage.tokensIn + snapshot.xaiUsage.tokensOut} tokens, ${snapshot.xaiUsage.costUsd.toFixed(4)}. grok-4.3. Calls stop at the cap.</p>
+                <p className="setting-hint">Editable. The default is $5. The amount spent this month is at the top of this menu.</p>
               </label>
               {groupSources(snapshot.sources).map((group) => (
                 <section key={group.bot} className="space-y-2">
@@ -179,7 +185,7 @@ function SourceEditor({
         <div className="setting-row">
           <div>
             <p className="text-sm text-[#f4f7fb]">xAI on this scan</p>
-            <p className="setting-hint">{source.xaiMode === "us-famous" ? "On by default. grok-4.3 wakes only for a death widely known in the United States. With no key, or once the monthly cap is hit, new obituaries wait for one digest at 7 PM ET." : "With grok-4.3 on, a keyword match can wake this bot. With no key, or once the cap is hit, matches wait for one digest at 7 PM ET."}</p>
+            <p className="setting-hint">{source.xaiMode === "us-famous" ? "On by default. grok-4.3 wakes only for a death widely known in the United States. With no key, or once the monthly cap is hit, new obituaries wait for one digest at 7 PM ET." : "On by default. grok-4.3 can summarize a keyword match before the wake. With no key, or once the cap is hit, matches wait for one digest at 7 PM ET."}</p>
           </div>
           <Switch checked={source.xai} aria-label={`xAI for ${source.name}`} onCheckedChange={(checked) => {
             const next = configFrom(snapshot);
