@@ -91,6 +91,12 @@ export interface Settings {
   micDeviceId: string;
   speakerDeviceId: string;
   launchAtStartup: boolean;
+  /** Off until Jamie asks the window to stay above other programs. */
+  alwaysOnTop: boolean;
+  /** On so the Grok Bot window cannot cover Popp Bot. A separate switch from Always on top. */
+  stayAboveGrok: boolean;
+  /** Off until Jamie wants a surprise emote during idle. */
+  funEmotes: boolean;
   /** Generic electron-updater feed. Empty means updates stay off. */
   updateFeedUrl: string;
   /** Optional per-bot chat addresses. Empty until Jamie saves one. */
@@ -140,8 +146,12 @@ export interface Settings {
   poppVoice: string;
   /** Wet mix for the light sheen. 0 is dry. */
   roboticEffect: number;
-  /** Playback gain. 2 is about +6 dB over the 1.0.9 level. */
+  /** App volume after peak normalization. 1 is full clean level. It does not change Windows volume. */
   voiceVolume: number;
+  /** Seconds with no speech, click, or call before the sleep emote. 0 keeps him awake. */
+  dozeAfterSec: number;
+  /** Seconds without Jamie's microphone speech during a live call before hang-up. 0 stays up. */
+  callerQuietSec: number;
   /** Speak "Sending to…" with local SAPI when no call is up. */
   speakConfirmations: boolean;
   /** Recorded when Jamie clicks the chat box once. */

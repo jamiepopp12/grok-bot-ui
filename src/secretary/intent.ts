@@ -56,7 +56,7 @@ export function intentMessages(transcript: string): IntentMessage[] {
     {
       role: "system",
       content:
-        'You classify one spoken line for a call secretary. Reply with JSON only: {"intent":"transfer"|"hangup"|"none","bot":""}. Use transfer when the speaker asks to be connected to a bot on the roster. Use hangup when they want this call ended. Otherwise none. bot is the roster name, or empty.',
+        'You classify one spoken line for a call secretary. Reply with JSON only: {"intent":"transfer"|"hangup"|"none","bot":""}. If the line names a roster bot, or a close spoken form of one, answer transfer even when the wording is casual (send me to, get me, switch to, talk to, transfer to). Use hangup when they want this call ended. Otherwise none. bot is the roster name, or empty.',
     },
     {
       role: "user",
@@ -83,8 +83,8 @@ export function parseModelIntent(raw: string): Intent {
 }
 
 /**
- * Ask the model first. A transfer or hang-up it names wins.
- * If it says none, or the request fails, the phrase list still works offline.
+ * A clear transfer or hang-up is decided locally and returned immediately.
+ * The model runs only when the line does not already name a roster bot.
  */
 export async function classifyIntent(
   transcript: string,
@@ -92,6 +92,7 @@ export async function classifyIntent(
   phrases: PhraseLists = defaultPhraseLists(),
 ): Promise<Intent> {
   const local = localIntent(transcript, phrases);
+  if (local.type === "transfer" || local.type === "hangup") return local;
   try {
     const parsed = parseModelIntent(await complete(intentMessages(transcript)));
     if (parsed.type !== "none") return parsed;
@@ -99,4 +100,15 @@ export async function classifyIntent(
     return local;
   }
   return local;
+}
+
+/** Milliseconds from the recognized phrase to the hang-up decision. The local path does not wait on the network. */
+export function hangupDecisionMs(phraseAt: number, decidedAt: number): number {
+  return Math.max(0, decidedAt - phraseAt);
+}
+
+export function intentLog(kind: "partial" | "final", transcript: string, intent: Intent, via: "matcher" | "model"): string {
+  const text = transcript.replace(/\s+/g, " ").trim().slice(0, 120);
+  const result = intent.type === "transfer" ? `transfer:${intent.botName}` : intent.type;
+  return `heard ${kind} ${text} result=${result} via=${via}`;
 }

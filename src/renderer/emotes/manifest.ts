@@ -1,8 +1,14 @@
+export const EMOTE_CATEGORIES = ["core", "gesture", "dance", "hero"] as const;
+export type EmoteCategory = (typeof EMOTE_CATEGORIES)[number];
+export const FUN_EMOTE_MS = 180_000;
+
 export interface EmoteClip {
   id: string;
   src: string;
   fallback: string;
   loop: boolean;
+  category: EmoteCategory;
+  durationMs: number;
 }
 
 export interface EmoteManifest {
@@ -27,6 +33,12 @@ const STATE_KEYS: Record<string, string[]> = {
   thumbsup: ["thumbsup", "thumbs-up", "thumbs_up", "thumb"],
   laugh: ["laugh", "laughing"],
   sleep: ["sleep", "asleep"],
+  happy: ["happy"],
+  laughing: ["laughing", "laugh"],
+  surprised: ["surprised"],
+  confused: ["confused"],
+  excited: ["excited"],
+  waving: ["waving", "wave"],
 };
 
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -56,11 +68,37 @@ function sourcesOf(row: Record<string, unknown>): { src: string; fallback: strin
   return { src, fallback };
 }
 
-function pushClip(clips: EmoteClip[], id: string, src: string, fallback: string, loop: boolean): void {
+const CORE_IDS = new Set(["idle", "listening", "talking", "thinking", "speak", "speaking"]);
+const GESTURE_IDS = new Set(["wave", "thumbsup", "thumbs-up", "laugh", "sleep", "salute"]);
+
+export function categoryOf(id: string, explicit = ""): EmoteCategory {
+  const named = explicit.trim().toLowerCase();
+  if ((EMOTE_CATEGORIES as readonly string[]).includes(named)) return named as EmoteCategory;
+  if (CORE_IDS.has(id)) return "core";
+  if (GESTURE_IDS.has(id)) return "gesture";
+  return "gesture";
+}
+
+function pushClip(
+  clips: EmoteClip[],
+  id: string,
+  src: string,
+  fallback: string,
+  loop: boolean,
+  category: string,
+  durationMs: number,
+): void {
   const key = id.trim().toLowerCase();
   if (!key || !src) return;
   if (clips.some((clip) => clip.id === key)) return;
-  clips.push({ id: key, src, fallback, loop });
+  clips.push({
+    id: key,
+    src,
+    fallback,
+    loop,
+    category: categoryOf(key, category),
+    durationMs: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 4000,
+  });
 }
 
 function clipsFromRows(rows: unknown[]): EmoteClip[] {
@@ -70,7 +108,8 @@ function clipsFromRows(rows: unknown[]): EmoteClip[] {
     if (!row) continue;
     const id = textField(row, ["id", "name", "emote"]);
     const sources = sourcesOf(row);
-    pushClip(clips, id, sources.src, sources.fallback, loopOf(id, row));
+    const duration = typeof row.durationMs === "number" ? row.durationMs : 4000;
+    pushClip(clips, id, sources.src, sources.fallback, loopOf(id, row), textField(row, ["category"]), duration);
   }
   return clips;
 }
@@ -87,13 +126,14 @@ export function parseEmoteManifest(raw: unknown): EmoteManifest {
   if (table) {
     for (const [id, value] of Object.entries(table)) {
       if (typeof value === "string") {
-        pushClip(clips, id, value, "", !ONE_SHOT.has(id.toLowerCase()));
+        pushClip(clips, id, value, "", !ONE_SHOT.has(id.toLowerCase()), "", 4000);
         continue;
       }
       const row = recordOf(value);
       if (!row) continue;
       const sources = sourcesOf(row);
-      pushClip(clips, id, sources.src, sources.fallback, loopOf(id, row));
+      const duration = typeof row.durationMs === "number" ? row.durationMs : 4000;
+      pushClip(clips, id, sources.src, sources.fallback, loopOf(id, row), textField(row, ["category"]), duration);
     }
   }
   return { poster, clips };
@@ -122,7 +162,7 @@ export function lookupClipUrl(index: Map<string, string>, src: string): string |
 export function resolveClip(manifest: EmoteManifest, state: string, urls: Map<string, string>): ResolvedClip {
   const poster = manifest.poster ? lookupClipUrl(urls, manifest.poster) : null;
   let requested = state.toLowerCase();
-  if (requested === "sleep" || requested === "asleep") requested = "idle";
+  if (requested === "asleep") requested = "sleep";
   if (requested === "speaking" || requested === "speak") requested = "talking";
   const keys = STATE_KEYS[requested] ?? [requested];
   for (const key of keys) {
@@ -141,4 +181,40 @@ export function emoteForPose(pose: "idle" | "listening" | "talking" | "connectin
   if (pose === "listening") return "listening";
   if (pose === "connecting") return "thinking";
   return "idle";
+}
+
+export function resolveClipById(manifest: EmoteManifest, id: string, urls: Map<string, string>): ResolvedClip {
+  const poster = manifest.poster ? lookupClipUrl(urls, manifest.poster) : null;
+  const clip = manifest.clips.find((item) => item.id === id.toLowerCase());
+  if (!clip) return { src: null, loop: false, poster };
+  const src = lookupClipUrl(urls, clip.src) ?? (clip.fallback ? lookupClipUrl(urls, clip.fallback) : null);
+  return { src, loop: false, poster };
+}
+
+export function groupEmotes(clips: EmoteClip[]): { category: EmoteCategory; clips: EmoteClip[] }[] {
+  return EMOTE_CATEGORIES.map((category) => ({
+    category,
+    clips: clips.filter((clip) => clip.category === category),
+  })).filter((group) => group.clips.length > 0);
+}
+
+export function thumbFor(clip: EmoteClip, urls: Map<string, string>): string | null {
+  return lookupClipUrl(urls, `thumbs/${clip.id}.jpg`);
+}
+
+const FUN_CATEGORIES = new Set<EmoteCategory>(["gesture", "dance", "hero"]);
+
+/** Gesture, dance, and hero clips. Core call states stay out of the idle surprise. */
+export function pickFunEmote(clips: EmoteClip[], random: () => number = Math.random): EmoteClip | null {
+  const pool = clips.filter((clip) => FUN_CATEGORIES.has(clip.category));
+  if (!pool.length) return null;
+const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
+  return pool[index] ?? null;
+}
+
+/** HTML media volume is 0 to 1. Older settings used 0.5–3, so those are scaled into this range. */
+export function emoteElementVolume(voiceVolume: number): number {
+  if (!Number.isFinite(voiceVolume)) return 1;
+  const level = voiceVolume > 1 ? voiceVolume / 3 : voiceVolume;
+  return Math.min(1, Math.max(0, level));
 }

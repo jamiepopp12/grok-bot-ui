@@ -9,6 +9,7 @@ export const DEFAULT_TRANSFER_PHRASES = [
   "connect to",
   "connect",
   "switch to",
+  "send me to",
   "talk to",
   "call",
   "go to",
@@ -21,6 +22,7 @@ export const PREVIOUS_HANGUP_PHRASES = ["end call", "hang up", "end the call", "
 export const DEFAULT_HANGUP_PHRASES = [
   "end call",
   "end the call",
+  "go idle",
   "hang up",
   "hangup",
   "bye",

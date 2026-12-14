@@ -12,7 +12,9 @@ import { Label } from "./ui/label";
 import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
-import poppAvatar from "../../../assets/characters/popp-bot/parts/head.png";
+import { Emblem } from "./Emblem";
+import { ExternalLink } from "./ExternalLink";
+import { XAI_CONSOLE_URL } from "../../core/external-link";
 
 export function SettingsDialog({
   open,
@@ -25,6 +27,7 @@ export function SettingsDialog({
   onTestVoice,
   onTrainVoice,
   keepListening = false,
+  focusKey = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -36,6 +39,7 @@ export function SettingsDialog({
   onTestVoice: (preview: { poppVoice: string; roboticEffect: number }) => void;
   onTrainVoice?: () => void;
   keepListening?: boolean;
+  focusKey?: boolean;
 }) {
   const bridge = getBridge();
   const [xai, setXai] = useState("");
@@ -71,6 +75,12 @@ export function SettingsDialog({
   }, [open, settings, bridge]);
 
   useEffect(() => {
+    if (!open || !focusKey) return;
+    const timer = window.setTimeout(() => document.getElementById("xai-key")?.focus(), 40);
+    return () => window.clearTimeout(timer);
+  }, [open, focusKey]);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 1600);
     return () => window.clearTimeout(timer);
@@ -95,20 +105,20 @@ export function SettingsDialog({
           </p>
         }
       >
-        <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">PopBot</p>
+        <p className="text-[10px] tracking-[0.34em] text-[var(--accent)] uppercase">Popp Bot</p>
         <DialogTitle className="mt-1">Settings</DialogTitle>
-        <DialogDescription>PopBot does not speak. It opens and transfers voice calls in the Grok Bot app. Paste a key below to replace the one already saved on this PC.</DialogDescription>
+        <DialogDescription>Popp Bot does not speak. It opens and transfers voice calls in the Grok Bot app. Paste a key below to replace the one already saved on this PC.</DialogDescription>
         <div className="mt-5 space-y-4">
           <section className="settings-panel flex items-center gap-4">
-            <img src={poppAvatar} alt="" className="h-16 w-16 shrink-0 rounded-full object-cover object-top" />
+            <Emblem className="popp-portrait-settings" />
             <div>
               <p className="text-[10px] tracking-[0.28em] text-[var(--accent)] uppercase">Assistant</p>
-              <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">PopBot</h3>
+              <h3 className="font-display text-2xl leading-none text-[#f4f7fb]">Popp Bot</h3>
               <p className="setting-hint">This window only listens. PoppBot in the Grok Bot app is the voice.</p>
             </div>
           </section>
 
-          <Panel eyebrow="Voice" title="How PopBot sounds">
+          <Panel eyebrow="Voice" title="How Popp Bot sounds">
             <Field label="Windows voice" htmlFor="popp-voice">
               <select id="popp-voice" className="field" value={draft.poppVoice} onChange={(event) => void apply({ ...draft, poppVoice: event.target.value })}>
                 <option value="">Auto · Guy, Christopher, Ryan, then David. Cloud voice is Leo.</option>
@@ -153,18 +163,39 @@ export function SettingsDialog({
             <div>
               <div className="setting-row">
                 <Label htmlFor="voice-volume">Voice volume</Label>
-                <span className="text-sm text-white/70">{draft.voiceVolume.toFixed(1)}×</span>
+                <span className="text-sm text-white/70">{Math.round(draft.voiceVolume * 100)}%</span>
               </div>
-              <p className="setting-hint">2× is about twice as loud as 1.0.9. The limiter stops it clipping. Windows volume is separate.</p>
+              <p className="setting-hint">100% is full volume after a clean peak limit. It does not change the Windows volume.</p>
               <Slider
                 id="voice-volume"
                 className="mt-3"
-                min={0.5}
-                max={3}
-                step={0.1}
+                min={0}
+                max={1}
+                step={0.05}
                 value={[draft.voiceVolume]}
                 onValueChange={(value) => {
                   const next = { ...draftRef.current, voiceVolume: value[0] ?? draftRef.current.voiceVolume };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => void apply(draftRef.current)}
+              />
+            </div>
+            <div>
+              <div className="setting-row">
+                <Label htmlFor="doze-after">Sleep after</Label>
+                <span className="text-sm text-white/70">{draft.dozeAfterSec === 0 ? "Off" : `${Math.round(draft.dozeAfterSec / 60)} min`}</span>
+              </div>
+              <p className="setting-hint">No speech, click, or call for this long and Popp Bot dozes. He still listens for his name.</p>
+              <Slider
+                id="doze-after"
+                className="mt-3"
+                min={0}
+                max={600}
+                step={30}
+                value={[draft.dozeAfterSec]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, dozeAfterSec: value[0] ?? draftRef.current.dozeAfterSec };
                   draftRef.current = next;
                   setDraft(next);
                 }}
@@ -193,10 +224,10 @@ export function SettingsDialog({
             </Row>
             <div>
               <div className="setting-row">
-                <Label htmlFor="listen-timeout">PopBot listen timeout</Label>
+                <Label htmlFor="listen-timeout">Popp Bot listen timeout</Label>
                 <span className="text-sm text-white/70">{draft.listenSeconds <= 0 ? "Off" : `${draft.listenSeconds}s`}</span>
               </div>
-              <p className="setting-hint">Silence before PopBot waits for his name again. Speech and replies start it over. Say “go to sleep” to end it now. The call hang-up timer below is separate.</p>
+              <p className="setting-hint">Silence before Popp Bot waits for his name again. Speech and replies start it over. Say “go to sleep” to end it now. The call hang-up timer below is separate.</p>
               <Slider
                 id="listen-timeout"
                 className="mt-3"
@@ -304,6 +335,27 @@ export function SettingsDialog({
                 onValueCommit={() => void apply(draftRef.current)}
               />
             </div>
+            <div>
+              <div className="setting-row">
+                <Label htmlFor="caller-quiet">Quiet caller hang-up</Label>
+                <span className="text-sm text-white/70">{draft.callerQuietSec <= 0 ? "Off" : `${draft.callerQuietSec}s`}</span>
+              </div>
+              <p className="setting-hint">During a live call, end it when Jamie has not spoken for this long. The bot talking does not keep the call up.</p>
+              <Slider
+                id="caller-quiet"
+                className="mt-3"
+                min={0}
+                max={180}
+                step={15}
+                value={[draft.callerQuietSec]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, callerQuietSec: value[0] ?? 30 };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => void apply(draftRef.current)}
+              />
+            </div>
             <Field label="Transfer phrases" htmlFor="transfer-phrases" hint="One prefix per line.">
               <Textarea id="transfer-phrases" rows={5} value={draft.transferPhrases} onChange={(event) => setDraft({ ...draft, transferPhrases: event.target.value })} onBlur={() => void apply(draftRef.current)} />
             </Field>
@@ -328,7 +380,7 @@ export function SettingsDialog({
           </Panel>
 
           <Panel eyebrow="This PC" title="Window and updates">
-            <p className="setting-hint">A live call brings the Grok Bot app forward. PopBot stays in this window. Nothing is resized.</p>
+            <p className="setting-hint">A live call brings the Grok Bot app forward. Popp Bot stays in this window. Nothing is resized.</p>
             <Row label="Launch when Windows starts">
               <Switch checked={draft.launchAtStartup} onCheckedChange={(checked) => void apply({ ...draft, launchAtStartup: checked })} />
             </Row>
@@ -357,6 +409,13 @@ export function SettingsDialog({
             <Field label="xAI API key" htmlFor="xai-key" hint="Stored on this PC. The saved key is never shown.">
               <Input id="xai-key" type="password" autoComplete="off" value={xai} placeholder="Paste a new key to replace the saved one" onChange={(event) => setXai(event.target.value)} />
             </Field>
+            <p className="setting-hint">
+              Create a key at{" "}
+              <ExternalLink className="underline" href={XAI_CONSOLE_URL}>
+                console.x.ai
+              </ExternalLink>
+              .
+            </p>
             <Field label="ElevenLabs key, optional" htmlFor="eleven-key">
               <Input id="eleven-key" type="password" autoComplete="off" value={eleven} placeholder="Only if you designed a voice there" onChange={(event) => setEleven(event.target.value)} />
             </Field>

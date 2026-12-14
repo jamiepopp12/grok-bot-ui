@@ -101,6 +101,7 @@ describe("mid-call transfer", () => {
       "connect to",
       "connect",
       "switch to",
+      "send me to",
       "talk to",
       "call",
       "go to",

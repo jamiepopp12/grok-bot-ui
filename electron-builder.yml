@@ -1,5 +1,5 @@
 appId: com.jamiepopp.grokui
-productName: PopBot
+productName: Popp Bot
 executableName: GrokBotUI
 copyright: Personal use only. Not for redistribution.
 directories:
@@ -40,5 +40,5 @@ nsis:
   allowToChangeInstallationDirectory: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: PopBot
-  uninstallDisplayName: PopBot
+  shortcutName: Popp Bot
+  uninstallDisplayName: Popp Bot
