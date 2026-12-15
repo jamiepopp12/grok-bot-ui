@@ -205,6 +205,27 @@ export function SettingsDialog({
                 }}
               />
             </div>
+            <div>
+              <div className="setting-row">
+                <Label htmlFor="reaction-cooldown">Reaction cooldown</Label>
+                <span className="text-sm text-white/70">{draft.reactionCooldownSec ?? 18}s</span>
+              </div>
+              <p className="setting-hint">One spoken reaction, then this long of a pause. Transfers are never held for it.</p>
+              <Slider
+                id="reaction-cooldown"
+                className="mt-3"
+                min={15}
+                max={20}
+                step={1}
+                value={[draft.reactionCooldownSec ?? 18]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, reactionCooldownSec: value[0] ?? 18 };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => void apply(draftRef.current)}
+              />
+            </div>
             <div className="setting-row">
               <div>
                 <p className="text-sm text-[#f4f7fb]">Roaming avatar</p>

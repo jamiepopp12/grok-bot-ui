@@ -20,6 +20,7 @@ export interface ResolvedClip {
   src: string | null;
   loop: boolean;
   poster: string | null;
+  durationMs: number;
 }
 
 const ONE_SHOT = new Set(["wave", "laugh", "laughing", "thumb", "thumbsup", "thumbs-up", "thumbs_up", "salute"]);
@@ -169,9 +170,9 @@ export function resolveClip(manifest: EmoteManifest, state: string, urls: Map<st
     const clip = manifest.clips.find((item) => item.id === key);
     if (!clip) continue;
     const src = lookupClipUrl(urls, clip.src) ?? (clip.fallback ? lookupClipUrl(urls, clip.fallback) : null);
-    if (src) return { src, loop: clip.loop, poster };
+    if (src) return { src, loop: clip.loop, poster, durationMs: clip.durationMs };
   }
-  return { src: null, loop: false, poster };
+  return { src: null, loop: false, poster, durationMs: 4000 };
 }
 
 export type CallEmote = "idle" | "listening" | "talking" | "thinking";
@@ -186,9 +187,9 @@ export function emoteForPose(pose: "idle" | "listening" | "talking" | "connectin
 export function resolveClipById(manifest: EmoteManifest, id: string, urls: Map<string, string>): ResolvedClip {
   const poster = manifest.poster ? lookupClipUrl(urls, manifest.poster) : null;
   const clip = manifest.clips.find((item) => item.id === id.toLowerCase());
-  if (!clip) return { src: null, loop: false, poster };
+  if (!clip) return { src: null, loop: false, poster, durationMs: 4000 };
   const src = lookupClipUrl(urls, clip.src) ?? (clip.fallback ? lookupClipUrl(urls, clip.fallback) : null);
-  return { src, loop: false, poster };
+  return { src, loop: false, poster, durationMs: clip.durationMs };
 }
 
 export function groupEmotes(clips: EmoteClip[]): { category: EmoteCategory; clips: EmoteClip[] }[] {

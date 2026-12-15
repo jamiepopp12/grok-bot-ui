@@ -10,7 +10,8 @@ import { EmotePlayer } from "../emotes/EmotePlayer";
 import { popbotLibrary } from "../emotes/library";
 import { FUN_EMOTE_MS, pickFunEmote, resolveClip, resolveClipById } from "../emotes/manifest";
 import { transferredAvatar } from "../../secretary/avatar";
-import { faceForCall } from "../../secretary/call-emote";
+import { faceForCall, gateReaction, landingClip, stepMicHype, type MicHypeState } from "../../secretary/call-emote";
+import { localIntent } from "../../secretary/intent";
 import { deskPresence } from "../../secretary/call-signals";
 import { dozeDue } from "../../secretary/doze";
 import { monogramUrl } from "../monogram";
@@ -58,7 +59,15 @@ export function SecretaryOverlay({
   const name = bot?.name ?? "Popp Bot";
   const accent = bot?.accent || character.accent;
   const library = popbotLibrary();
-  const face = wakeClip
+  const [reaction, setReaction] = useState<{ clips: string[]; index: number; fly: boolean } | null>(null);
+  const reactionAt = useRef<number | null>(null);
+  const phaseWas = useRef(desk.state.phase);
+  const hypeRef = useRef<MicHypeState>({ since: null, previous: 0 });
+  const heardReaction = useRef("");
+  const reactionFace = reaction?.clips[reaction.index] ?? null;
+  const face = reactionFace
+    ? reactionFace
+    : wakeClip
     ? "wave"
     : picked && !asleep
       ? picked
@@ -67,12 +76,13 @@ export function SecretaryOverlay({
           connecting: desk.state.pose === "connecting",
           grokTalking: desk.callTalking,
           micTalking: desk.micLive,
-          line: desk.heardLine,
+          line: "",
           dozing: asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking"),
         });
-  const popbotClip = picked && !asleep && !wakeClip
+  const popbotClipRaw = picked && !asleep && !wakeClip && !reaction
     ? resolveClipById(library.manifest, picked, library.urls)
     : resolveClip(library.manifest, face, library.urls);
+  const popbotClip = reaction ? { ...popbotClipRaw, loop: false } : popbotClipRaw;
   const avatar = transferredAvatar(desk.state.botId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   const portrait = avatar.src;
   const resting = asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
@@ -135,6 +145,17 @@ export function SecretaryOverlay({
         smoothed.current += (target - smoothed.current) * 0.18;
         node.style.setProperty("--mic", smoothed.current.toFixed(3));
         node.dataset.listening = desk.micLive ? "true" : "false";
+        if (desk.state.botId === POPP_BOT_ID && desk.state.phase !== "transferring") {
+          const hype = stepMicHype(hypeRef.current, desk.levelRef.current, Date.now());
+          hypeRef.current = hype.state;
+          if (hype.clip && reactionAt.current != null && Date.now() - reactionAt.current < (settingsRef.current.reactionCooldownSec ?? 18) * 1000) {
+            hypeRef.current = { since: null, previous: desk.levelRef.current };
+          } else if (hype.clip) {
+            reactionAt.current = Date.now();
+            setReaction({ clips: [hype.clip], index: 0, fly: false });
+            bridge.deskLog(`reaction ${hype.clip}`);
+          }
+        }
       }
       frame = requestAnimationFrame(tick);
     };
@@ -161,6 +182,7 @@ export function SecretaryOverlay({
         funny,
         waking: wakeClip || desk.state.phase === "waking",
         sleeping: asleep || presence.id === "sleeping",
+        reactionFly: reaction?.fly === true,
       });
       const current = motionRef.current;
       if (current.mode !== mode) {
@@ -179,7 +201,7 @@ export function SecretaryOverlay({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [asleep, demo, desk.callTalking, desk.micLive, desk.state.phase, presence.id, saver, settings.roamAvatar, settings.roamPinned, wakeClip]);
+  }, [asleep, demo, desk.callTalking, desk.micLive, desk.state.phase, presence.id, reaction?.fly, saver, settings.roamAvatar, settings.roamPinned, wakeClip]);
 
   useEffect(() => {
     document.title = APP_VISIBLE_NAME;
@@ -257,6 +279,35 @@ export function SecretaryOverlay({
     }, 400);
     return () => window.clearInterval(timer);
   }, [desk.levelRef, desk.micLive, desk.state.phase, settings.dozeAfterSec]);
+
+  useEffect(() => {
+    const line = desk.heardLine.trim();
+    if (!line || line === heardReaction.current || desk.state.botId !== POPP_BOT_ID) return;
+    heardReaction.current = line;
+    const intent = localIntent(line);
+    const gated = gateReaction({
+      line,
+      source: "jamie",
+      intent: intent.type === "transfer" || intent.type === "hangup" ? intent.type : "none",
+      now: Date.now(),
+      lastAt: reactionAt.current,
+      cooldownSec: settingsRef.current.reactionCooldownSec ?? 18,
+    });
+    reactionAt.current = gated.lastAt;
+    if (!gated.reaction) return;
+    setReaction({ clips: gated.reaction.clips, index: 0, fly: gated.reaction.fly });
+    bridge.deskLog(`reaction ${gated.reaction.clips.join(" ")}`);
+  }, [bridge, desk.heardLine, desk.state.botId]);
+
+  useEffect(() => {
+    const previous = phaseWas.current;
+    phaseWas.current = desk.state.phase;
+    if (desk.state.botId !== POPP_BOT_ID) return;
+    const landing = landingClip(previous, desk.state.phase);
+    if (!landing) return;
+    setReaction({ clips: [landing], index: 0, fly: false });
+    bridge.deskLog(`reaction ${landing}`);
+  }, [bridge, desk.state.botId, desk.state.phase]);
 
   useEffect(() => {
     if (!settings.funEmotes || asleep) return;
@@ -417,7 +468,14 @@ export function SecretaryOverlay({
           }}
         >
           {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
-            <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => setPicked(null)} />
+            <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => {
+              setReaction((current) => {
+                if (!current) return null;
+                if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
+                return null;
+              });
+              setPicked(null);
+            }} />
           ) : (
             <img className={`secretary-portrait is-framed${popping ? " is-pop" : ""}`} data-testid="avatar-other" data-bot={demo === "other" ? "homer" : desk.state.botId} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
           )}

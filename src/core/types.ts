@@ -150,6 +150,8 @@ export interface Settings {
   voiceVolume: number;
   /** Grok Bot audio-session level, 0 to 1. 1 is the WASAPI ceiling. */
   callVolume: number;
+  /** Seconds before another spoken reaction. 15 to 20. Default 18. */
+  reactionCooldownSec: number;
   /** Avatar walks the work area when nothing is being said. */
   roamAvatar: boolean;
   /** Keep the avatar in the settled spot. */

@@ -25,8 +25,8 @@ describe("doze, call faces, avatar, and full volume", () => {
     expect(faceForCall({ phase: "calling", connecting: false, grokTalking: false, micTalking: true, line: "", dozing: false })).toBe("listening");
     expect(faceForCall({ phase: "transferring", connecting: true, grokTalking: false, micTalking: false, line: "", dozing: false })).toBe("thinking");
     expect(faceForCall({ phase: "calling", connecting: false, grokTalking: true, micTalking: false, line: "that is funny", dozing: false })).toBe("laugh");
-    expect(reactionFromLine("wow")).toBe("surprised");
-    expect(reactionFromLine("I am confused")).toBe("confused");
+    expect(reactionFromLine("wow")?.clips).toEqual(["surprised"]);
+    expect(reactionFromLine("I am confused")?.clips).toEqual(["confused"]);
     expect(faceForCall({ phase: "idle", connecting: false, grokTalking: false, micTalking: false, line: "", dozing: true })).toBe("sleep");
   });
 

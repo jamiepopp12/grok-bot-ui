@@ -24,10 +24,12 @@ export function motionMode(input: {
   funny: boolean;
   waking: boolean;
   sleeping: boolean;
+  reactionFly?: boolean;
 }): MotionMode {
+  if (input.phase === "transferring") return input.roam && !input.pinned && !input.saver ? "slide" : "settle";
+  if (input.reactionFly && !input.pinned && !input.saver) return "fly";
   if (!input.roam || input.pinned || input.saver) return "settle";
-  if (input.listening || input.talking || input.phase === "transferring" || input.phase === "calling" || input.phase === "waking") {
-    if (input.phase === "transferring") return "slide";
+  if (input.listening || input.talking || input.phase === "calling" || input.phase === "waking") {
     return "settle";
   }
   if (input.funny) return "fly";

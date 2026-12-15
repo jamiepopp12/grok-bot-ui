@@ -4,6 +4,7 @@ import { DEFAULT_HANGUP_PHRASES, DEFAULT_TRANSFER_PHRASES } from "../bots/phrase
 import { DEFAULT_CALL_NAMES, DEFAULT_HANGUP_NAMES } from "./uia";
 import { POPP_ROBOT_DEFAULT, migrateVoiceVolume, VOICE_VOLUME_DEFAULT, VOICE_VOLUME_MAX, VOICE_VOLUME_MIN } from "./popp-voice";
 import { CALL_VOLUME_DEFAULT } from "../secretary/call-volume";
+import { REACTION_COOLDOWN_DEFAULT_SEC } from "../secretary/call-emote";
 import { DOZE_AFTER_SEC_DEFAULT } from "../secretary/doze";
 import { DEFAULT_MODEL, type Settings, type WakeSensitivity } from "./types";
 
@@ -68,6 +69,7 @@ const settingsSchema = z.object({
   roboticEffect: z.number().min(0).max(0.3).default(POPP_ROBOT_DEFAULT),
   voiceVolume: z.number().min(VOICE_VOLUME_MIN).max(VOICE_VOLUME_MAX).default(VOICE_VOLUME_DEFAULT),
   callVolume: z.number().min(0).max(1).default(CALL_VOLUME_DEFAULT),
+  reactionCooldownSec: z.number().int().min(15).max(20).default(REACTION_COOLDOWN_DEFAULT_SEC),
   roamAvatar: z.boolean().default(true),
   roamPinned: z.boolean().default(false),
   dozeAfterSec: z.number().int().min(0).max(900).default(DOZE_AFTER_SEC_DEFAULT),

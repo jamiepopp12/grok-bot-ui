@@ -33,6 +33,8 @@ export function useSecretary(settings: Settings): {
   const bridge = getBridge();
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const fastFiredRef = useRef(false);
+  const lastIntentTextRef = useRef("");
   const stateRef = useRef<SecretaryState>(createSecretary());
   const [state, setState] = useState<SecretaryState>(stateRef.current);
   const [micReady, setMicReady] = useState(true);
@@ -109,11 +111,11 @@ export function useSecretary(settings: Settings): {
             if (keepCallAfterMiss(error, stateRef.current.phase)) return;
             const name = stateRef.current.botId || "that bot";
             setNote(`Transfer to ${name} failed`);
-            fastFired = false;
+            fastFiredRef.current = false;
             return;
           }
           setNote(null);
-          fastFired = false;
+          fastFiredRef.current = false;
           bridge.deskLog(`secretary ${batch.map((action) => action.type).join(" ")}`);
         } catch (error) {
           bridge.deskLog(`secretary drive ${error instanceof Error ? error.message : "failed"}`);
@@ -138,7 +140,6 @@ export function useSecretary(settings: Settings): {
       }
       return whisper.transcribe(pcm, 16000);
     };
-    let fastFired = false;
     let partialAt = 0;
     let partialBusy = false;
     let queuedPartial: Float32Array | null = null;
@@ -153,7 +154,7 @@ export function useSecretary(settings: Settings): {
       const policy = partialDuringTransfer(phase);
       if (policy === "drop") return;
       bridge.deskLog(`partial-live ${phase}`);
-      if (policy !== "classify" || fastFired) return;
+      if (policy !== "classify" || fastFiredRef.current) return;
       if (partialBusy) {
         queuedPartial = pcm;
         return;
@@ -170,7 +171,7 @@ export function useSecretary(settings: Settings): {
       partialBusy = false;
       const next = queuedPartial;
       queuedPartial = null;
-      if (!stopped && !fastFired && text) {
+      if (!stopped && text && (!fastFiredRef.current || text !== lastIntentTextRef.current)) {
         if (shouldHoldCommand(stateRef.current.phase)) {
           heldLines.current.push(text);
           bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
@@ -178,14 +179,15 @@ export function useSecretary(settings: Settings): {
           const intent = localIntent(text);
           bridge.deskLog(intentLog("partial", text, intent, "matcher"));
           if (intent.type !== "none") {
-            fastFired = true;
+            fastFiredRef.current = true;
+            lastIntentTextRef.current = text;
             const race = markTransferUi(Date.now());
             bridge.deskLog(`transfer ui ${hangupDecisionMs(partialAt, race.uiAt)}ms before grok`);
             applyRef.current({ type: "intent", intent });
           }
         }
       }
-      if (next && !stopped && !fastFired) void onPartial(next);
+      if (next && !stopped && !fastFiredRef.current) void onPartial(next);
     };
     const onSegment = async (pcm: Float32Array) => {
       noteSpeech();
@@ -193,7 +195,7 @@ export function useSecretary(settings: Settings): {
       setMicLive(false);
       setHeard((count) => count + 1);
       micUntilRef.current = Date.now() + MIC_TAIL_MS;
-      if (fastFired) return;
+      if (fastFiredRef.current) return;
       let text = "";
       try {
         text = (await transcribe(pcm)).trim();
@@ -218,7 +220,7 @@ export function useSecretary(settings: Settings): {
       const local = localIntent(text);
       bridge.deskLog(intentLog("final", text, local, "matcher"));
       if (local.type !== "none") {
-        fastFired = true;
+        fastFiredRef.current = true;
         bridge.deskLog(`transfer fast ${local.type} ${hangupDecisionMs(Date.now(), Date.now())}ms`);
         applyRef.current({ type: "intent", intent: local });
         return;
@@ -243,11 +245,12 @@ export function useSecretary(settings: Settings): {
       }
     };
     const runIntent = async (text: string, kind: "partial" | "final") => {
-      if (stopped || fastFired || !text.trim()) return;
+      if (stopped || !text.trim() || (fastFiredRef.current && text === lastIntentTextRef.current)) return;
       const local = localIntent(text);
       bridge.deskLog(intentLog(kind, text, local, "matcher"));
       if (local.type !== "none") {
-        fastFired = true;
+        fastFiredRef.current = true;
+        lastIntentTextRef.current = text;
         const race = markTransferUi(Date.now());
         bridge.deskLog(`transfer ui ${hangupDecisionMs(Date.now(), race.uiAt)}ms before grok`);
         applyRef.current({ type: "intent", intent: local });
@@ -266,8 +269,9 @@ export function useSecretary(settings: Settings): {
           return body;
         });
         bridge.deskLog(intentLog("final", text, intent, "model"));
-        if (!stopped && !fastFired && intent.type !== "none") {
-          fastFired = true;
+        if (!stopped && (!fastFiredRef.current || text !== lastIntentTextRef.current) && intent.type !== "none") {
+          fastFiredRef.current = true;
+          lastIntentTextRef.current = text;
           applyRef.current({ type: "intent", intent });
         }
       } catch {
@@ -299,10 +303,11 @@ export function useSecretary(settings: Settings): {
         bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
         return;
       }
-      if (policy !== "classify" || fastFired || !text) return;
+      if (policy !== "classify" || !text || (fastFiredRef.current && text === lastIntentTextRef.current)) return;
       const intent = localIntent(text);
       if (intent.type === "none") return;
-      fastFired = true;
+      fastFiredRef.current = true;
+      lastIntentTextRef.current = text;
       const race = markTransferUi(Date.now());
       bridge.deskLog(`transfer ui ${hangupDecisionMs(Date.now(), race.uiAt)}ms before grok`);
       applyRef.current({ type: "intent", intent });
@@ -311,7 +316,7 @@ export function useSecretary(settings: Settings): {
       .start(settingsRef.current.micDeviceId, {
         onStart() {
           speakingRef.current = true;
-          fastFired = false;
+          fastFiredRef.current = false;
           setMicLive(true);
           setHeard((count) => count + 1);
         },
