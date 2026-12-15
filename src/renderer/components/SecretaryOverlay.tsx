@@ -167,9 +167,10 @@ export function SecretaryOverlay({
         current.mode = mode;
         current.started = now;
       }
-      const width = window.innerWidth || 1100;
-      const height = window.innerHeight || 700;
-      motionRef.current = stepMotion(current, now, width, height, 220);
+      const stage = ringRef.current?.offsetParent instanceof HTMLElement ? ringRef.current.offsetParent : null;
+      const width = stage?.clientWidth || window.innerWidth || 1100;
+      const height = stage?.clientHeight || window.innerHeight || 700;
+      motionRef.current = stepMotion(current, now, width, height, 320);
       if (now - painted > 90) {
         painted = now;
         setMotion({ ...motionRef.current });

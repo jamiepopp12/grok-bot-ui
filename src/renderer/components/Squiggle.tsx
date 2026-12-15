@@ -4,8 +4,8 @@ export function Squiggle({ mode, level }: { mode: "listen" | "talk" | "off"; lev
   const amp = Math.max(0.15, Math.min(1, level));
   const talk = mode === "talk";
   const d = talk
-    ? `M4 18 Q 16 ${18 - 14 * amp} 28 18 T 52 18 T 76 18`
-    : `M4 14 Q 14 ${14 - 10 * amp} 24 20 T 44 ${14 + 8 * amp} T 64 14 T 84 ${14 - 6 * amp}`;
+    ? `M2 28 C 12 ${28 - 22 * amp}, 22 ${6 + 8 * amp}, 32 28 S 52 ${28 - 18 * amp}, 62 28 S 82 ${8 * amp}, 86 28`
+    : `M2 22 Q 12 ${22 - 12 * amp} 22 22 T 42 22 T 62 22 T 82 22`;
   return (
     <svg className={`popbot-squiggle is-${mode}`} data-testid={`squiggle-${mode}`} viewBox="0 0 88 32" aria-hidden="true">
       <path d={d} />
