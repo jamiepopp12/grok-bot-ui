@@ -8,6 +8,8 @@ import { NEW_BOT_TEMPLATE } from "../core/template";
 import type { PhraseBook } from "../bots/personality";
 import { freshPhraseBook, parsePhraseBook } from "../bots/personality";
 import type { ScanCommandResult, ScanConfig, ScanSecretPatch, ScanSnapshot } from "../core/scan-types";
+import { SHOT_AGENDA, SHOT_DASHBOARD, SHOT_EMAIL, SHOT_NOTES, SHOT_STATUS } from "../office/fixtures";
+import type { OfficeCommand, OfficePrefs, OfficeProvider, OfficeResult, OfficeStatus } from "../office/types";
 import type { ApiMessage, Character, ReasoningEffort, Settings, TtsPreference, VoiceSettings } from "../core/types";
 import { testXaiKey } from "../core/xai";
 import { previewRun, previewSaveConfig, previewSaveSecrets, previewSnapshot, previewSubscribe } from "./scan-preview";
@@ -105,6 +107,13 @@ export interface DeskBridge {
   scansVoicePhase(phase: string): void;
   onScansUpdated(onUpdate: () => void): () => void;
   onTrayScans(onOpen: () => void): () => void;
+  onTrayDesk(onOpen: () => void): () => void;
+  officeStatus(): Promise<OfficeStatus>;
+  officeCommand(command: OfficeCommand): Promise<OfficeResult>;
+  officeConnect(provider: OfficeProvider): Promise<{ ok: boolean; message: string }>;
+  officeDisconnect(provider: OfficeProvider): Promise<{ ok: boolean }>;
+  officeSave(partial: Partial<OfficePrefs>): Promise<OfficeStatus | void>;
+  onOfficeAlert(onAlert: (alert: { kind: "reminder" | "timer" | "meeting"; title: string; body: string }) => void): () => void;
 }
 
 export interface SecretaryPoll {
@@ -401,6 +410,36 @@ const previewBridge: DeskBridge = {
     return previewSubscribe(onUpdate);
   },
   onTrayScans() {
+    return () => undefined;
+  },
+  onTrayDesk() {
+    return () => undefined;
+  },
+  async officeStatus() {
+    return SHOT_STATUS;
+  },
+  async officeCommand(command) {
+    const base: OfficeResult = { ok: true, speech: "", view: null, alert: null, dashboard: null, agenda: [], email: null, notes: [], dictate: false, reminders: [] };
+    if (command.type === "dashboard") return { ...base, speech: "74 degrees and partly cloudy in ChampionsGate / Celebration. The 10-year is 4.18.", view: "dashboard", dashboard: SHOT_DASHBOARD };
+    if (command.type === "agenda") return { ...base, speech: "You have 3 things today.", view: "agenda", agenda: SHOT_AGENDA };
+    if (command.type === "email") return { ...base, speech: "Two messages need you. From Bob Carter, Invoice 14 is due Friday.", view: "email", email: SHOT_EMAIL };
+    if (command.type === "notes-list" || command.type === "note" || command.type === "dictate-stop") return { ...base, speech: "Saved.", view: "notes", notes: SHOT_NOTES };
+    if (command.type === "accounts") return { ...base, view: "accounts" };
+    if (command.type === "timer") return { ...base, speech: "Timer set." };
+    if (command.type === "reminder") return { ...base, speech: "I'll remind you." };
+    if (command.type === "open") return { ...base, speech: "That opens from the installed app." };
+    return base;
+  },
+  async officeConnect() {
+    return { ok: false, message: "Sign-in opens in the installed app after the client ID is saved." };
+  },
+  async officeDisconnect() {
+    return { ok: true };
+  },
+  async officeSave() {
+    return SHOT_STATUS;
+  },
+  onOfficeAlert() {
     return () => undefined;
   },
 };

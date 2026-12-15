@@ -105,3 +105,25 @@ export function stopScanHost(): void {
   engine?.stop();
   engine = null;
 }
+
+export function scanOrderSources() {
+  const snap = engine?.snapshot();
+  if (!snap) return [];
+  return snap.sources
+    .filter((source) => source.kind === "etsy" || source.kind === "ebay" || source.kind === "shopify")
+    .map((source) => ({
+      id: source.id,
+      name: source.name,
+      kind: source.kind,
+      phase: source.phase,
+      items: source.items.map((item) => ({ id: item.id, type: item.type, title: item.title, at: item.at, shop: item.shop })),
+    }));
+}
+
+export function scanAiBudget(): { spentUsd: number; capUsd: number } {
+  return engine?.aiBudget() ?? { spentUsd: 0, capUsd: 5 };
+}
+
+export function scanNoteAi(tokensIn: number, tokensOut: number): void {
+  engine?.noteAiSpend(tokensIn, tokensOut);
+}

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.5.0
+
+Popp Bot can run the desk without starting a Grok Bot call. Say what you want, or open Desk from the menu. Wake, stay-on-top, keep-listening, transfer, and the Scan menu are unchanged. "Talk to Marge" is still a transfer.
+
+Calendar shows today's Google and Outlook agenda and a heads-up before a meeting. The lead time is 10 minutes until you change it. Sign-in is OAuth with PKCE on 127.0.0.1:47332, read-only scopes, and the tokens stay in Electron safeStorage.
+
+Reminders and timers stay on this PC, survive a restart, and can be listed or cancelled by voice. A due item shows a Windows toast, an on-screen card with the avatar, and a chime.
+
+The desk shows open Etsy, eBay, and Shopify orders when those scans are connected, the weather for ChampionsGate / Celebration, and the Treasury 10-year. Scan alerts stay in the Scan menu.
+
+"What's important in my email?" reads unread Gmail and Outlook mail and says what needs you. Importance uses grok-4.3 when the saved xAI key is under the monthly cap, and a keyword check otherwise. The app cannot send, reply, delete, archive, or mark mail read.
+
+"Take a note" writes Markdown into `%USERPROFILE%\OneDrive\Popp Bot Notes`, or another folder you set. "Open Bambu Studio" and "open my quote folder" use an allowlist of apps and folders. Nothing is run through a shell.
+
+Accounts is where Google, Microsoft, the heads-up, the weather place, the notes folder, and the allowlist are connected or removed. Network failures stay on screen. There is no telemetry.
+
+The CI artifact is `GrokBotUI-Setup-2.5.0`.
+
 ## 2.4.0
 
 Scans run inside Popp Bot, grouped by bot. Etsy (Betsy and Popp Custom Creations), Publix (BOGO), health weather, hurricane and rain, obituaries, rates, and the news feeds that can be fetched without a login are on the schedule. Signed-in browser jobs stay listed under “Stays with the bot.” The obituary check asks grok-4.3 by default, and only a widely known death wakes Grim Reaper immediately. If that key is missing or the monthly cap is hit, obituaries and the other optional news feeds wait for one digest at 7 PM ET. Rule alerts such as a new Etsy order, a Publix BOGO, a weather warning, or a rate move still wake right away. Optional grok-4.3 calls have a per-scan switch and a monthly cap. Results go to `%LOCALAPPDATA%\Grok UI\offload`. A webhook and a desktop notification fire only when a rule marks something important. API keys, tokens, and webhook secrets stay in the Windows secure store.

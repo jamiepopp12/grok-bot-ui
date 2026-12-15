@@ -6,6 +6,7 @@ import { parseSettings } from "../core/settings";
 import type { Character, Settings } from "../core/types";
 import leaderJson from "../../public/characters/popp-bot.json";
 import { Onboarding } from "./components/Onboarding";
+import { OfficeShot } from "./components/OfficeDock";
 import { SecretaryOverlay } from "./components/SecretaryOverlay";
 import { ShotStation } from "./components/Station";
 import { StatusPill } from "./components/StatusPill";
@@ -50,6 +51,9 @@ export function App() {
         </section>
       </main>
     );
+  }
+  if (shot === "dashboard" || shot === "agenda" || shot === "email" || shot === "notes" || shot === "settings" || shot === "headsup" || shot === "reminder") {
+    return <OfficeShot which={shot} />;
   }
   if (shot === "idle" || shot === "listening" || shot === "talking" || shot === "thinking" || shot === "wave" || shot === "laugh" || shot === "salute" || shot === "sleep" || shot === "fly") {
     return <ShotStation character={bundled} shot={shot} chatOpen={params.get("chat") !== "closed"} />;

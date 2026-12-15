@@ -168,6 +168,26 @@ export interface Settings {
   learnedSend: { name: string; automationId: string; controlType: string; path: string[] } | null;
   messageBoxNames: string;
   sendButtonNames: string;
+  /** Minutes before a meeting to show a heads-up. Default 10. */
+  meetingLeadMin: number;
+  /** Place name for the desk weather card. */
+  weatherLabel: string;
+  weatherLat: number;
+  weatherLon: number;
+  /** Empty uses %USERPROFILE%\OneDrive\Popp Bot Notes. */
+  notesDir: string;
+  /** Public OAuth client ids. Tokens are not stored here. */
+  googleClientId: string;
+  microsoftClientId: string;
+  /** Empty until Jamie saves a list. The app then discovers Start-menu defaults. */
+  launchers: OfficeLauncher[];
+}
+
+export interface OfficeLauncher {
+  id: string;
+  label: string;
+  kind: "app" | "folder";
+  target: string;
 }
 
 export const DEFAULT_MODEL = "grok-4.7";

@@ -67,7 +67,7 @@ async function getJson<T>(url: string, fetchImpl: typeof fetch): Promise<T> {
   let response: Response;
   try {
     response = await fetchImpl(url, {
-      headers: { accept: "application/json", "user-agent": "PoppBot/2.4.0" },
+      headers: { accept: "application/json", "user-agent": "PoppBot/2.5.0" },
       signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {

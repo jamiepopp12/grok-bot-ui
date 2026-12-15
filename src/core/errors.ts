@@ -55,5 +55,6 @@ export function redactSecrets(text: string): string {
   return text
     .replace(/\bxai-[A-Za-z0-9_-]{6,}\b/g, "xai-…")
     .replace(/\bsk_[A-Za-z0-9_-]{6,}\b/g, "sk_…")
-    .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, "Bearer …");
+    .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, "Bearer …")
+    .replace(/((?:access|refresh|id)_token|code)(["']?\s*[:=]\s*["']?)[^\s"',}&]+/gi, "$1$2[redacted]");
 }
