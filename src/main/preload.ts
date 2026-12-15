@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type { ScanConfig, ScanSecretPatch } from "../core/scan-types";
 import type { ApiMessage, ReasoningEffort, Settings, TtsPreference, VoiceSettings } from "../core/types";
 
 interface ChatRequest {
@@ -76,6 +77,8 @@ contextBridge.exposeInMainWorld("desk", {
   windowControl: (action: "minimize" | "close" | "maximize" | "fullscreen") => ipcRenderer.invoke("window:control", action),
   setAlwaysOnTop: (on: boolean) => ipcRenderer.invoke("window:topmost", on),
   setCallCover: (on: boolean) => ipcRenderer.invoke("window:call-cover", on),
+  setPointerPassthrough: (on: boolean) => ipcRenderer.invoke("window:passthrough", on),
+  applyCallVolume: (level: number) => ipcRenderer.invoke("audio:call-volume", level),
   quit: () => ipcRenderer.invoke("app:quit"),
   syncTray: () => ipcRenderer.invoke("tray:sync"),
   openGrokBot: () => ipcRenderer.invoke("grok:open"),
@@ -133,6 +136,21 @@ contextBridge.exposeInMainWorld("desk", {
     const listener = (_event: IpcRendererEvent, partial: Partial<Settings>) => onPatch(partial);
     ipcRenderer.on("tray-patch", listener);
     return () => ipcRenderer.removeListener("tray-patch", listener);
+  },
+  scansSnapshot: () => ipcRenderer.invoke("scans:snapshot"),
+  scansSaveConfig: (config: ScanConfig) => ipcRenderer.invoke("scans:config", config),
+  scansSaveSecrets: (patch: ScanSecretPatch) => ipcRenderer.invoke("scans:secrets", patch),
+  scansRun: (id: string) => ipcRenderer.invoke("scans:run", id),
+  scansVoicePhase: (phase: string) => ipcRenderer.send("scans:voice-phase", phase),
+  onScansUpdated: (onUpdate: () => void) => {
+    const listener = () => onUpdate();
+    ipcRenderer.on("scans-updated", listener);
+    return () => ipcRenderer.removeListener("scans-updated", listener);
+  },
+  onTrayScans: (onOpen: () => void) => {
+    const listener = () => onOpen();
+    ipcRenderer.on("tray-scans", listener);
+    return () => ipcRenderer.removeListener("tray-scans", listener);
   },
   onTransferProbe: (onMessage: (message: { id?: number; kind?: string; text?: string }) => void) => {
     const listener = (_event: IpcRendererEvent, message: { id?: number; kind?: string; text?: string }) => onMessage(message);

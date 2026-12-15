@@ -898,6 +898,12 @@ html[data-overlay="float"] #root {
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
 }
 
+.secretary-portrait.is-framed {
+  border: 4px solid #e4c27a;
+  border-radius: 28px;
+  box-shadow: 0 0 0 8px rgba(228, 194, 122, 0.35), 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
 .secretary-portrait.is-bob {
   animation: secretary-float 3.4s ease-in-out infinite;
 }
@@ -1095,8 +1101,67 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-avatar-wrap {
-  position: relative;
-  width: min(42vw, 360px);
+  position: absolute;
+  z-index: 2;
+  width: 220px;
+  height: 320px;
+  pointer-events: auto;
+  transition: left 80ms linear, top 80ms linear;
+}
+
+.popbot-squiggle {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 4px;
+  z-index: 6;
+  height: 40px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.popbot-squiggle.is-talk {
+  bottom: 4px;
+  height: 48px;
+}
+
+.popbot-squiggle path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-width: 3;
+  transition: d 120ms linear;
+}
+
+.popbot-squiggle.is-listen path {
+  stroke: #7fe7ff;
+}
+
+.popbot-squiggle.is-talk path {
+  stroke: #e4c27a;
+  stroke-dasharray: 4 6;
+}
+
+.popbot-error-pill {
+  position: absolute;
+  z-index: 3;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: #8a2a2a;
+  color: #fff;
+  font-size: 14px;
+}
+
+.popbot-shell[data-roam="on"] {
+  background: transparent;
+}
+
+.popbot-shell[data-roam="on"] .popbot-titlebar,
+.popbot-shell[data-roam="on"] .popbot-stage {
+  background: transparent;
 }
 
 .popbot-avatar-wrap[data-presence="sleeping"] {
@@ -1104,15 +1169,7 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-mic-ring {
-  position: absolute;
-  inset: -7px;
-  z-index: 1;
-  border: 2px solid rgba(180, 196, 214, 0.28);
-  border-radius: 36px;
-  opacity: 0.28;
-  pointer-events: none;
-  transform: scale(1);
-  will-change: transform, opacity;
+  display: none;
 }
 
 .popbot-avatar-wrap[data-listening="true"] .popbot-mic-ring {
@@ -1305,15 +1362,18 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-shell .emote-stage {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 3 / 4;
-  border-radius: 32px;
-  box-shadow:
-    0 0 0 1px rgba(127, 231, 255, 0.55),
-    0 0 28px rgba(127, 231, 255, 0.32),
-    0 24px 50px rgba(0, 0, 0, 0.45);
-  animation: secretary-float 5.4s ease-in-out infinite;
+  width: 220px;
+  height: 280px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+  overflow: visible;
+}
+
+.popbot-shell .emote-video,
+.popbot-shell .emote-still {
+  object-fit: contain;
 }
 
 .popbot-stage h1 {
@@ -1466,5 +1526,75 @@ html[data-overlay="float"] #root {
 @keyframes popbot-fade {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+
+.scan-sheet {
+  width: min(920px, calc(100vw - 1.5rem));
+}
+
+.scan-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-radius: 1.2rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  padding: 0.85rem 1rem;
+  color: #f4f7fb;
+  text-align: left;
+}
+
+.scan-row.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.scan-row strong {
+  margin-right: 0.6rem;
+  font-weight: 600;
+}
+
+.scan-meta {
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 0.78rem;
+  text-align: right;
+}
+
+.scan-pill {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 0.1rem 0.5rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.scan-pill.is-ok {
+  color: #b8ffd4;
+}
+
+.scan-pill.is-error {
+  color: #ffc1c1;
+}
+
+.scan-pill.is-not_configured,
+.scan-pill.is-stub,
+.scan-pill.is-disabled {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+@media (max-width: 640px) {
+  .scan-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .scan-meta {
+    text-align: left;
+  }
 }
 

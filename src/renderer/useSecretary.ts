@@ -3,6 +3,8 @@ import { int16Bytes } from "../core/pcm";
 import { callAudioActive, callAudioFromHost } from "../secretary/audio";
 import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
+import { liveBotFromLabels } from "../secretary/avatar";
+import { BOTS } from "../bots/map";
 import { classifyIntent, hangupDecisionMs, intentLog, localIntent } from "../secretary/intent";
 import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
 import { listeningStaysActive, markTransferUi, partialDuringTransfer, splitTransferDrive } from "../secretary/race";
@@ -31,6 +33,8 @@ export function useSecretary(settings: Settings): {
   const bridge = getBridge();
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const fastFiredRef = useRef(false);
+  const lastIntentTextRef = useRef("");
   const stateRef = useRef<SecretaryState>(createSecretary());
   const [state, setState] = useState<SecretaryState>(stateRef.current);
   const [micReady, setMicReady] = useState(true);
@@ -57,6 +61,7 @@ export function useSecretary(settings: Settings): {
   const unknownSince = useRef(0);
   const callRef = useRef<"live" | "connecting" | "idle" | "unknown">("unknown");
   const heldLines = useRef<string[]>([]);
+  const probeSeen = useRef(false);
   const flushHeld = useRef<(lines: string[]) => void>(() => undefined);
 
   const apply = (event: SecretaryEvent, now = Date.now()) => {
@@ -65,6 +70,7 @@ export function useSecretary(settings: Settings): {
     if (next.phase !== previous) {
       const reason = event.type === "observe" ? `observe:${event.call}` : event.type === "intent" ? `intent:${event.intent.type}` : event.type;
       bridge.deskLog(`phase ${previous}->${next.phase} reason=${reason}`);
+      bridge.scansVoicePhase(next.phase);
     }
     if (event.type === "intent" && (event.intent.type === "transfer" || event.intent.type === "hangup")) {
       const text = event.intent.type === "transfer" ? `transfer to ${event.intent.botName}` : "hang up";
@@ -91,16 +97,27 @@ export function useSecretary(settings: Settings): {
       for (const batch of batches) {
         if (!batch.length) continue;
         try {
+          if (batch.some((action) => action.type === "start-voice-chat") && !probeSeen.current) {
+            const target = BOTS.find((item) => item.id === stateRef.current.botId);
+            if (target?.chatUrl) {
+              const opened = await bridge.summonBot(target.chatUrl);
+              bridge.deskLog(`transfer chat ${opened.started ? "started" : opened.message || "not-started"}`);
+            }
+          }
           const report = await bridge.secretaryDrive(batch);
           if (!report.ok) {
             const error = report.error ?? "failed";
-            bridge.deskLog(`secretary drive ${error}`);
+            bridge.deskLog(`transfer error ${error}`);
             if (keepCallAfterMiss(error, stateRef.current.phase)) return;
-            setNote(error === "no_window" ? "Open Grok Bot, then say Popp Bot again." : "Grok Bot did not take the call click.");
+            const name = stateRef.current.botId || "that bot";
+            setNote(`Transfer to ${name} failed`);
+            fastFiredRef.current = false;
             apply({ type: "failed" });
+            apply({ type: "probe-call" });
             return;
           }
           setNote(null);
+          fastFiredRef.current = false;
           bridge.deskLog(`secretary ${batch.map((action) => action.type).join(" ")}`);
         } catch (error) {
           bridge.deskLog(`secretary drive ${error instanceof Error ? error.message : "failed"}`);
@@ -125,7 +142,6 @@ export function useSecretary(settings: Settings): {
       }
       return whisper.transcribe(pcm, 16000);
     };
-    let fastFired = false;
     let partialAt = 0;
     let partialBusy = false;
     let queuedPartial: Float32Array | null = null;
@@ -140,7 +156,7 @@ export function useSecretary(settings: Settings): {
       const policy = partialDuringTransfer(phase);
       if (policy === "drop") return;
       bridge.deskLog(`partial-live ${phase}`);
-      if (policy !== "classify" || fastFired) return;
+      if (policy !== "classify" || fastFiredRef.current) return;
       if (partialBusy) {
         queuedPartial = pcm;
         return;
@@ -157,7 +173,7 @@ export function useSecretary(settings: Settings): {
       partialBusy = false;
       const next = queuedPartial;
       queuedPartial = null;
-      if (!stopped && !fastFired && text) {
+      if (!stopped && text && (!fastFiredRef.current || text !== lastIntentTextRef.current)) {
         if (shouldHoldCommand(stateRef.current.phase)) {
           heldLines.current.push(text);
           bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
@@ -165,14 +181,15 @@ export function useSecretary(settings: Settings): {
           const intent = localIntent(text);
           bridge.deskLog(intentLog("partial", text, intent, "matcher"));
           if (intent.type !== "none") {
-            fastFired = true;
+            fastFiredRef.current = true;
+            lastIntentTextRef.current = text;
             const race = markTransferUi(Date.now());
             bridge.deskLog(`transfer ui ${hangupDecisionMs(partialAt, race.uiAt)}ms before grok`);
             applyRef.current({ type: "intent", intent });
           }
         }
       }
-      if (next && !stopped && !fastFired) void onPartial(next);
+      if (next && !stopped && !fastFiredRef.current) void onPartial(next);
     };
     const onSegment = async (pcm: Float32Array) => {
       noteSpeech();
@@ -180,7 +197,7 @@ export function useSecretary(settings: Settings): {
       setMicLive(false);
       setHeard((count) => count + 1);
       micUntilRef.current = Date.now() + MIC_TAIL_MS;
-      if (fastFired) return;
+      if (fastFiredRef.current) return;
       let text = "";
       try {
         text = (await transcribe(pcm)).trim();
@@ -205,7 +222,7 @@ export function useSecretary(settings: Settings): {
       const local = localIntent(text);
       bridge.deskLog(intentLog("final", text, local, "matcher"));
       if (local.type !== "none") {
-        fastFired = true;
+        fastFiredRef.current = true;
         bridge.deskLog(`transfer fast ${local.type} ${hangupDecisionMs(Date.now(), Date.now())}ms`);
         applyRef.current({ type: "intent", intent: local });
         return;
@@ -230,11 +247,12 @@ export function useSecretary(settings: Settings): {
       }
     };
     const runIntent = async (text: string, kind: "partial" | "final") => {
-      if (stopped || fastFired || !text.trim()) return;
+      if (stopped || !text.trim() || (fastFiredRef.current && text === lastIntentTextRef.current)) return;
       const local = localIntent(text);
       bridge.deskLog(intentLog(kind, text, local, "matcher"));
       if (local.type !== "none") {
-        fastFired = true;
+        fastFiredRef.current = true;
+        lastIntentTextRef.current = text;
         const race = markTransferUi(Date.now());
         bridge.deskLog(`transfer ui ${hangupDecisionMs(Date.now(), race.uiAt)}ms before grok`);
         applyRef.current({ type: "intent", intent: local });
@@ -253,8 +271,9 @@ export function useSecretary(settings: Settings): {
           return body;
         });
         bridge.deskLog(intentLog("final", text, intent, "model"));
-        if (!stopped && !fastFired && intent.type !== "none") {
-          fastFired = true;
+        if (!stopped && (!fastFiredRef.current || text !== lastIntentTextRef.current) && intent.type !== "none") {
+          fastFiredRef.current = true;
+          lastIntentTextRef.current = text;
           applyRef.current({ type: "intent", intent });
         }
       } catch {
@@ -266,6 +285,7 @@ export function useSecretary(settings: Settings): {
     };
     const stopProbe = bridge.onTransferProbe((message) => {
       if (stopped) return;
+      probeSeen.current = true;
       if (message.kind === "arm") {
         applyRef.current({ type: "probe-call" });
         bridge.deskLog(`probe arm phase=${stateRef.current.phase}`);
@@ -285,10 +305,11 @@ export function useSecretary(settings: Settings): {
         bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
         return;
       }
-      if (policy !== "classify" || fastFired || !text) return;
+      if (policy !== "classify" || !text || (fastFiredRef.current && text === lastIntentTextRef.current)) return;
       const intent = localIntent(text);
       if (intent.type === "none") return;
-      fastFired = true;
+      fastFiredRef.current = true;
+      lastIntentTextRef.current = text;
       const race = markTransferUi(Date.now());
       bridge.deskLog(`transfer ui ${hangupDecisionMs(Date.now(), race.uiAt)}ms before grok`);
       applyRef.current({ type: "intent", intent });
@@ -297,7 +318,7 @@ export function useSecretary(settings: Settings): {
       .start(settingsRef.current.micDeviceId, {
         onStart() {
           speakingRef.current = true;
-          fastFired = false;
+          fastFiredRef.current = false;
           setMicLive(true);
           setHeard((count) => count + 1);
         },
@@ -375,6 +396,7 @@ export function useSecretary(settings: Settings): {
             now: Date.now(),
           });
           noteCall(call, call === raw ? "poll" : "unknown-no-start");
+          const liveBotId = liveBotFromLabels(poll.titles ?? [], [...(poll.candidates ?? []), ...(poll.signals ?? [])]);
           if (phase === "waking" || phase === "calling" || phase === "transferring" || (poll.windows ?? 0) === 0) {
             const key = `${poll.windows ?? 0}|${call}|${(poll.signals ?? []).join(",")}|${poll.note ?? ""}`;
             const now = Date.now();
@@ -383,8 +405,9 @@ export function useSecretary(settings: Settings): {
               pollLogAt.current = now;
               const signals = (poll.signals ?? []).slice(0, 8).join("|");
               const names = (poll.candidates ?? []).slice(0, 8).join("|");
+              const titles = (poll.titles ?? []).slice(0, 4).join("|");
               const reason = (poll.windows ?? 0) === 0 ? ` reason=${poll.note || "unspecified"}` : "";
-              bridge.deskLog(`poll windows=${poll.windows ?? 0} call=${call} signals=${signals} names=${names}${reason}`);
+              bridge.deskLog(`poll windows=${poll.windows ?? 0} call=${call} signals=${signals} names=${names} titles=${titles} liveBot=${liveBotId ?? ""}${reason}`);
             }
           }
           applyRef.current({
@@ -392,6 +415,7 @@ export function useSecretary(settings: Settings): {
             call,
             micSpeech: speakingRef.current || Date.now() < micUntilRef.current,
             callAudio: callAudioRef.current,
+            liveBotId: liveBotId ?? undefined,
           });
           const after = stateRef.current;
           const retry = stallRetry({

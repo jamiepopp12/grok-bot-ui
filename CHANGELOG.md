@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0
+
+Scans run inside Popp Bot, grouped by bot. Etsy (Betsy and Popp Custom Creations), Publix (BOGO), health weather, hurricane and rain, obituaries, rates, and the news feeds that can be fetched without a login are on the schedule. Signed-in browser jobs stay listed under “Stays with the bot.” The obituary check asks grok-4.3 by default, and only a widely known death wakes Grim Reaper immediately. If that key is missing or the monthly cap is hit, obituaries and the other optional news feeds wait for one digest at 7 PM ET. Rule alerts such as a new Etsy order, a Publix BOGO, a weather warning, or a rate move still wake right away. Optional grok-4.3 calls have a per-scan switch and a monthly cap. Results go to `%LOCALAPPDATA%\Grok UI\offload`. A webhook and a desktop notification fire only when a rule marks something important. API keys, tokens, and webhook secrets stay in the Windows secure store.
+
+Etsy checks every 5 minutes. Obituaries, news, weather, health, and rates use the faster schedules in the Scan menu, and each one can be edited there. met.no and the RSS feeds are fetched with conditional requests, and grok-4.3 only sees items that have not been seen before. The menu shows the expected monthly cost of those new items, and the higher figure if every run called the model. Scans wait while a call is waking, live, or transferring, and they yield between runs so the call poll stays on time. A transfer ignores the call it is leaving for a moment, so the Start button that appears after hang-up does not end the new call. "Message Comic Book Guy" is not a transfer. The portrait follows the chat that is actually live, and it returns to Popp Bot only after the call has been idle for two seconds. Popp Bot's own picture has no frame, and the navy box in his emote clips is removed. Another bot's portrait keeps a gold frame. A spoken line plays one existing emote, then waits. "Message Comic Book Guy" is still not a transfer. WFTV, ClickOrlando, and the Tampa Bay Times use their current feeds. Variety obituaries come from the tag feed, because the old category feed is empty.
+
+The CI artifact is `GrokBotUI-Setup-2.4.0`.
+
 ## 2.3.8
 
 The status is one pill: Zzz while dimmed and asleep, Idle, Connecting with a seconds count, Live only when the call is detected, Transferring to the chosen bot, or Heard for two seconds. A ring around the avatar follows the microphone. Every phase change is written to the desk log.

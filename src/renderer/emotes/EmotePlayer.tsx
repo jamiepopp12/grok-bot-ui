@@ -4,8 +4,54 @@ import { emoteElementVolume } from "./manifest";
 
 const FADE_MS = 480;
 
+/** Animated WebP keeps the alpha the VP9 encoder on this toolchain dropped. */
+function WebpEmote({
+  clip,
+  label,
+  onEnded,
+}: {
+  clip: ResolvedClip;
+  label: string;
+  onEnded?: () => void;
+}) {
+  const endedRef = useRef(onEnded);
+  endedRef.current = onEnded;
+  const shownRef = useRef(0);
+  const [shown, setShown] = useState(0);
+  const [sources, setSources] = useState<[string, string]>(["", ""]);
+  const src = clip.src ?? "";
+  useEffect(() => {
+    if (!src) return;
+    setSources((existing) => {
+      if (existing[shownRef.current] === src) return existing;
+      const incoming = existing[0] === "" && existing[1] === "" ? 0 : shownRef.current === 0 ? 1 : 0;
+      const next: [string, string] = [existing[0], existing[1]];
+      next[incoming] = src;
+      shownRef.current = incoming;
+      queueMicrotask(() => setShown(incoming));
+      return next;
+    });
+    if (clip.loop) return;
+    const timer = window.setTimeout(() => endedRef.current?.(), clip.durationMs || 4000);
+    return () => window.clearTimeout(timer);
+  }, [clip.durationMs, clip.loop, src]);
+  return (
+    <div className="emote-stage" data-emote="webp">
+      {[0, 1].map((index) => (
+        <img
+          key={index}
+          className="emote-video"
+          data-visible={shown === index ? "true" : "false"}
+          src={sources[index] || undefined}
+          alt={index === shown ? label : ""}
+        />
+      ))}
+    </div>
+  );
+}
+
 /** Two hardware-decoded videos. The visible one fades in after its first frame, so the swap does not flash black. */
-export function EmotePlayer({
+function VideoEmote({
   clip,
   label,
   volume = 1,
@@ -110,4 +156,14 @@ export function EmotePlayer({
       {still && clip.poster ? <img className="emote-still" src={clip.poster} alt={label} /> : null}
     </div>
   );
+}
+
+export function EmotePlayer(props: {
+  clip: ResolvedClip;
+  label: string;
+  volume?: number;
+  onEnded?: () => void;
+}) {
+  if (props.clip.src?.endsWith(".webp")) return <WebpEmote clip={props.clip} label={props.label} onEnded={props.onEnded} />;
+  return <VideoEmote {...props} />;
 }

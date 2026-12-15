@@ -19,6 +19,9 @@ namespace MockGrok
         readonly string controlDir;
         readonly Button hangup;
         readonly Button homer;
+        readonly Button marge;
+        readonly Button comic;
+        readonly Button popp;
         readonly Button start;
         readonly Button back;
         readonly Label progress;
@@ -55,6 +58,22 @@ namespace MockGrok
             homer.Text = "Homer";
             homer.AccessibleName = "Homer";
             homer.Bounds = new System.Drawing.Rectangle(24, 120, 220, 48);
+            marge = new Button();
+            marge.Text = "Marge";
+            marge.AccessibleName = "Marge";
+            marge.Bounds = new System.Drawing.Rectangle(260, 120, 220, 48);
+            comic = new Button();
+            comic.Text = "Comic Book Guy";
+            comic.AccessibleName = "Comic Book Guy";
+            comic.Bounds = new System.Drawing.Rectangle(24, 300, 220, 48);
+            homer.Click += delegate { NameChat("Homer"); };
+            marge.Click += delegate { NameChat("Marge"); };
+            comic.Click += delegate { NameChat("Comic Book Guy"); };
+            popp = new Button();
+            popp.Text = "Popp Bot";
+            popp.AccessibleName = "Popp Bot";
+            popp.Bounds = new System.Drawing.Rectangle(260, 300, 220, 48);
+            popp.Click += delegate { NameChat("Popp Bot"); };
 
             start = new Button();
             start.Text = "Start voice chat";
@@ -69,6 +88,9 @@ namespace MockGrok
             Controls.Add(progress);
             Controls.Add(back);
             Controls.Add(homer);
+            Controls.Add(marge);
+            Controls.Add(comic);
+            Controls.Add(popp);
             Controls.Add(speaking);
 
             popup = new Form();
@@ -99,6 +121,14 @@ namespace MockGrok
                 ShowCall(true);
                 Log("READY");
             };
+        }
+
+        void NameChat(string bot)
+        {
+            Text = bot;
+            Name = bot;
+            AccessibleName = bot;
+            Log("TITLE " + bot);
         }
 
         void ShowPopup()
@@ -148,6 +178,13 @@ namespace MockGrok
         void OnTick()
         {
             tick += 1;
+            string titled = Path.Combine(controlDir, "chat-title");
+            if (File.Exists(titled))
+            {
+                string wanted = "";
+                try { wanted = File.ReadAllText(titled).Trim(); File.Delete(titled); } catch { }
+                if (wanted.Length > 0) NameChat(wanted);
+            }
             string blank = Path.Combine(controlDir, "blank-ui");
             if (File.Exists(blank))
             {

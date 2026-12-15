@@ -1,0 +1,10 @@
+{
+  "inactive": {
+    "count": 1,
+    "results": [{ "listing_id": 42, "title": "Custom porch sign", "state": "inactive", "updated_timestamp": 1797264000 }]
+  },
+  "sold_out": {
+    "count": 1,
+    "results": [{ "listing_id": 77, "title": "Sold out ornament", "state": "sold_out", "updated_timestamp": 1797264000 }]
+  }
+}

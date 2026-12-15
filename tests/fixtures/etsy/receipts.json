@@ -1,0 +1,23 @@
+{
+  "count": 2,
+  "results": [
+    {
+      "receipt_id": 55001,
+      "buyer_user_id": 77,
+      "name": "Alex Buyer",
+      "created_timestamp": 1797260400,
+      "is_shipped": false,
+      "grandtotal": { "amount": 4800, "divisor": 100, "currency_code": "USD" },
+      "transactions": [{ "transaction_id": 9001, "title": "Custom sign", "expected_ship_date": 1797267600, "listing_id": 42 }]
+    },
+    {
+      "receipt_id": 54002,
+      "buyer_user_id": 77,
+      "name": "Alex Buyer",
+      "created_timestamp": 1796914800,
+      "is_shipped": false,
+      "grandtotal": { "amount": 2200, "divisor": 100, "currency_code": "USD" },
+      "transactions": [{ "transaction_id": 9000, "title": "Older sign", "expected_ship_date": 1797000000, "listing_id": 41 }]
+    }
+  ]
+}

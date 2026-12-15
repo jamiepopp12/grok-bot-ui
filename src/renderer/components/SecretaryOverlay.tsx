@@ -10,14 +10,19 @@ import { EmotePlayer } from "../emotes/EmotePlayer";
 import { popbotLibrary } from "../emotes/library";
 import { FUN_EMOTE_MS, pickFunEmote, resolveClip, resolveClipById } from "../emotes/manifest";
 import { transferredAvatar } from "../../secretary/avatar";
-import { faceForCall } from "../../secretary/call-emote";
+import { faceForCall, gateReaction, landingClip, stepMicHype, type MicHypeState } from "../../secretary/call-emote";
+import { localIntent } from "../../secretary/intent";
 import { deskPresence } from "../../secretary/call-signals";
 import { dozeDue } from "../../secretary/doze";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
+import { ScanDialog } from "./ScanDialog";
 import { StatusPill } from "./StatusPill";
+import { Squiggle } from "./Squiggle";
+import { initialMotion, motionMode, stepMotion, type MotionState } from "../avatar-motion";
+import { funnyFromLine } from "../../secretary/funny";
 import { SettingsDialog } from "./SettingsDialog";
 
 export function SecretaryOverlay({
@@ -32,6 +37,7 @@ export function SecretaryOverlay({
   const bridge = getBridge();
   const desk = useSecretary(settings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scansOpen, setScansOpen] = useState(false);
   const [focusKey, setFocusKey] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextAt, setContextAt] = useState<{ x: number; y: number } | null>(null);
@@ -53,7 +59,15 @@ export function SecretaryOverlay({
   const name = bot?.name ?? "Popp Bot";
   const accent = bot?.accent || character.accent;
   const library = popbotLibrary();
-  const face = wakeClip
+  const [reaction, setReaction] = useState<{ clips: string[]; index: number; fly: boolean } | null>(null);
+  const reactionAt = useRef<number | null>(null);
+  const phaseWas = useRef(desk.state.phase);
+  const hypeRef = useRef<MicHypeState>({ since: null, previous: 0 });
+  const heardReaction = useRef("");
+  const reactionFace = reaction?.clips[reaction.index] ?? null;
+  const face = reactionFace
+    ? reactionFace
+    : wakeClip
     ? "wave"
     : picked && !asleep
       ? picked
@@ -62,12 +76,13 @@ export function SecretaryOverlay({
           connecting: desk.state.pose === "connecting",
           grokTalking: desk.callTalking,
           micTalking: desk.micLive,
-          line: desk.heardLine,
+          line: "",
           dozing: asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking"),
         });
-  const popbotClip = picked && !asleep && !wakeClip
+  const popbotClipRaw = picked && !asleep && !wakeClip && !reaction
     ? resolveClipById(library.manifest, picked, library.urls)
     : resolveClip(library.manifest, face, library.urls);
+  const popbotClip = reaction ? { ...popbotClipRaw, loop: false } : popbotClipRaw;
   const avatar = transferredAvatar(desk.state.botId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   const portrait = avatar.src;
   const resting = asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
@@ -75,6 +90,12 @@ export function SecretaryOverlay({
   const [connectingForSec, setConnectingForSec] = useState(0);
   const connectStart = useRef(0);
   const ringRef = useRef<HTMLDivElement>(null);
+  const motionRef = useRef<MotionState>(initialMotion(1100, 700, 220));
+  const [motion, setMotion] = useState(motionRef.current);
+  const saver = false;
+  const smoothed = useRef(0);
+  const funnyUntil = useRef(0);
+  const demo = typeof location !== "undefined" ? new URLSearchParams(location.hash.replace(/^#/, "")).get("demo") : null;
   const statusMark = useRef("");
   const basePresence = deskPresence({
     phase: desk.state.phase,
@@ -120,15 +141,74 @@ export function SecretaryOverlay({
     const tick = () => {
       const node = ringRef.current;
       if (node) {
-        const level = desk.micReady ? Math.max(0, Math.min(1, desk.levelRef.current)) : 0;
-        node.style.setProperty("--mic", level.toFixed(3));
-        node.dataset.listening = desk.micReady ? "true" : "false";
+        const target = desk.micReady ? Math.max(0, Math.min(1, desk.levelRef.current)) : desk.callTalking ? 0.7 : 0;
+        smoothed.current += (target - smoothed.current) * 0.18;
+        node.style.setProperty("--mic", smoothed.current.toFixed(3));
+        node.dataset.listening = desk.micLive ? "true" : "false";
+        if (desk.state.botId === POPP_BOT_ID && desk.state.phase === "calling" && !desk.state.actions.length) {
+          const hype = stepMicHype(hypeRef.current, desk.levelRef.current, Date.now());
+          hypeRef.current = hype.state;
+          if (hype.clip && reactionAt.current != null && Date.now() - reactionAt.current < (settingsRef.current.reactionCooldownSec ?? 18) * 1000) {
+            hypeRef.current = { since: null, previous: desk.levelRef.current };
+          } else if (hype.clip) {
+            reactionAt.current = Date.now();
+            setReaction({ clips: [hype.clip], index: 0, fly: false });
+            bridge.deskLog(`reaction ${hype.clip}`);
+          }
+        }
       }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [desk.levelRef, desk.micReady]);
+
+  useEffect(() => {
+    if (funnyFromLine(desk.heardLine) || demo === "laugh") funnyUntil.current = Date.now() + 2400;
+  }, [demo, desk.heardLine]);
+
+  useEffect(() => {
+    let frame = 0;
+    let painted = 0;
+    const tick = (now: number) => {
+      const funny = Date.now() < funnyUntil.current || demo === "laugh";
+      const mode = demo === "walk" ? "walk" : demo === "settle" || demo === "listen" || demo === "talk" ? "settle" : demo === "sleep" ? "yawn" : demo === "wake" ? "hop" : demo === "transfer" ? "slide" : motionMode({
+        roam: settings.roamAvatar,
+        pinned: settings.roamPinned,
+        saver,
+        phase: desk.state.phase,
+        listening: desk.micLive,
+        talking: desk.callTalking,
+        funny,
+        waking: wakeClip || desk.state.phase === "waking",
+        sleeping: asleep || presence.id === "sleeping",
+        reactionFly: reaction?.fly === true,
+      });
+      const current = motionRef.current;
+      if (current.mode !== mode) {
+        current.mode = mode;
+        current.started = now;
+      }
+      const stage = ringRef.current?.offsetParent instanceof HTMLElement ? ringRef.current.offsetParent : null;
+      const width = stage?.clientWidth || window.innerWidth || 1100;
+      const height = stage?.clientHeight || window.innerHeight || 700;
+      motionRef.current = stepMotion(current, now, width, height, 320);
+      const node = ringRef.current;
+      if (node) {
+        node.style.left = `${motionRef.current.x}px`;
+        node.style.top = `${motionRef.current.y}px`;
+        node.style.transform = `scaleX(${motionRef.current.face}) scale(${motionRef.current.scale})`;
+        node.dataset.motion = motionRef.current.mode;
+      }
+      if (now - painted > 240) {
+        painted = now;
+        setMotion({ ...motionRef.current });
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [asleep, demo, desk.callTalking, desk.micLive, desk.state.phase, presence.id, reaction?.fly, saver, settings.roamAvatar, settings.roamPinned, wakeClip]);
 
   useEffect(() => {
     document.title = APP_VISIBLE_NAME;
@@ -208,6 +288,35 @@ export function SecretaryOverlay({
   }, [desk.levelRef, desk.micLive, desk.state.phase, settings.dozeAfterSec]);
 
   useEffect(() => {
+    const line = desk.heardLine.trim();
+    if (!line || line === heardReaction.current || desk.state.botId !== POPP_BOT_ID) return;
+    heardReaction.current = line;
+    const intent = localIntent(line);
+    const gated = gateReaction({
+      line,
+      source: "jamie",
+      intent: intent.type === "transfer" || intent.type === "hangup" ? intent.type : "none",
+      now: Date.now(),
+      lastAt: reactionAt.current,
+      cooldownSec: settingsRef.current.reactionCooldownSec ?? 18,
+    });
+    reactionAt.current = gated.lastAt;
+    if (!gated.reaction) return;
+    setReaction({ clips: gated.reaction.clips, index: 0, fly: gated.reaction.fly });
+    bridge.deskLog(`reaction ${gated.reaction.clips.join(" ")}`);
+  }, [bridge, desk.heardLine, desk.state.botId]);
+
+  useEffect(() => {
+    const previous = phaseWas.current;
+    phaseWas.current = desk.state.phase;
+    if (desk.state.botId !== POPP_BOT_ID) return;
+    const landing = landingClip(previous, desk.state.phase);
+    if (!landing) return;
+    setReaction({ clips: [landing], index: 0, fly: false });
+    bridge.deskLog(`reaction ${landing}`);
+  }, [bridge, desk.state.botId, desk.state.phase]);
+
+  useEffect(() => {
     if (!settings.funEmotes || asleep) return;
     const timer = window.setInterval(() => {
       if (desk.state.pose !== "idle") return;
@@ -236,6 +345,10 @@ export function SecretaryOverlay({
       setAboutOpen(true);
       setMenuOpen(false);
     };
+    const openScans = () => {
+      setScansOpen(true);
+      setMenuOpen(false);
+    };
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "s") {
         event.preventDefault();
@@ -248,6 +361,7 @@ export function SecretaryOverlay({
       bridge.onTrayKey(openKey),
       bridge.onTrayEmotes(openEmotes),
       bridge.onTrayAbout(openAbout),
+      bridge.onTrayScans(openScans),
       bridge.onTrayPatch((partial) => onSettings({ ...settingsRef.current, ...partial })),
     ];
     return () => {
@@ -280,6 +394,7 @@ export function SecretaryOverlay({
       data-emote={face}
       data-doze={asleep ? "asleep" : "awake"}
       data-avatar={desk.state.botId}
+      data-roam={settings.roamAvatar && !settings.roamPinned && !saver ? "on" : "off"}
       onPointerDown={() => {
         activityRef.current = Date.now();
         if (!asleepRef.current) return;
@@ -327,13 +442,22 @@ export function SecretaryOverlay({
           </button>
         </div>
       </header>
+      {desk.note ? <p className="popbot-error-pill" data-testid="transfer-error">{desk.note}</p> : null}
       <section className="popbot-stage" onClick={closeMenus}>
         <div
           className="popbot-avatar-wrap"
           ref={ringRef}
-          data-listening="false"
+          data-listening={desk.micLive ? "true" : "false"}
+          data-talking={desk.callTalking ? "true" : "false"}
           data-presence={presence.id}
+          data-motion={motion.mode}
+          data-frame={desk.state.botId === POPP_BOT_ID && demo !== "other" ? "none" : "gold"}
+          data-testid={desk.state.botId === POPP_BOT_ID && demo !== "other" ? "avatar-popp" : "avatar-other"}
+          style={{ left: motion.x, top: motion.y, transform: `scaleX(${motion.face}) scale(${motion.scale})` }}
+          onPointerEnter={() => void bridge.setPointerPassthrough(false)}
+          onPointerLeave={() => void bridge.setPointerPassthrough(settings.roamAvatar && !settings.roamPinned)}
         >
+          <Squiggle mode={desk.callTalking || demo === "talk" ? "talk" : desk.micLive || demo === "listen" ? "listen" : "off"} level={smoothed.current || (demo === "talk" || demo === "listen" ? 0.8 : 0)} />
           <div className="popbot-mic-ring" aria-hidden="true" />
         <div
           className="secretary-stage"
@@ -350,10 +474,17 @@ export function SecretaryOverlay({
             setContextAt({ x, y });
           }}
         >
-          {desk.state.botId === POPP_BOT_ID ? (
-            <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => setPicked(null)} />
+          {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
+            <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => {
+              setReaction((current) => {
+                if (!current) return null;
+                if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
+                return null;
+              });
+              setPicked(null);
+            }} />
           ) : (
-            <img className={`secretary-portrait${popping ? " is-pop" : " is-bob"}`} src={portrait} alt="" />
+            <img className={`secretary-portrait is-framed${popping ? " is-pop" : ""}`} data-testid="avatar-other" data-bot={demo === "other" ? "homer" : desk.state.botId} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
           )}
         </div>
         </div>
@@ -394,6 +525,10 @@ export function SecretaryOverlay({
                     setAboutOpen(true);
                     setMenuOpen(false);
                   }}
+                  onScans={() => {
+                    setScansOpen(true);
+                    setMenuOpen(false);
+                  }}
                   onPatch={(partial) => void patch(partial)}
                   onQuit={() => void bridge.quit()}
                 />
@@ -418,6 +553,10 @@ export function SecretaryOverlay({
                     }}
                     onAbout={() => {
                       setAboutOpen(true);
+                      setContextAt(null);
+                    }}
+                    onScans={() => {
+                      setScansOpen(true);
                       setContextAt(null);
                     }}
                     onPatch={(partial) => {
@@ -445,7 +584,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.3.8"}</p>
+                  <p>Version {version || "2.4.0"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close
@@ -456,6 +595,7 @@ export function SecretaryOverlay({
             document.body,
           )
         : null}
+      <ScanDialog open={scansOpen} onOpenChange={setScansOpen} />
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={(open) => {
@@ -488,16 +628,21 @@ interface MenuProps {
   onKey: () => void;
   onEmotes: () => void;
   onAbout: () => void;
+  onScans: () => void;
   onPatch: (partial: Partial<Settings>) => void;
   onQuit: () => void;
 }
 
-function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onPatch, onQuit }: MenuProps) {
+function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onScans, onPatch, onQuit }: MenuProps) {
   return (
     <>
       <button type="button" role="menuitem" onClick={onSettings}>
         <MenuIcon name="settings" />
         <span>Settings</span>
+      </button>
+      <button type="button" role="menuitem" data-testid="menu-scans" onClick={onScans}>
+        <MenuIcon name="scans" />
+        <span>Scans</span>
       </button>
       <button type="button" role="menuitem" data-testid="menu-key" onClick={onKey}>
         <MenuIcon name="key" />
@@ -547,7 +692,7 @@ function Switch({ on }: { on: boolean }) {
   );
 }
 
-function MenuIcon({ name }: { name: "settings" | "key" | "emotes" | "pin" | "windows" | "spark" | "about" | "quit" }) {
+function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "pin" | "windows" | "spark" | "about" | "quit" }) {
   const common = {
     width: 16,
     height: 16,
@@ -564,6 +709,14 @@ function MenuIcon({ name }: { name: "settings" | "key" | "emotes" | "pin" | "win
       <svg {...common}>
         <circle cx="12" cy="12" r="3" />
         <path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6" />
+      </svg>
+    );
+  }
+  if (name === "scans") {
+    return (
+      <svg {...common}>
+        <circle cx="11" cy="11" r="6" />
+        <path d="M16 16l4 4M8 11h6M11 8v6" />
       </svg>
     );
   }

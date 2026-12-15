@@ -265,6 +265,68 @@ try {
   $statusAt = Stamp $statusLive
   $liveDelta = if ($callAt -and $statusAt) { ($statusAt - $callAt).TotalSeconds } else { 99 }
   Add-Check "live within 2s of the call" ($liveDelta -ge -0.05 -and $liveDelta -le 2) "call=$callAt status=$statusAt delta=$liveDelta"
+  $margeMark = @(Read-Lines $deskLog).Count
+  Send-Probe @{ id = 80; kind = "partial"; text = "transfer to Marge" }
+  $margeLine = $null
+  $margeDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $margeDeadline -and -not $margeLine) {
+    $margeLine = @(Read-Lines $deskLog) | Select-Object -Skip $margeMark | Where-Object { $_ -match "avatar marge|sidebar:Marge" } | Select-Object -First 1
+    if (-not $margeLine) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "transfer to Marge" ([bool]$margeLine) $(if ($margeLine) { $margeLine } else { "no Marge avatar or sidebar click" })
+  Shot "07-marge.png"
+  $failMark = @(Read-Lines $deskLog).Count
+  Send-Probe @{ id = 81; kind = "partial"; text = "transfer to Apu" }
+  $failLine = $null
+  $failDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $failDeadline -and -not $failLine) {
+    $failLine = @(Read-Lines $deskLog) | Select-Object -Skip $failMark | Where-Object { $_ -match "transfer error" } | Select-Object -First 1
+    if (-not $failLine) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "failed transfer shows an error" ([bool]$failLine) $(if ($failLine) { $failLine } else { "no transfer error log" })
+  Shot "08-transfer-error.png"
+  $cbgMark = @(Read-Lines $deskLog).Count
+  Send-Probe @{ id = 82; kind = "partial"; text = "switch to Comic Book Guy" }
+  $cbgLine = $null
+  $cbgDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $cbgDeadline -and -not $cbgLine) {
+    $cbgLine = @(Read-Lines $deskLog) | Select-Object -Skip $cbgMark | Where-Object { $_ -match "avatar comic-book-guy|sidebar:Comic Book Guy" } | Select-Object -First 1
+    if (-not $cbgLine) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "transfer to Comic Book Guy" ([bool]$cbgLine) $(if ($cbgLine) { $cbgLine } else { "no Comic Book Guy avatar" })
+  Shot "09-comic.png"
+  $negMark = @(Read-Lines $deskLog).Count
+  Send-Probe @{ id = 83; kind = "partial"; text = "We need to message Comic Book Guy and tell him" }
+  Start-Sleep -Seconds 2
+  $negLine = @(Read-Lines $deskLog) | Select-Object -Skip $negMark | Where-Object { $_ -match "result=transfer" } | Select-Object -First 1
+  Add-Check "message is not a transfer" (-not $negLine) $(if ($negLine) { $negLine } else { "no transfer from the message line" })
+  $backMark = @(Read-Lines $deskLog).Count
+  Send-Probe @{ id = 84; kind = "partial"; text = "transfer me to Popp Bot" }
+  $backLine = $null
+  $backDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $backDeadline -and -not $backLine) {
+    $backLine = @(Read-Lines $deskLog) | Select-Object -Skip $backMark | Where-Object { $_ -match "avatar popp-bot" } | Select-Object -First 1
+    if (-not $backLine) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "back to Popp Bot" ([bool]$backLine) $(if ($backLine) { $backLine } else { "avatar stayed on the other bot" })
+  Shot "10-popp.png"
+  $afterAvatar = @(Read-Lines $deskLog).Count
+  $settled = $null
+  $settledDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $settledDeadline -and -not $settled) {
+    $settled = @(Read-Lines $deskLog) | Select-Object -Skip $afterAvatar | Where-Object { $_ -match "secretary select-sidebar" } | Select-Object -First 1
+    if (-not $settled) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "Popp transfer finished before the title change" ([bool]$settled) $(if ($settled) { $settled } else { "drive still running" })
+  $titleMark = @(Read-Lines $deskLog).Count
+  [System.IO.File]::WriteAllText((Join-Path $control "chat-title"), "Homer")
+  $titleLine = $null
+  $titleDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $titleDeadline -and -not $titleLine) {
+    $titleLine = @(Read-Lines $deskLog) | Select-Object -Skip $titleMark | Where-Object { $_ -match "avatar homer" } | Select-Object -First 1
+    if (-not $titleLine) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "live chat title sets the avatar" ([bool]$titleLine) $(if ($titleLine) { $titleLine } else { "title Homer did not change the avatar" })
   $logged = @(Read-Lines $deskLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "blank-ui"), "1")
   $promoted = $null
@@ -316,6 +378,16 @@ try {
   $timing += "fight-focus $($fightFocus -join ',')"
   $samples | Set-Content -Path (Join-Path $Evidence "z-order.jsonl") -Encoding utf8
   $timing | Set-Content -Path (Join-Path $Evidence "timing.log") -Encoding utf8
+  $offload = Join-Path $env:LOCALAPPDATA "Grok UI\offload"
+  if (Test-Path $offload) {
+    Copy-Item (Join-Path $offload "status.json") (Join-Path $Evidence "scan-status.json") -ErrorAction SilentlyContinue
+    Get-ChildItem $offload -Directory | ForEach-Object {
+      $latest = Join-Path $_.FullName "latest.json"
+      if (Test-Path $latest) {
+        Copy-Item $latest (Join-Path $Evidence ("scan-" + $_.Name + "-latest.json")) -ErrorAction SilentlyContinue
+      }
+    }
+  }
   if ($failed.Count -gt 0) {
     $failed | ForEach-Object { Write-Output ("FAIL " + $_.name + " " + $_.detail) }
     throw "transfer vm failed"

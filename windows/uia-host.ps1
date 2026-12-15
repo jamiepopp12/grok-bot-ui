@@ -709,8 +709,13 @@ function Get-Snapshot($id) {
   $hangupName = ""
   $signals = @()
   $candidates = @()
+  $titles = @()
   $connecting = $false
   foreach ($window in $windows) {
+    try {
+      $title = [string]$window.Current.Name
+      if ($title -and $titles -notcontains $title) { $titles += $title }
+    } catch {}
     if (-not $connecting) { $connecting = Test-Connecting $window }
     foreach ($element in @(Get-WindowElements $window)) {
       foreach ($text in @(Get-ControlTexts $element)) {
@@ -729,7 +734,7 @@ function Get-Snapshot($id) {
   elseif ($connecting) { $call = "connecting" }
   elseif ($startName) { $call = "idle" }
   if (-not $hangupName -and $signals.Count -gt 0) { $hangupName = [string]$signals[0] }
-  return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName; windows = $windows.Count; signals = @($signals); candidates = @($candidates) }
+  return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName; windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles) }
 }
 
 $script:CachedHangup = $null
