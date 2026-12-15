@@ -595,6 +595,32 @@ export class ScanEngine {
       }
     }
   }
+
+  aiBudget(): { spentUsd: number; capUsd: number } {
+    return { spentUsd: this.spend(this.deps.now()).cost_usd, capUsd: this.deps.readConfig().xaiCapUsd };
+  }
+
+  /** Email triage shares the scan monthly cap. The tokens are added to the same spend record. */
+  noteAiSpend(tokensIn: number, tokensOut: number): void {
+    if (!tokensIn && !tokensOut) return;
+    const now = this.deps.now();
+    const spent = addSpend(this.spend(now), tokensIn, tokensOut);
+    this.xaiSpend = spent;
+    const current = readStatus(this.deps.root) ?? {
+      updated_at: formatEtIso(now),
+      engine_version: packageJson.version,
+      sources: {},
+    };
+    writeStatus(
+      this.deps.root,
+      {
+        ...current,
+        updated_at: formatEtIso(now),
+        xai: { ...spent, cap_usd: this.deps.readConfig().xaiCapUsd },
+      },
+      secretStrings(this.deps.readSecrets()),
+    );
+  }
 }
 
 function phaseFor(mod: ScanModule, config: ScanConfig, secrets: ScanSecrets, lastError: string | null, lastOk: string | null): ScanSourceView["phase"] {

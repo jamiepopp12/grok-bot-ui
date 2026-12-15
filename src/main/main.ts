@@ -36,6 +36,7 @@ import { migrateSilenceDefault } from "../secretary/silence";
 import { createHostPort, UiaHost } from "./uia-host";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
 import { startScanHost, stopScanHost } from "./scan-host";
+import { startOfficeHost, stopOfficeHost } from "./office-host";
 
 const vault = new SecretVault();
 const chatJobs = new Map<string, AbortController>();
@@ -532,6 +533,7 @@ function refreshTray(): void {
     Menu.buildFromTemplate([
       { label: "Settings", click: () => openSettingsFromTray() },
       { label: "Scans", click: () => reveal("tray-scans") },
+      { label: "Desk", click: () => reveal("tray-desk") },
       { label: "xAI key", click: () => reveal("tray-key") },
       { label: "Emotes", click: () => reveal("tray-emotes") },
       {
@@ -1527,6 +1529,13 @@ if (gotLock) {
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.launchAtStartup });
     startTransferProbe();
     startScanHost(log, () => vault.get("xai"));
+    startOfficeHost({
+      log,
+      readSettings,
+      writeSettings,
+      xaiKey: () => vault.get("xai"),
+      window: () => win,
+    });
     void setupUpdates({ packaged: app.isPackaged, log });
   });
 }
@@ -1536,6 +1545,7 @@ app.on("window-all-closed", () => {
   uiaHost.stop();
   stopForegroundWatch();
   stopScanHost();
+  stopOfficeHost();
   app.quit();
 });
 

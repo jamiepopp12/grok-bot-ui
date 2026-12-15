@@ -5,6 +5,8 @@ import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
 import { liveBotFromLabels } from "../secretary/avatar";
 import { BOTS } from "../bots/map";
+import { hearDeskLine } from "../office/hear";
+import type { OfficeCommand } from "../office/types";
 import { classifyIntent, hangupDecisionMs, intentLog, localIntent } from "../secretary/intent";
 import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
 import { listeningStaysActive, markTransferUi, partialDuringTransfer, splitTransferDrive } from "../secretary/race";
@@ -29,6 +31,7 @@ export function useSecretary(settings: Settings): {
   callState: "live" | "connecting" | "idle" | "unknown";
   resting: boolean;
   command: { id: number; text: string } | null;
+  officeCue: { id: number; command: OfficeCommand; line: string } | null;
 } {
   const bridge = getBridge();
   const settingsRef = useRef(settings);
@@ -46,6 +49,9 @@ export function useSecretary(settings: Settings): {
   const [callState, setCallState] = useState<"live" | "connecting" | "idle" | "unknown">("unknown");
   const [resting, setResting] = useState(false);
   const [command, setCommand] = useState<{ id: number; text: string } | null>(null);
+  const [officeCue, setOfficeCue] = useState<{ id: number; command: OfficeCommand; line: string } | null>(null);
+  const dictateRef = useRef(false);
+  const officeSeq = useRef(0);
   const levelRef = useRef(0);
   const callAudioRef = useRef(false);
   const speakingRef = useRef(false);
@@ -149,6 +155,24 @@ export function useSecretary(settings: Settings): {
       lastSpeech.current = Date.now();
       quietFired.current = false;
     };
+    const offerOffice = (text: string, phase: "idle" | "calling"): boolean => {
+      const heard = hearDeskLine(text, phase, { dictating: dictateRef.current, now: new Date() });
+      if (heard.kind === "secretary") {
+        if (heard.endDictate) {
+          dictateRef.current = false;
+          officeSeq.current += 1;
+          setOfficeCue({ id: officeSeq.current, command: { type: "dictate-stop" }, line: text });
+        }
+        return false;
+      }
+      if (heard.kind !== "office") return false;
+      if (heard.command.type === "dictate-start") dictateRef.current = true;
+      if (heard.command.type === "dictate-stop") dictateRef.current = false;
+      officeSeq.current += 1;
+      setOfficeCue({ id: officeSeq.current, command: heard.command, line: text });
+      bridge.deskLog(`office ${heard.command.type}`);
+      return true;
+    };
     const onPartial = async (pcm: Float32Array) => {
       if (stopped) return;
       noteSpeech();
@@ -206,6 +230,7 @@ export function useSecretary(settings: Settings): {
       }
       if (stopped || !text) return;
       const phase = stateRef.current.phase;
+      if (phase === "idle" && offerOffice(text, "idle")) return;
       if (phase === "idle" && poppAddress(text).matched) {
         applyRef.current({ type: "wake" });
         return;
@@ -227,6 +252,7 @@ export function useSecretary(settings: Settings): {
         applyRef.current({ type: "intent", intent: local });
         return;
       }
+      if (offerOffice(text, "calling")) return;
       if (callAudioRef.current) return;
       if (Date.now() - connectedAtRef.current < INTENT_GUARD_MS) return;
       try {
@@ -258,6 +284,7 @@ export function useSecretary(settings: Settings): {
         applyRef.current({ type: "intent", intent: local });
         return;
       }
+      if (offerOffice(text, stateRef.current.phase === "calling" ? "calling" : "idle")) return;
       if (kind !== "final") return;
       try {
         const intent = await classifyIntent(text, async (messages) => {
@@ -467,7 +494,7 @@ export function useSecretary(settings: Settings): {
     };
   }, [bridge]);
 
-  return { state, levelRef, micReady, note, heard, callTalking, micLive, heardLine, callState, resting, command };
+  return { state, levelRef, micReady, note, heard, callTalking, micLive, heardLine, callState, resting, command, officeCue };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

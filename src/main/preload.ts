@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type { ScanConfig, ScanSecretPatch } from "../core/scan-types";
+import type { OfficeCommand, OfficePrefs, OfficeProvider } from "../office/types";
 import type { ApiMessage, ReasoningEffort, Settings, TtsPreference, VoiceSettings } from "../core/types";
 
 interface ChatRequest {
@@ -151,6 +152,21 @@ contextBridge.exposeInMainWorld("desk", {
     const listener = () => onOpen();
     ipcRenderer.on("tray-scans", listener);
     return () => ipcRenderer.removeListener("tray-scans", listener);
+  },
+  onTrayDesk: (onOpen: () => void) => {
+    const listener = () => onOpen();
+    ipcRenderer.on("tray-desk", listener);
+    return () => ipcRenderer.removeListener("tray-desk", listener);
+  },
+  officeStatus: () => ipcRenderer.invoke("office:status"),
+  officeCommand: (command: OfficeCommand) => ipcRenderer.invoke("office:command", command),
+  officeConnect: (provider: OfficeProvider) => ipcRenderer.invoke("office:connect", provider),
+  officeDisconnect: (provider: OfficeProvider) => ipcRenderer.invoke("office:disconnect", provider),
+  officeSave: (partial: Partial<OfficePrefs>) => ipcRenderer.invoke("office:save", partial),
+  onOfficeAlert: (onAlert: (alert: { kind: string; title: string; body: string }) => void) => {
+    const listener = (_event: IpcRendererEvent, alert: { kind: string; title: string; body: string }) => onAlert(alert);
+    ipcRenderer.on("office:alert", listener);
+    return () => ipcRenderer.removeListener("office:alert", listener);
   },
   onTransferProbe: (onMessage: (message: { id?: number; kind?: string; text?: string }) => void) => {
     const listener = (_event: IpcRendererEvent, message: { id?: number; kind?: string; text?: string }) => onMessage(message);

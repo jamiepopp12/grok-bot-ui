@@ -95,6 +95,23 @@ const settingsSchema = z.object({
     .default(null),
   messageBoxNames: z.string().default("Message, Type a message, Chat"),
   sendButtonNames: z.string().default("Send, Send message"),
+  meetingLeadMin: z.number().int().min(1).max(120).default(10),
+  weatherLabel: z.string().default("ChampionsGate / Celebration"),
+  weatherLat: z.number().min(-90).max(90).default(28.29),
+  weatherLon: z.number().min(-180).max(180).default(-81.58),
+  notesDir: z.string().default(""),
+  googleClientId: z.string().default(""),
+  microsoftClientId: z.string().default(""),
+  launchers: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        kind: z.enum(["app", "folder"]),
+        target: z.string(),
+      }),
+    )
+    .default([]),
 });
 
 export function defaultSettings(): Settings {

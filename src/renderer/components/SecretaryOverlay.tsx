@@ -18,6 +18,8 @@ import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
+import { OfficeDock } from "./OfficeDock";
+import type { OfficeView } from "../../office/types";
 import { ScanDialog } from "./ScanDialog";
 import { StatusPill } from "./StatusPill";
 import { Squiggle } from "./Squiggle";
@@ -38,6 +40,7 @@ export function SecretaryOverlay({
   const desk = useSecretary(settings);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scansOpen, setScansOpen] = useState(false);
+  const [deskView, setDeskView] = useState<OfficeView | null>(null);
   const [focusKey, setFocusKey] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextAt, setContextAt] = useState<{ x: number; y: number } | null>(null);
@@ -349,6 +352,10 @@ export function SecretaryOverlay({
       setScansOpen(true);
       setMenuOpen(false);
     };
+    const openDesk = () => {
+      setDeskView("dashboard");
+      setMenuOpen(false);
+    };
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "s") {
         event.preventDefault();
@@ -362,6 +369,7 @@ export function SecretaryOverlay({
       bridge.onTrayEmotes(openEmotes),
       bridge.onTrayAbout(openAbout),
       bridge.onTrayScans(openScans),
+      bridge.onTrayDesk(openDesk),
       bridge.onTrayPatch((partial) => onSettings({ ...settingsRef.current, ...partial })),
     ];
     return () => {
@@ -529,6 +537,10 @@ export function SecretaryOverlay({
                     setScansOpen(true);
                     setMenuOpen(false);
                   }}
+                  onDesk={() => {
+                    setDeskView("dashboard");
+                    setMenuOpen(false);
+                  }}
                   onPatch={(partial) => void patch(partial)}
                   onQuit={() => void bridge.quit()}
                 />
@@ -559,6 +571,10 @@ export function SecretaryOverlay({
                       setScansOpen(true);
                       setContextAt(null);
                     }}
+                    onDesk={() => {
+                      setDeskView("dashboard");
+                      setContextAt(null);
+                    }}
                     onPatch={(partial) => {
                       void patch(partial);
                       setContextAt(null);
@@ -584,7 +600,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.4.0"}</p>
+                  <p>Version {version || "2.5.0"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close
@@ -595,6 +611,7 @@ export function SecretaryOverlay({
             document.body,
           )
         : null}
+      <OfficeDock view={deskView} cue={desk.officeCue} onView={setDeskView} />
       <ScanDialog open={scansOpen} onOpenChange={setScansOpen} />
       <SettingsDialog
         open={settingsOpen}
@@ -629,11 +646,12 @@ interface MenuProps {
   onEmotes: () => void;
   onAbout: () => void;
   onScans: () => void;
+  onDesk: () => void;
   onPatch: (partial: Partial<Settings>) => void;
   onQuit: () => void;
 }
 
-function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onScans, onPatch, onQuit }: MenuProps) {
+function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onScans, onDesk, onPatch, onQuit }: MenuProps) {
   return (
     <>
       <button type="button" role="menuitem" onClick={onSettings}>
@@ -643,6 +661,10 @@ function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onScans, onP
       <button type="button" role="menuitem" data-testid="menu-scans" onClick={onScans}>
         <MenuIcon name="scans" />
         <span>Scans</span>
+      </button>
+      <button type="button" role="menuitem" data-testid="menu-desk" onClick={onDesk}>
+        <MenuIcon name="desk" />
+        <span>Desk</span>
       </button>
       <button type="button" role="menuitem" data-testid="menu-key" onClick={onKey}>
         <MenuIcon name="key" />
@@ -692,7 +714,7 @@ function Switch({ on }: { on: boolean }) {
   );
 }
 
-function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "pin" | "windows" | "spark" | "about" | "quit" }) {
+function MenuIcon({ name }: { name: "settings" | "scans" | "desk" | "key" | "emotes" | "pin" | "windows" | "spark" | "about" | "quit" }) {
   const common = {
     width: 16,
     height: 16,
@@ -717,6 +739,16 @@ function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "p
       <svg {...common}>
         <circle cx="11" cy="11" r="6" />
         <path d="M16 16l4 4M8 11h6M11 8v6" />
+      </svg>
+    );
+  }
+  if (name === "desk") {
+    return (
+      <svg {...common}>
+        <rect x="4" y="4" width="7" height="7" rx="1.5" />
+        <rect x="13" y="4" width="7" height="4" rx="1.5" />
+        <rect x="13" y="10" width="7" height="10" rx="1.5" />
+        <rect x="4" y="13" width="7" height="7" rx="1.5" />
       </svg>
     );
   }
