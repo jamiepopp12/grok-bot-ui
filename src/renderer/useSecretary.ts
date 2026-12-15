@@ -112,6 +112,8 @@ export function useSecretary(settings: Settings): {
             const name = stateRef.current.botId || "that bot";
             setNote(`Transfer to ${name} failed`);
             fastFiredRef.current = false;
+            apply({ type: "failed" });
+            apply({ type: "probe-call" });
             return;
           }
           setNote(null);

@@ -34,6 +34,13 @@ export interface HostResponse {
   sessions?: HostSession[];
 }
 
+/** PowerShell emits a one-item array as a string. Keep both shapes. */
+function stringList(value: unknown, limit: number): string[] | undefined {
+  const rows = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+  const names = rows.filter((item): item is string => typeof item === "string").slice(0, limit);
+  return names.length ? names : undefined;
+}
+
 /** Commands carry button names only. The API key is not a field on this channel. */
 export function encodeCommand(command: HostCommand): string {
   return JSON.stringify({
@@ -62,8 +69,8 @@ export function parseHostLine(line: string): HostResponse | null {
       name: typeof parsed.name === "string" ? parsed.name : undefined,
       windows: typeof parsed.windows === "number" ? parsed.windows : undefined,
       signals: Array.isArray(parsed.signals) ? parsed.signals.filter((item): item is string => typeof item === "string").slice(0, 16) : undefined,
-      candidates: Array.isArray(parsed.candidates) ? parsed.candidates.filter((item): item is string => typeof item === "string").slice(0, 16) : undefined,
-      titles: Array.isArray(parsed.titles) ? parsed.titles.filter((item): item is string => typeof item === "string").slice(0, 8) : undefined,
+      candidates: stringList(parsed.candidates, 16),
+      titles: stringList(parsed.titles, 8),
       note: typeof parsed.note === "string" ? parsed.note.slice(0, 180) : undefined,
       renderPeak: typeof parsed.renderPeak === "number" ? parsed.renderPeak : undefined,
       micPeak: typeof parsed.micPeak === "number" ? parsed.micPeak : undefined,
