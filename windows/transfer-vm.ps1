@@ -314,7 +314,7 @@ try {
   $settled = $null
   $settledDeadline = (Get-Date).AddSeconds(8)
   while ((Get-Date) -lt $settledDeadline -and -not $settled) {
-    $settled = @(Read-Lines $deskLog) | Select-Object -Skip $afterAvatar | Where-Object { $_ -match "secretary " } | Select-Object -First 1
+    $settled = @(Read-Lines $deskLog) | Select-Object -Skip $afterAvatar | Where-Object { $_ -match "secretary select-sidebar" } | Select-Object -First 1
     if (-not $settled) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "Popp transfer finished before the title change" ([bool]$settled) $(if ($settled) { $settled } else { "drive still running" })
