@@ -109,9 +109,11 @@ export function useSecretary(settings: Settings): {
             if (keepCallAfterMiss(error, stateRef.current.phase)) return;
             const name = stateRef.current.botId || "that bot";
             setNote(`Transfer to ${name} failed`);
+            fastFired = false;
             return;
           }
           setNote(null);
+          fastFired = false;
           bridge.deskLog(`secretary ${batch.map((action) => action.type).join(" ")}`);
         } catch (error) {
           bridge.deskLog(`secretary drive ${error instanceof Error ? error.message : "failed"}`);
