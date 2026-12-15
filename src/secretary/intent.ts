@@ -42,6 +42,24 @@ export function matchRosterBot(label: string): DeskBot | null {
   return best;
 }
 
+const CLEAR_TRANSFER_PHRASES = [
+  "transfer me to",
+  "transfer to",
+  "let me talk to",
+  "put me through to",
+  "switch to",
+  "get me",
+  "send me to",
+  "connect me to",
+  "connect me with",
+];
+
+/** True only for an explicit hand-off. "message X" or "tell X" is not one. */
+export function hasClearTransferPhrase(transcript: string): boolean {
+  const line = transcript.toLowerCase().replace(/[’']/g, "");
+  return CLEAR_TRANSFER_PHRASES.some((phrase) => line.includes(phrase));
+}
+
 /** A transfer phrase plus a roster name, or a whole-line hang-up. Anything else waits for the model. */
 export function localIntent(transcript: string, phrases: PhraseLists = defaultPhraseLists()): Intent {
   if (isStandaloneHangup(transcript, phrases.hangup)) return { type: "hangup" };
@@ -56,7 +74,7 @@ export function intentMessages(transcript: string): IntentMessage[] {
     {
       role: "system",
       content:
-        'You classify one spoken line for a call secretary. Reply with JSON only: {"intent":"transfer"|"hangup"|"none","bot":""}. If the line names a roster bot, or a close spoken form of one, answer transfer even when the wording is casual (send me to, get me, switch to, talk to, transfer to). Use hangup when they want this call ended. Otherwise none. bot is the roster name, or empty.',
+        'You classify one spoken line for a call secretary. Reply with JSON only: {"intent":"transfer"|"hangup"|"none","bot":""}. Transfer only for a clear hand-off: transfer me to, let me talk to, put me through to, switch to, get me, send me to. "message X", "tell X", "ask X", or talking about X is none. Use hangup when they want this call ended. bot is the roster name, or empty.',
     },
     {
       role: "user",
@@ -95,6 +113,7 @@ export async function classifyIntent(
   if (local.type === "transfer" || local.type === "hangup") return local;
   try {
     const parsed = parseModelIntent(await complete(intentMessages(transcript)));
+    if (parsed.type === "transfer" && !hasClearTransferPhrase(transcript)) return { type: "none" };
     if (parsed.type !== "none") return parsed;
   } catch {
     return local;

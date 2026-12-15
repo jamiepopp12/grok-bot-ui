@@ -3,6 +3,8 @@ import { int16Bytes } from "../core/pcm";
 import { callAudioActive, callAudioFromHost } from "../secretary/audio";
 import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
+import { liveBotFromLabels } from "../secretary/avatar";
+import { BOTS } from "../bots/map";
 import { classifyIntent, hangupDecisionMs, intentLog, localIntent } from "../secretary/intent";
 import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
 import { listeningStaysActive, markTransferUi, partialDuringTransfer, splitTransferDrive } from "../secretary/race";
@@ -57,6 +59,7 @@ export function useSecretary(settings: Settings): {
   const unknownSince = useRef(0);
   const callRef = useRef<"live" | "connecting" | "idle" | "unknown">("unknown");
   const heldLines = useRef<string[]>([]);
+  const probeSeen = useRef(false);
   const flushHeld = useRef<(lines: string[]) => void>(() => undefined);
 
   const apply = (event: SecretaryEvent, now = Date.now()) => {
@@ -92,13 +95,20 @@ export function useSecretary(settings: Settings): {
       for (const batch of batches) {
         if (!batch.length) continue;
         try {
+          if (batch.some((action) => action.type === "start-voice-chat") && !probeSeen.current) {
+            const target = BOTS.find((item) => item.id === stateRef.current.botId);
+            if (target?.chatUrl) {
+              const opened = await bridge.summonBot(target.chatUrl);
+              bridge.deskLog(`transfer chat ${opened.started ? "started" : opened.message || "not-started"}`);
+            }
+          }
           const report = await bridge.secretaryDrive(batch);
           if (!report.ok) {
             const error = report.error ?? "failed";
-            bridge.deskLog(`secretary drive ${error}`);
+            bridge.deskLog(`transfer error ${error}`);
             if (keepCallAfterMiss(error, stateRef.current.phase)) return;
-            setNote(error === "no_window" ? "Open Grok Bot, then say Popp Bot again." : "Grok Bot did not take the call click.");
-            apply({ type: "failed" });
+            const name = stateRef.current.botId || "that bot";
+            setNote(`Transfer to ${name} failed`);
             return;
           }
           setNote(null);
@@ -267,6 +277,7 @@ export function useSecretary(settings: Settings): {
     };
     const stopProbe = bridge.onTransferProbe((message) => {
       if (stopped) return;
+      probeSeen.current = true;
       if (message.kind === "arm") {
         applyRef.current({ type: "probe-call" });
         bridge.deskLog(`probe arm phase=${stateRef.current.phase}`);
@@ -376,6 +387,7 @@ export function useSecretary(settings: Settings): {
             now: Date.now(),
           });
           noteCall(call, call === raw ? "poll" : "unknown-no-start");
+          const liveBotId = liveBotFromLabels(poll.titles ?? [], [...(poll.candidates ?? []), ...(poll.signals ?? [])]);
           if (phase === "waking" || phase === "calling" || phase === "transferring" || (poll.windows ?? 0) === 0) {
             const key = `${poll.windows ?? 0}|${call}|${(poll.signals ?? []).join(",")}|${poll.note ?? ""}`;
             const now = Date.now();
@@ -393,6 +405,7 @@ export function useSecretary(settings: Settings): {
             call,
             micSpeech: speakingRef.current || Date.now() < micUntilRef.current,
             callAudio: callAudioRef.current,
+            liveBotId: liveBotId ?? undefined,
           });
           const after = stateRef.current;
           const retry = stallRetry({

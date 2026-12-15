@@ -61,6 +61,8 @@ export interface DeskBridge {
   windowControl(action: "minimize" | "close" | "maximize" | "fullscreen"): Promise<boolean>;
   setAlwaysOnTop(on: boolean): Promise<boolean>;
   setCallCover(on: boolean): Promise<boolean>;
+  setPointerPassthrough(on: boolean): Promise<void>;
+  applyCallVolume(level: number): Promise<{ ok: boolean; detail: string }>;
   quit(): Promise<void>;
   syncTray(): Promise<void>;
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
@@ -113,6 +115,7 @@ export interface SecretaryPoll {
   windows?: number;
   signals?: string[];
   candidates?: string[];
+  titles?: string[];
   note?: string;
   renderPeak: number;
   sessions: { name: string; peak: number; pid?: number }[];
@@ -257,6 +260,12 @@ const previewBridge: DeskBridge = {
   },
   async setCallCover() {
     return false;
+  },
+  async setPointerPassthrough() {
+    return;
+  },
+  async applyCallVolume() {
+    return { ok: false, detail: "Call volume is applied on Windows." };
   },
   async quit() {
     return;

@@ -19,6 +19,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Live public scans
+        run: npx vitest run tests/live-public.test.ts
+        env:
+          LIVE_SCANS: "1"
       - name: Build the NSIS installer
         shell: pwsh
         run: |

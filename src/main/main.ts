@@ -1122,6 +1122,44 @@ function registerIpc(): void {
     if (callCover) raisePopp();
     return callCover;
   });
+  ipcMain.handle("window:passthrough", (_event, on: boolean) => {
+    if (!win || win.isDestroyed()) return;
+    if (on) win.setIgnoreMouseEvents(true, { forward: true });
+    else win.setIgnoreMouseEvents(false);
+  });
+  ipcMain.handle("audio:call-volume", async (_event, level: number) => {
+    const { callSessionLevel } = await import("../secretary/call-volume");
+    const clamped = callSessionLevel(Number(level));
+    if (process.platform !== "win32") return { ok: false, detail: `before=none after=${clamped.toFixed(2)} note=WASAPI runs on Windows. The ceiling is 1.0.` };
+    const script = resource("windows", "session-volume.ps1");
+    const names = ["GrokBot", "Grok Bot"];
+    const details: string[] = [];
+    for (const name of names) {
+      let pids: number[] = [];
+      try {
+        pids = (await import("node:child_process")).execSync(`powershell -NoProfile -Command "(Get-Process -Name '${name}' -ErrorAction SilentlyContinue).Id"`, { encoding: "utf8" })
+          .split(/\s+/)
+          .map((part) => Number(part))
+          .filter((pid) => Number.isInteger(pid) && pid > 0);
+      } catch {
+        pids = [];
+      }
+      for (const pid of pids) {
+        try {
+          const out = (await import("node:child_process")).execSync(
+            `powershell -NoProfile -ExecutionPolicy Bypass -File "${script}" -ProcessId ${pid} -Level ${clamped}`,
+            { encoding: "utf8" },
+          );
+          details.push(out.trim());
+        } catch (error) {
+          details.push(messageOf(error));
+        }
+      }
+    }
+    const detail = details[0] || `before=none after=${clamped.toFixed(2)} note=No Grok Bot audio session yet. ISimpleAudioVolume cannot exceed 1.0.`;
+    log(`call volume ${detail}`);
+    return { ok: details.some((line) => line.includes("found=1")), detail };
+  });
   ipcMain.handle("shell:openExternal", (_event, raw: string) => {
     const url = externalHttpsUrl(String(raw ?? ""));
     if (!url) return false;

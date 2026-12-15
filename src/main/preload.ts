@@ -77,6 +77,8 @@ contextBridge.exposeInMainWorld("desk", {
   windowControl: (action: "minimize" | "close" | "maximize" | "fullscreen") => ipcRenderer.invoke("window:control", action),
   setAlwaysOnTop: (on: boolean) => ipcRenderer.invoke("window:topmost", on),
   setCallCover: (on: boolean) => ipcRenderer.invoke("window:call-cover", on),
+  setPointerPassthrough: (on: boolean) => ipcRenderer.invoke("window:passthrough", on),
+  applyCallVolume: (level: number) => ipcRenderer.invoke("audio:call-volume", level),
   quit: () => ipcRenderer.invoke("app:quit"),
   syncTray: () => ipcRenderer.invoke("tray:sync"),
   openGrokBot: () => ipcRenderer.invoke("grok:open"),

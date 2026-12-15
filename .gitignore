@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-electron/
 release/
+live-scans.json
 *.log
 .env
 .env.*

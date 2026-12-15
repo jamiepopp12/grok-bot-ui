@@ -23,6 +23,8 @@ export interface SecretaryState {
   hangupIn: number | null;
   /** Ignore a still-live call until this time. The transfer has not hung up yet. */
   handoffUntil: number | null;
+  /** First idle poll. The avatar stays until this has been idle for 2s. */
+  idleSince: number | null;
   /** Actions produced by the latest event. The driver runs them once. */
   actions: SecretaryAction[];
 }
@@ -30,7 +32,7 @@ export interface SecretaryState {
 export type SecretaryEvent =
   | { type: "wake" }
   | { type: "intent"; intent: Intent }
-  | { type: "observe"; call: CallVisual; micSpeech: boolean; callAudio: boolean }
+  | { type: "observe"; call: CallVisual; micSpeech: boolean; callAudio: boolean; liveBotId?: string }
   | { type: "failed" }
   /** Test hook only. The main process forwards it when POPP_TRANSFER_PROBE=1. */
   | { type: "probe-call" };
@@ -47,6 +49,7 @@ export function createSecretary(): SecretaryState {
     quietSince: null,
     hangupIn: null,
     handoffUntil: null,
+    idleSince: null,
     actions: [],
   };
 }
@@ -132,16 +135,20 @@ export function reduceSecretary(state: SecretaryState, event: SecretaryEvent, no
   if (state.phase === "waking" || state.phase === "transferring") {
     if (event.call === "live") {
       if (state.phase === "transferring" && state.handoffUntil != null && now < state.handoffUntil) return cleared(state, { actions: [] });
-      return enterCalling({ ...state, quietSince: null, handoffUntil: null }, event, now, timeoutSec);
+      return enterCalling({ ...state, quietSince: null, handoffUntil: null, idleSince: null, botId: event.liveBotId || state.botId }, event, now, timeoutSec);
     }
     if (event.call === "connecting") return cleared(state, { pose: "connecting" });
     return cleared(state, { actions: [] });
   }
   if (state.phase === "calling") {
     if (event.call === "connecting") return cleared(state, { pose: "connecting", quietSince: null });
-    if (event.call === "idle") return idleDesk();
-    if (event.call !== "live") return cleared(state, { actions: [] });
-    return enterCalling(state, event, now, timeoutSec);
+    if (event.call === "idle") {
+      const since = state.idleSince ?? now;
+      if (now - since < 2000) return cleared(state, { idleSince: since, actions: [] });
+      return idleDesk();
+    }
+    if (event.call !== "live") return cleared(state, { idleSince: null, actions: [] });
+    return enterCalling({ ...state, idleSince: null, botId: event.liveBotId || state.botId }, event, now, timeoutSec);
   }
   if (state.phase === "hanging-up") {
     if (event.call === "idle" || event.call === "unknown") return idleDesk();

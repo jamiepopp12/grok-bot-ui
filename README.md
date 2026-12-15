@@ -22,6 +22,8 @@ The app's own speech, turn-taking, and the old after-call handback are off. Wake
 
 The pull request's Windows job uploads the installer as the artifact `GrokBotUI-Setup-2.4.0` (file `GrokBotUI-Setup-2.4.0.exe`).
 
+Grok Bot's call volume is that app's WASAPI audio-session level (`ISimpleAudioVolume`), not the speaker master. The setting goes from 0 to 100 percent. 100 percent is the API ceiling, so the stream is not boosted past its own samples and does not clip. If Grok Bot is not playing, it has no session yet and the level is applied the next time the call is live. Popp Bot's own voice slider is separate and already peaks at a clean limit.
+
 Quit the app and reinstall 1.0.21 to roll back. This repository's last published GitHub release before 2.0.0 is [v1.0.16](https://github.com/jamiepopp12/grok-bot-ui/releases/tag/v1.0.16). Use the 1.0.21 setup when that is the build on the PC.
 
 # Grok Bot UI

@@ -19,6 +19,9 @@ import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
 import { ScanDialog } from "./ScanDialog";
 import { StatusPill } from "./StatusPill";
+import { Squiggle } from "./Squiggle";
+import { initialMotion, motionMode, stepMotion, type MotionState } from "../avatar-motion";
+import { funnyFromLine } from "../../secretary/funny";
 import { SettingsDialog } from "./SettingsDialog";
 
 export function SecretaryOverlay({
@@ -77,6 +80,12 @@ export function SecretaryOverlay({
   const [connectingForSec, setConnectingForSec] = useState(0);
   const connectStart = useRef(0);
   const ringRef = useRef<HTMLDivElement>(null);
+  const motionRef = useRef<MotionState>(initialMotion(1100, 700, 220));
+  const [motion, setMotion] = useState(motionRef.current);
+  const saver = false;
+  const smoothed = useRef(0);
+  const funnyUntil = useRef(0);
+  const demo = typeof location !== "undefined" ? new URLSearchParams(location.hash.replace(/^#/, "")).get("demo") : null;
   const statusMark = useRef("");
   const basePresence = deskPresence({
     phase: desk.state.phase,
@@ -122,15 +131,54 @@ export function SecretaryOverlay({
     const tick = () => {
       const node = ringRef.current;
       if (node) {
-        const level = desk.micReady ? Math.max(0, Math.min(1, desk.levelRef.current)) : 0;
-        node.style.setProperty("--mic", level.toFixed(3));
-        node.dataset.listening = desk.micReady ? "true" : "false";
+        const target = desk.micReady ? Math.max(0, Math.min(1, desk.levelRef.current)) : desk.callTalking ? 0.7 : 0;
+        smoothed.current += (target - smoothed.current) * 0.18;
+        node.style.setProperty("--mic", smoothed.current.toFixed(3));
+        node.dataset.listening = desk.micLive ? "true" : "false";
       }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [desk.levelRef, desk.micReady]);
+
+  useEffect(() => {
+    if (funnyFromLine(desk.heardLine) || demo === "laugh") funnyUntil.current = Date.now() + 2400;
+  }, [demo, desk.heardLine]);
+
+  useEffect(() => {
+    let frame = 0;
+    let painted = 0;
+    const tick = (now: number) => {
+      const funny = Date.now() < funnyUntil.current || demo === "laugh";
+      const mode = demo === "walk" ? "walk" : demo === "settle" || demo === "listen" || demo === "talk" ? "settle" : demo === "sleep" ? "yawn" : demo === "wake" ? "hop" : demo === "transfer" ? "slide" : motionMode({
+        roam: settings.roamAvatar,
+        pinned: settings.roamPinned,
+        saver,
+        phase: desk.state.phase,
+        listening: desk.micLive,
+        talking: desk.callTalking,
+        funny,
+        waking: wakeClip || desk.state.phase === "waking",
+        sleeping: asleep || presence.id === "sleeping",
+      });
+      const current = motionRef.current;
+      if (current.mode !== mode) {
+        current.mode = mode;
+        current.started = now;
+      }
+      const width = window.innerWidth || 1100;
+      const height = window.innerHeight || 700;
+      motionRef.current = stepMotion(current, now, width, height, 220);
+      if (now - painted > 90) {
+        painted = now;
+        setMotion({ ...motionRef.current });
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [asleep, demo, desk.callTalking, desk.micLive, desk.state.phase, presence.id, saver, settings.roamAvatar, settings.roamPinned, wakeClip]);
 
   useEffect(() => {
     document.title = APP_VISIBLE_NAME;
@@ -287,6 +335,7 @@ export function SecretaryOverlay({
       data-emote={face}
       data-doze={asleep ? "asleep" : "awake"}
       data-avatar={desk.state.botId}
+      data-roam={settings.roamAvatar && !settings.roamPinned && !saver ? "on" : "off"}
       onPointerDown={() => {
         activityRef.current = Date.now();
         if (!asleepRef.current) return;
@@ -334,13 +383,22 @@ export function SecretaryOverlay({
           </button>
         </div>
       </header>
+      {desk.note ? <p className="popbot-error-pill" data-testid="transfer-error">{desk.note}</p> : null}
       <section className="popbot-stage" onClick={closeMenus}>
         <div
           className="popbot-avatar-wrap"
           ref={ringRef}
-          data-listening="false"
+          data-listening={desk.micLive ? "true" : "false"}
+          data-talking={desk.callTalking ? "true" : "false"}
           data-presence={presence.id}
+          data-motion={motion.mode}
+          data-frame={desk.state.botId === POPP_BOT_ID && demo !== "other" ? "none" : "gold"}
+          data-testid={desk.state.botId === POPP_BOT_ID && demo !== "other" ? "avatar-popp" : "avatar-other"}
+          style={{ left: motion.x, top: motion.y, transform: `scaleX(${motion.face}) scale(${motion.scale})` }}
+          onPointerEnter={() => void bridge.setPointerPassthrough(false)}
+          onPointerLeave={() => void bridge.setPointerPassthrough(settings.roamAvatar && !settings.roamPinned)}
         >
+          <Squiggle mode={desk.callTalking || demo === "talk" ? "talk" : desk.micLive || demo === "listen" ? "listen" : "off"} level={smoothed.current || (demo === "talk" || demo === "listen" ? 0.8 : 0)} />
           <div className="popbot-mic-ring" aria-hidden="true" />
         <div
           className="secretary-stage"
@@ -357,10 +415,10 @@ export function SecretaryOverlay({
             setContextAt({ x, y });
           }}
         >
-          {desk.state.botId === POPP_BOT_ID ? (
+          {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
             <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => setPicked(null)} />
           ) : (
-            <img className={`secretary-portrait${popping ? " is-pop" : " is-bob"}`} src={portrait} alt="" />
+            <img className={`secretary-portrait is-framed${popping ? " is-pop" : ""}`} data-testid="avatar-other" data-bot={demo === "other" ? "homer" : desk.state.botId} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
           )}
         </div>
         </div>

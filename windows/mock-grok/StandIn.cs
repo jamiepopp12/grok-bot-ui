@@ -19,6 +19,7 @@ namespace MockGrok
         readonly string controlDir;
         readonly Button hangup;
         readonly Button homer;
+        readonly Button marge;
         readonly Button start;
         readonly Button back;
         readonly Label progress;
@@ -55,6 +56,10 @@ namespace MockGrok
             homer.Text = "Homer";
             homer.AccessibleName = "Homer";
             homer.Bounds = new System.Drawing.Rectangle(24, 120, 220, 48);
+            marge = new Button();
+            marge.Text = "Marge";
+            marge.AccessibleName = "Marge";
+            marge.Bounds = new System.Drawing.Rectangle(260, 120, 220, 48);
 
             start = new Button();
             start.Text = "Start voice chat";
@@ -69,6 +74,7 @@ namespace MockGrok
             Controls.Add(progress);
             Controls.Add(back);
             Controls.Add(homer);
+            Controls.Add(marge);
             Controls.Add(speaking);
 
             popup = new Form();

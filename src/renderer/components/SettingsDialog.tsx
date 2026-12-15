@@ -183,6 +183,54 @@ export function SettingsDialog({
             </div>
             <div>
               <div className="setting-row">
+                <Label htmlFor="call-volume">Grok Bot call volume</Label>
+                <span className="text-sm text-white/70">{Math.round((draft.callVolume ?? 1) * 100)}%</span>
+              </div>
+              <p className="setting-hint">Sets Grok Bot's WASAPI session to this level. 100% is the ceiling. Windows rejects anything higher, and extra sample gain would clip.</p>
+              <Slider
+                id="call-volume"
+                className="mt-3"
+                min={0}
+                max={1}
+                step={0.05}
+                value={[draft.callVolume ?? 1]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, callVolume: value[0] ?? 1 };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => {
+                  void apply(draftRef.current);
+                  void bridge.applyCallVolume(draftRef.current.callVolume ?? 1);
+                }}
+              />
+            </div>
+            <div className="setting-row">
+              <div>
+                <p className="text-sm text-[#f4f7fb]">Roaming avatar</p>
+                <p className="setting-hint">Walks the bottom of the screen when idle. Listening, talking, and transfers hold still.</p>
+              </div>
+              <Switch checked={draft.roamAvatar !== false} aria-label="Roaming avatar" onCheckedChange={(checked) => {
+                const next = { ...draftRef.current, roamAvatar: checked };
+                draftRef.current = next;
+                setDraft(next);
+                void apply(next);
+              }} />
+            </div>
+            <div className="setting-row">
+              <div>
+                <p className="text-sm text-[#f4f7fb]">Pin avatar</p>
+                <p className="setting-hint">Stops the walk and keeps him in the settled spot.</p>
+              </div>
+              <Switch checked={draft.roamPinned === true} aria-label="Pin avatar" onCheckedChange={(checked) => {
+                const next = { ...draftRef.current, roamPinned: checked };
+                draftRef.current = next;
+                setDraft(next);
+                void apply(next);
+              }} />
+            </div>
+            <div>
+              <div className="setting-row">
                 <Label htmlFor="doze-after">Sleep after</Label>
                 <span className="text-sm text-white/70">{draft.dozeAfterSec === 0 ? "Off" : `${Math.round(draft.dozeAfterSec / 60)} min`}</span>
               </div>

@@ -148,6 +148,12 @@ export interface Settings {
   roboticEffect: number;
   /** App volume after peak normalization. 1 is full clean level. It does not change Windows volume. */
   voiceVolume: number;
+  /** Grok Bot audio-session level, 0 to 1. 1 is the WASAPI ceiling. */
+  callVolume: number;
+  /** Avatar walks the work area when nothing is being said. */
+  roamAvatar: boolean;
+  /** Keep the avatar in the settled spot. */
+  roamPinned: boolean;
   /** Seconds with no speech, click, or call before the sleep emote. 0 keeps him awake. */
   dozeAfterSec: number;
   /** Seconds without Jamie's microphone speech during a live call before hang-up. 0 stays up. */
