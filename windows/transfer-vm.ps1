@@ -310,6 +310,13 @@ try {
   }
   Add-Check "back to Popp Bot" ([bool]$backLine) $(if ($backLine) { $backLine } else { "avatar stayed on the other bot" })
   Shot "10-popp.png"
+  $settled = $null
+  $settledDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $settledDeadline -and -not $settled) {
+    $settled = @(Read-Lines $deskLog) | Select-Object -Skip $backMark | Where-Object { $_ -match "secretary " } | Select-Object -First 1
+    if (-not $settled) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "Popp transfer finished before the title change" ([bool]$settled) $(if ($settled) { $settled } else { "drive still running" })
   $titleMark = @(Read-Lines $deskLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "chat-title"), "Homer")
   $titleLine = $null

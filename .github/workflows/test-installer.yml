@@ -37,7 +37,13 @@ jobs:
           if (-not (Test-Path $setup)) { throw "missing $setup" }
       - name: Transfer against a stand-in Grok Bot
         shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File windows/transfer-vm.ps1
+        run: |
+          1..3 | ForEach-Object {
+            $n = $_
+            Write-Output "stand-in run $n"
+            pwsh -NoProfile -ExecutionPolicy Bypass -File windows/transfer-vm.ps1 -Evidence "release/transfer-evidence/run-$n"
+            if ($LASTEXITCODE -ne 0) { throw "stand-in run $n failed" }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

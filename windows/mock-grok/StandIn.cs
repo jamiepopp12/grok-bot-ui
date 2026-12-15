@@ -21,6 +21,7 @@ namespace MockGrok
         readonly Button homer;
         readonly Button marge;
         readonly Button comic;
+        readonly Button popp;
         readonly Button start;
         readonly Button back;
         readonly Label progress;
@@ -68,6 +69,11 @@ namespace MockGrok
             homer.Click += delegate { NameChat("Homer"); };
             marge.Click += delegate { NameChat("Marge"); };
             comic.Click += delegate { NameChat("Comic Book Guy"); };
+            popp = new Button();
+            popp.Text = "Popp Bot";
+            popp.AccessibleName = "Popp Bot";
+            popp.Bounds = new System.Drawing.Rectangle(260, 300, 220, 48);
+            popp.Click += delegate { NameChat("Popp Bot"); };
 
             start = new Button();
             start.Text = "Start voice chat";
@@ -84,6 +90,7 @@ namespace MockGrok
             Controls.Add(homer);
             Controls.Add(marge);
             Controls.Add(comic);
+            Controls.Add(popp);
             Controls.Add(speaking);
 
             popup = new Form();

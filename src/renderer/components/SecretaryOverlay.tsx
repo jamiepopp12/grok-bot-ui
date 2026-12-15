@@ -145,7 +145,7 @@ export function SecretaryOverlay({
         smoothed.current += (target - smoothed.current) * 0.18;
         node.style.setProperty("--mic", smoothed.current.toFixed(3));
         node.dataset.listening = desk.micLive ? "true" : "false";
-        if (desk.state.botId === POPP_BOT_ID && desk.state.phase !== "transferring") {
+        if (desk.state.botId === POPP_BOT_ID && desk.state.phase === "calling" && !desk.state.actions.length) {
           const hype = stepMicHype(hypeRef.current, desk.levelRef.current, Date.now());
           hypeRef.current = hype.state;
           if (hype.clip && reactionAt.current != null && Date.now() - reactionAt.current < (settingsRef.current.reactionCooldownSec ?? 18) * 1000) {
@@ -193,7 +193,14 @@ export function SecretaryOverlay({
       const width = stage?.clientWidth || window.innerWidth || 1100;
       const height = stage?.clientHeight || window.innerHeight || 700;
       motionRef.current = stepMotion(current, now, width, height, 320);
-      if (now - painted > 90) {
+      const node = ringRef.current;
+      if (node) {
+        node.style.left = `${motionRef.current.x}px`;
+        node.style.top = `${motionRef.current.y}px`;
+        node.style.transform = `scaleX(${motionRef.current.face}) scale(${motionRef.current.scale})`;
+        node.dataset.motion = motionRef.current.mode;
+      }
+      if (now - painted > 240) {
         painted = now;
         setMotion({ ...motionRef.current });
       }

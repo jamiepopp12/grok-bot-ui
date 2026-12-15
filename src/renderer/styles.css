@@ -1371,6 +1371,11 @@ html[data-overlay="float"] #root {
   overflow: visible;
 }
 
+.popbot-shell .emote-video,
+.popbot-shell .emote-still {
+  object-fit: contain;
+}
+
 .popbot-stage h1 {
   margin: 18px 0 0;
   font-family: var(--font-display);

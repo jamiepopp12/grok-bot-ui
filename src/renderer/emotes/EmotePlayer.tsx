@@ -16,19 +16,20 @@ function WebpEmote({
 }) {
   const endedRef = useRef(onEnded);
   endedRef.current = onEnded;
+  const shownRef = useRef(0);
   const [shown, setShown] = useState(0);
   const [sources, setSources] = useState<[string, string]>(["", ""]);
   const src = clip.src ?? "";
   useEffect(() => {
     if (!src) return;
-    setShown((current) => {
-      const incoming = current === 0 ? 1 : 0;
-      setSources((existing) => {
-        const next: [string, string] = [existing[0], existing[1]];
-        next[incoming] = src;
-        return next;
-      });
-      return incoming;
+    setSources((existing) => {
+      if (existing[shownRef.current] === src) return existing;
+      const incoming = existing[0] === "" && existing[1] === "" ? 0 : shownRef.current === 0 ? 1 : 0;
+      const next: [string, string] = [existing[0], existing[1]];
+      next[incoming] = src;
+      shownRef.current = incoming;
+      queueMicrotask(() => setShown(incoming));
+      return next;
     });
     if (clip.loop) return;
     const timer = window.setTimeout(() => endedRef.current?.(), clip.durationMs || 4000);
