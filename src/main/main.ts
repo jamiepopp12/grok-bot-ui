@@ -1383,6 +1383,7 @@ function registerIpc(): void {
         windows: snap.windows ?? 0,
         signals: snap.signals ?? [],
         candidates: snap.candidates ?? [],
+        titles: snap.titles ?? [],
         note: snap.note ?? "",
         renderPeak: audio.renderPeak ?? 0,
         sessions: (audio.sessions ?? []).map((session) => ({ name: session.name, peak: session.peak, pid: session.pid })),

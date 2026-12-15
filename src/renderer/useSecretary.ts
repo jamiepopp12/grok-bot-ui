@@ -405,8 +405,9 @@ export function useSecretary(settings: Settings): {
               pollLogAt.current = now;
               const signals = (poll.signals ?? []).slice(0, 8).join("|");
               const names = (poll.candidates ?? []).slice(0, 8).join("|");
+              const titles = (poll.titles ?? []).slice(0, 4).join("|");
               const reason = (poll.windows ?? 0) === 0 ? ` reason=${poll.note || "unspecified"}` : "";
-              bridge.deskLog(`poll windows=${poll.windows ?? 0} call=${call} signals=${signals} names=${names}${reason}`);
+              bridge.deskLog(`poll windows=${poll.windows ?? 0} call=${call} signals=${signals} names=${names} titles=${titles} liveBot=${liveBotId ?? ""}${reason}`);
             }
           }
           applyRef.current({
