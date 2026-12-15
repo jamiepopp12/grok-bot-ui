@@ -870,7 +870,7 @@ html[data-overlay="float"] #root {
 
 .emote-video[data-visible="true"],
 .emote-still {
-  opacity: 0.999;
+  opacity: 1;
 }
 
 .secretary-name {
@@ -1038,11 +1038,15 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-status-row {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  z-index: 6;
   display: flex;
   align-items: center;
-  justify-content: center;
-  height: 36px;
-  margin-top: 28px;
+  justify-content: flex-start;
+  height: auto;
+  margin: 0;
   pointer-events: none;
   user-select: none;
 }
@@ -1103,42 +1107,46 @@ html[data-overlay="float"] #root {
 .popbot-avatar-wrap {
   position: absolute;
   z-index: 2;
-  width: 220px;
-  height: 320px;
+  width: min(46vw, 62vh);
+  aspect-ratio: 3 / 4;
+  height: auto;
   pointer-events: auto;
-  transition: left 80ms linear, top 80ms linear;
+  transition: none;
 }
 
-.popbot-squiggle {
+.popbot-halo {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 4px;
-  z-index: 6;
-  height: 40px;
+  z-index: 4;
+  left: 24%;
+  top: 1%;
+  width: 52%;
+  height: 28%;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    0 0 0 3px rgba(127, 231, 255, 0.7),
+    0 0 22px 8px rgba(127, 231, 255, 0.55),
+    0 0 46px 14px rgba(228, 194, 122, 0.35);
+}
+
+.popbot-avatar-wrap[data-halo="true"] .popbot-halo {
+  opacity: 1;
+}
+
+.popbot-mouth {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
   overflow: visible;
   pointer-events: none;
+  opacity: 0;
 }
 
-.popbot-squiggle.is-talk {
-  bottom: 4px;
-  height: 48px;
-}
-
-.popbot-squiggle path {
-  fill: none;
-  stroke-linecap: round;
-  stroke-width: 3;
-  transition: d 120ms linear;
-}
-
-.popbot-squiggle.is-listen path {
-  stroke: #7fe7ff;
-}
-
-.popbot-squiggle.is-talk path {
-  stroke: #e4c27a;
-  stroke-dasharray: 4 6;
+.popbot-avatar-wrap[data-talking="true"] .popbot-mouth {
+  opacity: 1;
 }
 
 .popbot-error-pill {
@@ -1233,6 +1241,22 @@ html[data-overlay="float"] #root {
 .popbot-window-controls button {
   font-size: 16px;
   line-height: 1;
+}
+
+.popbot-window-controls .popbot-mute {
+  width: auto;
+  min-width: 76px;
+  padding: 0 12px;
+  border-color: rgba(127, 231, 255, 0.55);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.popbot-window-controls .popbot-mute.is-muted {
+  border-color: transparent;
+  background: #8a2a2a;
+  color: #fff;
 }
 
 .popbot-window-controls .is-close:hover {
@@ -1357,13 +1381,13 @@ html[data-overlay="float"] #root {
 
 .popbot-shell .secretary-stage {
   width: 100%;
-  height: auto;
+  height: 100%;
   padding-bottom: 0;
 }
 
 .popbot-shell .emote-stage {
-  width: 220px;
-  height: 280px;
+  width: 100%;
+  height: 100%;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
@@ -1374,6 +1398,10 @@ html[data-overlay="float"] #root {
 .popbot-shell .emote-video,
 .popbot-shell .emote-still {
   object-fit: contain;
+  object-position: center center;
+  filter: none;
+  transform: none;
+  transition: none;
 }
 
 .popbot-stage h1 {

@@ -2,7 +2,7 @@ import packageJson from "../../package.json";
 import type { ScanCommandResult, ScanConfig, ScanSecretPatch, ScanSnapshot, ScanSourceView } from "../core/scan-types";
 import { notificationBody, postWake } from "./alert";
 import { parseScanConfig } from "./config";
-import { dedupeEvents, eventIdFor, wakeBatch, type EventDraft } from "./dedupe";
+import { dedupeEvents, eventIdFor, retainSeenIds, SEEN_ID_CAP, wakeBatch, type EventDraft } from "./dedupe";
 import { deferToDigest, digestDue, digestTitle, holdsForDigest, queueDigest, readDigestQueue, type DigestItem } from "./digest";
 import { parseEtsyImport } from "./etsy/import";
 import type { ScanModule } from "./module";
@@ -348,7 +348,8 @@ export class ScanEngine {
       }
       for (const event of fresh) seen.add(eventIdFor(event));
       for (const id of result.seenAdd ?? []) seen.add(id);
-      state.seenIds = [...seen].slice(-5000);
+      for (const id of result.seenKeep ?? []) seen.add(id);
+      state.seenIds = retainSeenIds([...seen], result.seenKeep ?? []);
       if (result.ok && result.cursor) state.cursor = { ...state.cursor, ...result.cursor };
       if (result.ok) state.cursor = { ...state.cursor, sinceMs: now.getTime() };
       const day = etDateKey(now);
@@ -589,8 +590,8 @@ export class ScanEngine {
         const line = eventLine({ ...draft, source: scan.scanId }, now, woke);
         appendEvents(this.deps.root, scan.scanId, [line], secretStrings(secrets));
         state.cursor = { ...state.cursor, digestQueue: [], digestDay: day };
-        state.seenIds = [...state.seenIds, line.event_id].slice(-5000);
-        if (woke) state.wokenIds = [...state.wokenIds, line.event_id].slice(-5000);
+        state.seenIds = [...state.seenIds, line.event_id].slice(-SEEN_ID_CAP);
+        if (woke) state.wokenIds = [...state.wokenIds, line.event_id].slice(-SEEN_ID_CAP);
         writeState(this.deps.root, scan.scanId, state, secretStrings(secrets));
       }
     }

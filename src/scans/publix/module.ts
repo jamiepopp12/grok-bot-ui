@@ -3,6 +3,7 @@ import type { EventDraft } from "../dedupe";
 import { dailyCron, morningCron } from "../cron";
 import type { ScanContext, ScanModule, ScanRunResult } from "../module";
 import { redactText } from "../redact";
+import { APP_USER_AGENT } from "../presets";
 import { findPublixFlyer, parsePublixItems, type FlippFlyer, type FlippItem } from "./parse";
 
 const FLYER_LIST = "https://backflipp.wishabi.com/flipp/flyers";
@@ -67,7 +68,7 @@ async function getJson<T>(url: string, fetchImpl: typeof fetch): Promise<T> {
   let response: Response;
   try {
     response = await fetchImpl(url, {
-      headers: { accept: "application/json", "user-agent": "PoppBot/2.4.0" },
+      headers: { accept: "application/json", "user-agent": APP_USER_AGENT },
       signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {

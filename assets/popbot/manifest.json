@@ -4,7 +4,7 @@
     "file_webm": "emotes/idle.webp",
     "file_mp4": "emotes/idle.mp4",
     "loop": true,
-    "durationMs": 6000,
+    "durationMs": 5932,
     "state": "idle",
     "category": "core"
   },
@@ -13,7 +13,7 @@
     "file_webm": "emotes/listening.webp",
     "file_mp4": "emotes/listening.mp4",
     "loop": false,
-    "durationMs": 4000,
+    "durationMs": 3932,
     "state": "listening",
     "category": "core"
   },
@@ -22,7 +22,7 @@
     "file_webm": "emotes/talking.webp",
     "file_mp4": "emotes/talking.mp4",
     "loop": true,
-    "durationMs": 6000,
+    "durationMs": 5932,
     "state": "speaking",
     "category": "core"
   },
@@ -31,7 +31,7 @@
     "file_webm": "emotes/thinking.webp",
     "file_mp4": "emotes/thinking.mp4",
     "loop": false,
-    "durationMs": 5000,
+    "durationMs": 4932,
     "state": "thinking",
     "category": "core"
   },

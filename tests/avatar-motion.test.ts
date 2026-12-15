@@ -3,6 +3,8 @@ import { createSecretary, reduceSecretary } from "../src/secretary/machine";
 import { funnyFromLine, needsFunnyJudgment } from "../src/secretary/funny";
 import { callSessionLevel, CALL_VOLUME_MAX } from "../src/secretary/call-volume";
 import { initialMotion, motionMode, stepMotion } from "../src/renderer/avatar-motion";
+import { loopSwapDelay, mouthOpenness } from "../src/secretary/mouth";
+import { nextMute, selfMuteCommand } from "../src/secretary/mute";
 import { liveBotFromLabels, transferredAvatar } from "../src/secretary/avatar";
 import { classifyIntent, hasClearTransferPhrase } from "../src/secretary/intent";
 
@@ -27,6 +29,18 @@ describe("avatar frame, motion, and the hang-up race", () => {
       expect(pose.scale).toBeLessThanOrEqual(1.12);
     }
     expect(samples.some((row) => row.x > 400)).toBe(true);
+    expect(samples.every((row) => row.scale === 1)).toBe(true);
+    let crossing = initialMotion(1280, 800, 220);
+    crossing = { ...crossing, mode: "walk", x: 0, dir: 1, face: 1 };
+    const faces = new Set<number>();
+    let far = 0;
+    for (let step = 0; step < 500; step += 1) {
+      crossing = stepMotion(crossing, step * 16, 1280, 800, 220);
+      faces.add(crossing.face);
+      far = Math.max(far, crossing.x);
+    }
+    expect(faces).toEqual(new Set([1]));
+    expect(far).toBe(1280 - 220);
     const settled = { ...pose, mode: "settle" as const, started: 0 };
     let held = settled;
     for (let step = 0; step < 40; step += 1) held = stepMotion(held, step * 16, 1280, 800, 220);
@@ -40,6 +54,22 @@ describe("avatar frame, motion, and the hang-up race", () => {
     expect(needsFunnyJudgment("that joke landed")).toBe(true);
     expect(needsFunnyJudgment("lol")).toBe(false);
     expect(callSessionLevel(1.4)).toBe(CALL_VOLUME_MAX);
+    expect(selfMuteCommand("mute yourself")).toBe("mute");
+    expect(selfMuteCommand("please unmute yourself")).toBe("unmute");
+    expect(selfMuteCommand("message Comic Book Guy and tell him")).toBeNull();
+    expect(nextMute(false, "mute")).toBe(true);
+    expect(nextMute(true, "toggle")).toBe(false);
+    let open = 0;
+    const frames = [];
+    for (let step = 0; step < 8; step += 1) {
+      open = mouthOpenness(0.9, open);
+      frames.push(open);
+    }
+    expect(frames[1]).toBeGreaterThan(frames[0]);
+    expect(frames[frames.length - 1]).toBeLessThan(1);
+    expect(new Set(frames).size).toBe(frames.length);
+    expect(loopSwapDelay(0, 5932)).toBe(0);
+    expect(loopSwapDelay(1000, 5932)).toBe(4932);
     expect(callSessionLevel(0.5)).toBe(0.5);
   });
 

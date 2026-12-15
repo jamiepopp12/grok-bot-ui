@@ -4,7 +4,7 @@ import { foregroundIsGrok, coverLevel } from "../src/core/window-cover";
 import { driveCall, type UiaPort } from "../src/secretary/drive";
 import { classifyIntent, localIntent } from "../src/secretary/intent";
 import { createSecretary, reduceSecretary } from "../src/secretary/machine";
-import { listeningStaysActive, markTransferStep, markTransferUi, partialDuringTransfer, poppActsBeforeGrok, splitTransferDrive } from "../src/secretary/race";
+import { listeningStaysActive, markTransferStep, markTransferUi, partialDuringTransfer, partialShouldTranscribe, poppActsBeforeGrok, splitTransferDrive } from "../src/secretary/race";
 
 describe("transfer race", () => {
   it("commits Popp Bot before Grok Bot is launched", async () => {
@@ -85,6 +85,10 @@ describe("transfer race", () => {
     expect(partialDuringTransfer("transferring")).toBe("keep");
     expect(partialDuringTransfer("hanging-up")).toBe("keep");
     expect(partialDuringTransfer("idle")).toBe("drop");
+    expect(partialShouldTranscribe("keep", false)).toBe(true);
+    expect(partialShouldTranscribe("keep", true)).toBe(true);
+    expect(partialShouldTranscribe("drop", false)).toBe(false);
+    expect(partialShouldTranscribe("classify", true)).toBe(false);
     const armed = reduceSecretary(createSecretary(), { type: "probe-call" }, 1_000);
     expect(armed.phase).toBe("calling");
     expect(armed.actions).toEqual([]);

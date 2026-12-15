@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { loopSwapDelay } from "../../secretary/mouth";
 import type { ResolvedClip } from "./manifest";
 import { emoteElementVolume } from "./manifest";
 
@@ -17,23 +18,39 @@ function WebpEmote({
   const endedRef = useRef(onEnded);
   endedRef.current = onEnded;
   const shownRef = useRef(0);
+  const startedRef = useRef(0);
+  const playingMs = useRef(0);
+  const liveSrc = useRef("");
   const [shown, setShown] = useState(0);
   const [sources, setSources] = useState<[string, string]>(["", ""]);
   const src = clip.src ?? "";
   useEffect(() => {
     if (!src) return;
-    setSources((existing) => {
-      if (existing[shownRef.current] === src) return existing;
-      const incoming = existing[0] === "" && existing[1] === "" ? 0 : shownRef.current === 0 ? 1 : 0;
-      const next: [string, string] = [existing[0], existing[1]];
-      next[incoming] = src;
-      shownRef.current = incoming;
-      queueMicrotask(() => setShown(incoming));
-      return next;
-    });
-    if (clip.loop) return;
-    const timer = window.setTimeout(() => endedRef.current?.(), clip.durationMs || 4000);
-    return () => window.clearTimeout(timer);
+    let cancelled = false;
+    let endTimer = 0;
+    const reveal = () => {
+      if (cancelled || liveSrc.current === src) return;
+      liveSrc.current = src;
+      startedRef.current = performance.now();
+      playingMs.current = clip.durationMs || 4000;
+      setSources((existing) => {
+        if (existing[shownRef.current] === src) return existing;
+        const incoming = existing[0] === "" && existing[1] === "" ? 0 : shownRef.current === 0 ? 1 : 0;
+        const next: [string, string] = [existing[0], existing[1]];
+        next[incoming] = src;
+        shownRef.current = incoming;
+        queueMicrotask(() => setShown(incoming));
+        return next;
+      });
+      if (!clip.loop) endTimer = window.setTimeout(() => endedRef.current?.(), clip.durationMs || 4000);
+    };
+    const delay = liveSrc.current && liveSrc.current !== src ? loopSwapDelay(performance.now() - startedRef.current, playingMs.current) : 0;
+    const timer = window.setTimeout(reveal, delay);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      window.clearTimeout(endTimer);
+    };
   }, [clip.durationMs, clip.loop, src]);
   return (
     <div className="emote-stage" data-emote="webp">

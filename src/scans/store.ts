@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ScanCounts, ScanEventLine, ScanItem } from "../core/scan-types";
 import type { EventDraft } from "./dedupe";
-import { eventIdFor } from "./dedupe";
+import { eventIdFor, SEEN_ID_CAP } from "./dedupe";
 import { scrubValue } from "./redact";
 import { formatEtIso } from "./time";
 
@@ -93,8 +93,8 @@ export function readState(root: string, id: string): SourceState {
 
 export function writeState(root: string, id: string, state: SourceState, secrets: string[]): void {
   const scrubbed = scrubValue(state, secrets) as SourceState;
-  const seen = (scrubbed.seenIds ?? []).slice(-5000);
-  const woken = (scrubbed.wokenIds ?? []).slice(-5000);
+  const seen = (scrubbed.seenIds ?? []).slice(-SEEN_ID_CAP);
+  const woken = (scrubbed.wokenIds ?? []).slice(-SEEN_ID_CAP);
   writeJson(statePath(root, id), { ...scrubbed, seenIds: seen, wokenIds: woken });
 }
 

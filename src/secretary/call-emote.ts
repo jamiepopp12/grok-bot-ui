@@ -187,9 +187,18 @@ export function stepMicHype(state: MicHypeState, level: number, now: number): { 
   return { state: { since, previous: level }, clip: null };
 }
 
-/** A reaction hands back to listening or talking in the same place. The clip crossfades. */
+/** A reaction hands back to the same place. The body clip does not change for mouth or halo. */
 export function settledHandoff(pose: { x: number; y: number; scale: number }): { x: number; y: number; scale: number } {
   return { x: pose.x, y: pose.y, scale: pose.scale };
+}
+
+/**
+ * Listening and talking stay on the idle body.
+ * Jamie's voice is a halo. Popp Bot's voice is the mouth. The body clip does not swap.
+ */
+export function bodyEmote(face: string): string {
+  if (face === "talking" || face === "listening") return "idle";
+  return face;
 }
 
 export function faceForCall(input: {
