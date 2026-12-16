@@ -23,6 +23,7 @@ import { mergeSavedTransferPhrases } from "../bots/phrases";
 import { summonTarget } from "../bots/switcher";
 import { halfLayout } from "../core/layout";
 import { externalHttpsUrl } from "../core/external-link";
+import { chromeMousePassthrough, windowControlEffect } from "../core/window-chrome";
 import { coverLevel, foregroundIsGrok } from "../core/window-cover";
 import { overlayEffect } from "../core/window-policy";
 import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
@@ -364,6 +365,9 @@ function createWindow(): void {
     },
   });
   applyTopmost();
+  win.setMovable(true);
+  win.setIgnoreMouseEvents(false);
+  win.on("restore", () => applyWindowLevel());
   win.setMenu(null);
   const openHttps = (raw: string): boolean => {
     const url = externalHttpsUrl(raw);
@@ -1091,18 +1095,24 @@ function registerIpc(): void {
   });
   ipcMain.handle("window:control", (event, action: string) => {
     const window = BrowserWindow.fromWebContents(event.sender);
-    if (!window) return false;
-    if (action === "minimize") {
+    if (!window || window.isDestroyed()) return false;
+    window.setIgnoreMouseEvents(false);
+    window.setMovable(true);
+    const effect = windowControlEffect(String(action));
+    if (effect === "minimize") {
       if (window.isFullScreen()) window.setFullScreen(false);
+      window.setAlwaysOnTop(false);
       window.minimize();
-    }
-    if (action === "close") window.close();
-    if (action === "maximize") {
+    } else if (effect === "close") {
+      window.setAlwaysOnTop(false);
+      window.close();
+    } else if (effect === "toggle-maximize") {
       if (window.isMaximized()) window.unmaximize();
       else window.maximize();
+    } else if (effect === "toggle-fullscreen") {
+      window.setFullScreen(!window.isFullScreen());
     }
-    if (action === "fullscreen") window.setFullScreen(!window.isFullScreen());
-    return window.isFullScreen() || window.isMaximized();
+    return window.isDestroyed() ? false : window.isFullScreen() || window.isMaximized();
   });
   ipcMain.handle("window:topmost", () => {
     if (!win) return false;
@@ -1122,10 +1132,11 @@ function registerIpc(): void {
     if (callCover) raisePopp();
     return callCover;
   });
-  ipcMain.handle("window:passthrough", (_event, on: boolean) => {
+  ipcMain.handle("window:passthrough", () => {
     if (!win || win.isDestroyed()) return;
-    if (on) win.setIgnoreMouseEvents(true, { forward: true });
-    else win.setIgnoreMouseEvents(false);
+    if (chromeMousePassthrough()) return;
+    win.setIgnoreMouseEvents(false);
+    win.setMovable(true);
   });
   ipcMain.handle("audio:call-volume", async (_event, level: number) => {
     const { callSessionLevel } = await import("../secretary/call-volume");

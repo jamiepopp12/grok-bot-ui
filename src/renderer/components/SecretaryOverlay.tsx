@@ -20,8 +20,7 @@ import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
 import { ScanDialog } from "./ScanDialog";
 import { StatusPill } from "./StatusPill";
-import { mouthOpenness } from "../../secretary/mouth";
-import { MIC_BAR_COUNT, micBarHeights } from "../../secretary/mic-wave";
+import { MIC_BAR_COUNT, micBarHeights, speechSquigglePath } from "../../secretary/mic-wave";
 import { initialMotion, motionMode, stepMotion, type MotionState } from "../avatar-motion";
 import { funnyFromLine } from "../../secretary/funny";
 import { SettingsDialog } from "./SettingsDialog";
@@ -91,9 +90,9 @@ export function SecretaryOverlay({
   const [connectingForSec, setConnectingForSec] = useState(0);
   const connectStart = useRef(0);
   const ringRef = useRef<HTMLDivElement>(null);
-  const mouthRef = useRef<SVGEllipseElement>(null);
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
-  const mouthOpen = useRef(0);
+  const jamieSquiggle = useRef<SVGPathElement>(null);
+  const botSquiggle = useRef<SVGPathElement>(null);
   const motionRef = useRef<MotionState>(initialMotion(1100, 700, 480, 640));
   const [motion, setMotion] = useState(motionRef.current);
   const saver = false;
@@ -206,18 +205,18 @@ export function SecretaryOverlay({
         node.style.left = `${motionRef.current.x}px`;
         node.style.top = `${motionRef.current.y}px`;
         node.style.transform = "none";
-        const talkingNow = desk.callTalking || demo === "talk";
-        const level = talkingNow ? (demo === "talk" ? 0.78 : Math.max(0.2, desk.callLevelRef.current)) : 0;
-        mouthOpen.current = mouthOpenness(level, mouthOpen.current);
-        const lips = mouthRef.current;
-        if (lips) {
-          const open = mouthOpen.current;
-          lips.setAttribute("ry", (1.8 + open * 3.6).toFixed(2));
-          lips.setAttribute("rx", (7.2 + open * 2.4).toFixed(2));
-          lips.parentElement?.setAttribute("data-open", open > 0.12 ? "true" : "false");
-        }
         const jamieTalking = (desk.micLive || demo === "listen") && !(desk.muted || demo === "mute");
-        const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : desk.levelRef.current) : 0;
+        const botTalking = (desk.callTalking || demo === "talk") && !(desk.muted || demo === "mute");
+        const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : Math.max(desk.levelRef.current, 0.2)) : 0;
+        if (jamieSquiggle.current) {
+          jamieSquiggle.current.setAttribute("d", speechSquigglePath(jamieTalking ? micLevel : 0, now));
+          jamieSquiggle.current.parentElement?.setAttribute("data-on", jamieTalking ? "true" : "false");
+        }
+        if (botSquiggle.current) {
+          const botLevel = botTalking ? (demo === "talk" ? 0.78 : Math.max(0.2, desk.callLevelRef.current)) : 0;
+          botSquiggle.current.setAttribute("d", speechSquigglePath(botLevel, now + 40));
+          botSquiggle.current.parentElement?.setAttribute("data-on", botTalking ? "true" : "false");
+        }
         const heights = micBarHeights(micLevel, now, jamieTalking);
         heights.forEach((height, index) => {
           const bar = barRefs.current[index];
@@ -455,7 +454,19 @@ export function SecretaryOverlay({
           <Emblem className="popp-portrait-mark" />
           <p className="popbot-word">{APP_VISIBLE_NAME}</p>
         </div>
-        <div className="popbot-mic-control" data-testid="mic-wave" data-talking={desk.micLive || demo === "listen" ? "true" : "false"} data-muted={desk.muted || demo === "mute" ? "true" : "false"}>
+        <div
+          className="popbot-mic-control"
+          data-testid="mic-wave"
+          data-talking={desk.micLive || demo === "listen" ? "true" : "false"}
+          data-muted={desk.muted || demo === "mute" ? "true" : "false"}
+          onPointerDown={() => void bridge.setPointerPassthrough(false)}
+        >
+          <svg className="speech-squiggle is-jamie" data-testid="squiggle-jamie" data-on="false" viewBox="0 0 72 28" aria-hidden="true">
+            <path ref={jamieSquiggle} d="M0 14 L72 14" />
+          </svg>
+          <svg className="speech-squiggle is-bot" data-testid="squiggle-bot" data-on="false" viewBox="0 0 72 28" aria-hidden="true">
+            <path ref={botSquiggle} d="M0 14 L72 14" />
+          </svg>
           <span className="mic-bars" aria-hidden="true">
             {Array.from({ length: MIC_BAR_COUNT }, (_, index) => (
               <span
@@ -503,11 +514,8 @@ export function SecretaryOverlay({
           data-testid={desk.state.botId === POPP_BOT_ID && demo !== "other" ? "avatar-popp" : "avatar-other"}
           style={{ left: motion.x, top: motion.y }}
           onPointerEnter={() => void bridge.setPointerPassthrough(false)}
-          onPointerLeave={() => void bridge.setPointerPassthrough(settings.roamAvatar && !settings.roamPinned)}
+          onPointerLeave={() => void bridge.setPointerPassthrough(false)}
         >
-          <svg className="popbot-mouth" data-testid="mouth" viewBox="0 0 240 320" aria-hidden="true">
-            <ellipse ref={mouthRef} data-lips="true" cx="112" cy="85" rx="9" ry="2.2" fill="#041018" stroke="#7ef6ff" strokeWidth="1.6" />
-          </svg>
           <div className="popbot-mic-ring" aria-hidden="true" />
         <div
           className="secretary-stage"
@@ -634,7 +642,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.4.1"}</p>
+                  <p>Version {version || "2.4.2"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close

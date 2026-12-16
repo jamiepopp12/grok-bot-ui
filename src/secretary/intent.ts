@@ -43,6 +43,8 @@ export function matchRosterBot(label: string): DeskBot | null {
 }
 
 const CLEAR_TRANSFER_PHRASES = [
+  "transfer me back to",
+  "transfer back to",
   "transfer me to",
   "transfer to",
   "let me talk to",
@@ -74,7 +76,7 @@ export function intentMessages(transcript: string): IntentMessage[] {
     {
       role: "system",
       content:
-        'You classify one spoken line for a call secretary. Reply with JSON only: {"intent":"transfer"|"hangup"|"none","bot":""}. Transfer only for a clear hand-off: transfer me to, let me talk to, put me through to, switch to, get me, send me to. "message X", "tell X", "ask X", or talking about X is none. Use hangup when they want this call ended. bot is the roster name, or empty.',
+        'You classify one spoken line for a call secretary. Reply with JSON only: {"intent":"transfer"|"hangup"|"none","bot":""}. Transfer only for a clear hand-off: transfer me to, transfer me back to, let me talk to, put me through to, switch to, get me, send me to. "message X", "tell X", "ask X", or talking about X is none. Use hangup when they want this call ended. bot is the roster name, or empty.',
     },
     {
       role: "user",

@@ -46,7 +46,7 @@ describe("avatar frame, motion, and the hang-up race", () => {
     let held = settled;
     for (let step = 0; step < 40; step += 1) held = stepMotion(held, step * 16, 1280, 800, 220);
     expect(Math.abs(held.scale - 1)).toBeLessThan(0.2);
-    expect(motionMode({ roam: true, pinned: false, saver: false, phase: "calling", listening: true, talking: false, funny: false, waking: false, sleeping: false })).toBe("settle");
+    expect(motionMode({ roam: true, pinned: false, saver: false, phase: "calling", listening: true, talking: false, funny: false, waking: false, sleeping: false })).toBe("walk");
   });
 
   it("detects a cheap laugh and clamps call volume at 1", () => {
@@ -74,7 +74,7 @@ describe("avatar frame, motion, and the hang-up race", () => {
     expect(quiet).toHaveLength(MIC_BAR_COUNT);
     expect(quiet.every((height) => height === 3)).toBe(true);
     expect(Math.max(...loud)).toBeGreaterThan(Math.max(...quiet));
-    expect(loud.every((height) => height <= 16)).toBe(true);
+    expect(loud.every((height) => height <= 22)).toBe(true);
     expect(loopSwapDelay(0, 5932)).toBe(0);
     expect(loopSwapDelay(1000, 5932)).toBe(4932);
     expect(callSessionLevel(0.5)).toBe(0.5);

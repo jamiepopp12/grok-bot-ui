@@ -167,7 +167,7 @@ describe("spoken reactions", () => {
       waking: false,
       sleeping: false,
       reactionFly: false,
-    })).toBe("settle");
+    })).toBe("walk");
   });
 
   it("names a replacement only when a clip is missing", () => {

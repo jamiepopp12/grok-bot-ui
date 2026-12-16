@@ -6,6 +6,7 @@ import { poppAddress } from "../bots/handoff";
 import { liveBotFromLabels } from "../secretary/avatar";
 import { BOTS } from "../bots/map";
 import { classifyIntent, hangupDecisionMs, intentLog, localIntent } from "../secretary/intent";
+import { muteSessionLevel } from "../core/window-chrome";
 import { nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
 import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
 import { listeningStaysActive, markTransferUi, partialDuringTransfer, partialShouldTranscribe, splitTransferDrive } from "../secretary/race";
@@ -154,8 +155,10 @@ export function useSecretary(settings: Settings): {
       muteReady.current = true;
       return;
     }
+    const level = muteSessionLevel(muted, settingsRef.current.callVolume ?? 1);
     void bridge.muteGrok(muted);
-    bridge.deskLog(`mute button ${muted ? "muted" : "open"}`);
+    void bridge.applyCallVolume(level);
+    bridge.deskLog(`mute button ${muted ? "muted" : "open"} session=${level}`);
   }, [bridge, muted]);
 
   useEffect(() => {
@@ -424,8 +427,9 @@ export function useSecretary(settings: Settings): {
         .then((poll) => {
           if (stopped) return;
           const audio = callAudioFromHost(poll);
-          callLevelRef.current = Math.max(0, Math.min(1, audio.peak));
-          callAudioRef.current = callAudioActive(audio.peak);
+          const peak = mutedRef.current ? 0 : Math.max(0, Math.min(1, audio.peak));
+          callLevelRef.current = peak;
+          callAudioRef.current = !mutedRef.current && callAudioActive(peak);
           setCallTalking((prev) => (prev === callAudioRef.current ? prev : callAudioRef.current));
           const raw = interpretCall({
             startName: poll.startName,
