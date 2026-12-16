@@ -1116,7 +1116,9 @@
       "name": "Smithers",
       "wakePhrase": "Smithers",
       "aliases": [
-        "Waylon"
+        "Waylon",
+        "Mr. Smithers",
+        "Mr Smithers"
       ],
       "wakeThreshold": 0.84,
       "chatUrl": "grokbot://app/v1/agent?id=357dbe4b-6eda-4495-b56c-e100b88f6075",

@@ -16,7 +16,6 @@ import { deskPresence } from "../../secretary/call-signals";
 import { dozeDue } from "../../secretary/doze";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
-import sideSleepUrl from "../../../assets/popbot/side-sleep.mp4";
 import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
 import { ScanDialog } from "./ScanDialog";
@@ -84,6 +83,7 @@ export function SecretaryOverlay({
     ? resolveClipById(library.manifest, picked, library.urls)
     : resolveClip(library.manifest, bodyEmote(face), library.urls);
   const popbotClip = reaction ? { ...popbotClipRaw, loop: false } : popbotClipRaw;
+  const sleepClip = { ...resolveClip(library.manifest, "sleep", library.urls), loop: true };
   const avatar = transferredAvatar(desk.state.botId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   const portrait = avatar.src;
   const resting = asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
@@ -93,7 +93,6 @@ export function SecretaryOverlay({
   const ringRef = useRef<HTMLDivElement>(null);
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const motionRef = useRef<MotionState>(initialMotion(1100, 700, 480, 640));
-  const [motion, setMotion] = useState(motionRef.current);
   const saver = false;
   const smoothed = useRef(0);
   const funnyUntil = useRef(0);
@@ -171,7 +170,6 @@ export function SecretaryOverlay({
 
   useEffect(() => {
     let frame = 0;
-    let painted = 0;
     const tick = (now: number) => {
       const funny = Date.now() < funnyUntil.current || demo === "laugh";
       const mode = demo === "settle" || demo === "listen" || demo === "talk" || demo === "mute" || demo === "walk" ? "settle" : demo === "sleep" ? "yawn" : demo === "wake" ? "hop" : demo === "transfer" ? "slide" : motionMode({
@@ -213,10 +211,6 @@ export function SecretaryOverlay({
         const bar = barRefs.current[index];
         if (bar) bar.style.height = `${height.toFixed(1)}px`;
       });
-      if (now - painted > 240) {
-        painted = now;
-        setMotion({ ...motionRef.current });
-      }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -488,23 +482,13 @@ export function SecretaryOverlay({
       </header>
       {desk.note ? <p className="popbot-error-pill" data-testid="transfer-error">{desk.note}</p> : null}
       <section className="popbot-stage" onClick={closeMenus}>
-        {desk.state.botId === POPP_BOT_ID && demo !== "other" && (desk.muted || demo === "mute") ? (
-          <div className="popbot-side-sleep" data-frame="none" data-testid="avatar-popp" data-pose="side-sleep" data-media="video">
-            <video src={sideSleepUrl} autoPlay loop muted playsInline data-testid="side-sleep-video" aria-label={APP_VISIBLE_NAME} />
-          </div>
-        ) : desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
+        {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
           <div
-            className="popbot-avatar-wrap"
-            ref={ringRef}
-            data-listening={desk.micLive || demo === "listen" ? "true" : "false"}
-            data-talking={desk.callTalking || demo === "talk" ? "true" : "false"}
-            data-presence={presence.id}
-            data-motion={motion.mode}
+            className={`popbot-native-emote${desk.muted || demo === "mute" ? " is-sleep" : ""}`}
             data-frame="none"
             data-testid="avatar-popp"
-            style={{ left: motion.x, top: motion.y }}
-            onPointerEnter={() => void bridge.setPointerPassthrough(false)}
-            onPointerLeave={() => void bridge.setPointerPassthrough(false)}
+            data-pose={desk.muted || demo === "mute" ? "sleep" : "stand"}
+            data-media="video"
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -518,21 +502,23 @@ export function SecretaryOverlay({
               setContextAt({ x, y });
             }}
           >
-            <div className="popbot-mic-ring" aria-hidden="true" />
-            <div className="secretary-stage">
-              <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => {
+            <EmotePlayer
+              clip={desk.muted || demo === "mute" ? sleepClip : popbotClip}
+              label={APP_VISIBLE_NAME}
+              volume={settings.voiceVolume}
+              onEnded={() => {
                 setReaction((current) => {
                   if (!current) return null;
                   if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
                   return null;
                 });
                 setPicked(null);
-              }} />
-            </div>
+              }}
+            />
           </div>
         ) : (
-          <div className="popbot-gif-stage" data-frame="gold" data-testid="avatar-other" data-bot={demo === "other" ? "homer" : desk.state.botId}>
-            <img className={`secretary-portrait is-framed${popping ? " is-pop" : ""}`} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
+          <div className="popbot-gif-stage" data-frame="none" data-testid="avatar-other" data-bot={demo === "other" ? "homer" : desk.state.botId}>
+            <img className={`secretary-portrait${popping ? " is-pop" : ""}`} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
           </div>
         )}
         <StatusPill id={presence.id} label={presence.label} />

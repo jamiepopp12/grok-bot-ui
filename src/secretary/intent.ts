@@ -63,6 +63,13 @@ export function hasClearTransferPhrase(transcript: string): boolean {
 }
 
 /** A transfer phrase plus a roster name, or a whole-line hang-up. Anything else waits for the model. */
+/** A transfer phrase that does not name a roster bot. The caller shows this instead of guessing. */
+export function unresolvedTransfer(transcript: string, phrases: PhraseLists = defaultPhraseLists()): string | null {
+  if (!hasClearTransferPhrase(transcript)) return null;
+  if (findTransfer(transcript, phrases.transfer)) return null;
+  return "I couldn't find that bot";
+}
+
 export function localIntent(transcript: string, phrases: PhraseLists = defaultPhraseLists()): Intent {
   if (isStandaloneHangup(transcript, phrases.hangup)) return { type: "hangup" };
   const bot = findTransfer(transcript, phrases.transfer);

@@ -5,7 +5,7 @@ import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
 import { liveBotFromLabels } from "../secretary/avatar";
 import { BOTS } from "../bots/map";
-import { classifyIntent, hangupDecisionMs, intentLog, localIntent } from "../secretary/intent";
+import { classifyIntent, hangupDecisionMs, intentLog, localIntent, unresolvedTransfer } from "../secretary/intent";
 import { muteSessionLevel } from "../core/window-chrome";
 import { nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
 import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
@@ -216,6 +216,8 @@ export function useSecretary(settings: Settings): {
         } else {
           const intent = localIntent(text);
           bridge.deskLog(intentLog("partial", text, intent, "matcher"));
+          const missed = unresolvedTransfer(text);
+          if (missed) setNote(missed);
           if (intent.type !== "none") {
             fastFiredRef.current = true;
             lastIntentTextRef.current = text;
@@ -263,6 +265,8 @@ export function useSecretary(settings: Settings): {
       }
       const local = localIntent(text);
       bridge.deskLog(intentLog("final", text, local, "matcher"));
+      const missed = unresolvedTransfer(text);
+      if (missed) setNote(missed);
       if (local.type !== "none") {
         fastFiredRef.current = true;
         bridge.deskLog(`transfer fast ${local.type} ${hangupDecisionMs(Date.now(), Date.now())}ms`);
@@ -298,6 +302,8 @@ export function useSecretary(settings: Settings): {
       if (mutedRef.current) return;
       const local = localIntent(text);
       bridge.deskLog(intentLog(kind, text, local, "matcher"));
+      const missed = unresolvedTransfer(text);
+      if (missed) setNote(missed);
       if (local.type !== "none") {
         fastFiredRef.current = true;
         lastIntentTextRef.current = text;
@@ -360,6 +366,8 @@ export function useSecretary(settings: Settings): {
       }
       if (!text || (fastFiredRef.current && text === lastIntentTextRef.current) || policy !== "classify") return;
       const intent = localIntent(text);
+      const missed = unresolvedTransfer(text);
+      if (missed) setNote(missed);
       if (intent.type === "none") return;
       fastFiredRef.current = true;
       lastIntentTextRef.current = text;

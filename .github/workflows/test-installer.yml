@@ -19,6 +19,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Transfer flow
+        run: npx vitest run tests/transfer-flow.test.ts tests/transfer-race.test.ts
       - name: Live public scans
         run: npx vitest run tests/live-public.test.ts
         env:

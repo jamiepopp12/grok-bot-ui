@@ -197,7 +197,7 @@ export function settledHandoff(pose: { x: number; y: number; scale: number }): {
  * Jamie's voice is the mic wave. Popp Bot's voice is the mouth. The body clip does not swap.
  */
 export function bodyEmote(face: string): string {
-  if (face === "talking" || face === "listening") return "idle";
+  if (face === "listening") return "idle";
   return face;
 }
 
