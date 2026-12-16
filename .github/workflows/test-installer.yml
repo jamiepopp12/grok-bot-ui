@@ -32,9 +32,13 @@ jobs:
           $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
           npm run installer:win
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          if ($version -ne "2.4.0") { throw "installer artifact is pinned to 2.4.0, package.json is $version" }
-          $setup = "release\GrokBotUI-Setup-2.4.0.exe"
+          if ($version -ne "2.4.1") { throw "installer artifact is pinned to 2.4.1, package.json is $version" }
+          $setup = "release\GrokBotUI-Setup-2.4.1.exe"
           if (-not (Test-Path $setup)) { throw "missing $setup" }
+          $item = Get-Item $setup
+          $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
+          Set-Content -Path "$setup.sha256" -Value "$hash  $($item.Name)"
+          Write-Output "installer bytes=$($item.Length) sha256=$hash"
       - name: Transfer against a stand-in Grok Bot
         shell: pwsh
         run: |
@@ -53,6 +57,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GrokBotUI-Setup-2.4.0
-          path: release/GrokBotUI-Setup-2.4.0.exe
+          name: GrokBotUI-Setup-2.4.1
+          path: release/GrokBotUI-Setup-2.4.1.exe
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: GrokBotUI-Setup-2.4.1-sha256
+          path: release/GrokBotUI-Setup-2.4.1.exe.sha256
+          if-no-files-found: warn

@@ -26,6 +26,8 @@ export interface ScanRunResult {
   tokenExpiresAt?: string | null;
   cursor?: Record<string, unknown>;
   seenAdd?: string[];
+  /** Ids in the document just fetched. These are kept even when the cap would drop them. */
+  seenKeep?: string[];
 }
 
 export interface ScanModule {

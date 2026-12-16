@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.1
+
+Popp Bot is large and centered again, and the picture is not flipped. Idle, Connecting, and Live sit in the upper left of the window. Jamie talking moves the five-bar microphone meter, with Mute immediately to its right. Only his mouth moves while he is talking, following the call audio. The wave line under his feet and the halo ring are gone. "Mute yourself" presses that same button. Roaming walks the full width of the window without mirroring him. An emote waits for the shared rest frame before the next clip starts. The CPSC recall scan remembers the whole catalog, so the same recalls are not reported as new every 15 minutes.
+
+The CI artifact is `GrokBotUI-Setup-2.4.1`. It is a private test installer. This build does not publish a release.
+
 ## 2.4.0
 
 Scans run inside Popp Bot, grouped by bot. Etsy (Betsy and Popp Custom Creations), Publix (BOGO), health weather, hurricane and rain, obituaries, rates, and the news feeds that can be fetched without a login are on the schedule. Signed-in browser jobs stay listed under “Stays with the bot.” The obituary check asks grok-4.3 by default, and only a widely known death wakes Grim Reaper immediately. If that key is missing or the monthly cap is hit, obituaries and the other optional news feeds wait for one digest at 7 PM ET. Rule alerts such as a new Etsy order, a Publix BOGO, a weather warning, or a rate move still wake right away. Optional grok-4.3 calls have a per-scan switch and a monthly cap. Results go to `%LOCALAPPDATA%\Grok UI\offload`. A webhook and a desktop notification fire only when a rule marks something important. API keys, tokens, and webhook secrets stay in the Windows secure store.

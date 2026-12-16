@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { POPP_LIMIT, audioLevels, migrateVoiceVolume, renderPlayback } from "../src/core/popp-voice";
 import { defaultSettings } from "../src/core/settings";
 import { transferredAvatar } from "../src/secretary/avatar";
-import { faceForCall, reactionFromLine } from "../src/secretary/call-emote";
+import { bodyEmote, faceForCall, reactionFromLine } from "../src/secretary/call-emote";
 import { dozeDue, sleepKeepsListening } from "../src/secretary/doze";
 import { listeningStaysActive } from "../src/secretary/race";
 
@@ -22,6 +22,9 @@ describe("doze, call faces, avatar, and full volume", () => {
 
   it("drives call emotes from the call, the speaker meter, and the heard line", () => {
     expect(faceForCall({ phase: "calling", connecting: false, grokTalking: true, micTalking: false, line: "", dozing: false })).toBe("talking");
+    expect(bodyEmote("talking")).toBe("idle");
+    expect(bodyEmote("listening")).toBe("idle");
+    expect(bodyEmote("thinking")).toBe("thinking");
     expect(faceForCall({ phase: "calling", connecting: false, grokTalking: false, micTalking: true, line: "", dozing: false })).toBe("listening");
     expect(faceForCall({ phase: "transferring", connecting: true, grokTalking: false, micTalking: false, line: "", dozing: false })).toBe("thinking");
     expect(faceForCall({ phase: "calling", connecting: false, grokTalking: true, micTalking: false, line: "that is funny", dozing: false })).toBe("laugh");

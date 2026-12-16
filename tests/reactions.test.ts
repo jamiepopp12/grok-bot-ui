@@ -151,7 +151,7 @@ describe("spoken reactions", () => {
   it("keeps the settled pose when a reaction hands back", () => {
     const pose = { x: 120, y: 40, scale: 1 };
     expect(settledHandoff(pose)).toEqual(pose);
-    const placed = { ...initialMotion(400, 400, 220), x: 90, y: 168, scale: 1, mode: "settle" as const, started: 0 };
+    const placed = { ...initialMotion(400, 400, 220), mode: "settle" as const, started: 0 };
     const next = stepMotion(placed, 1000, 400, 400, 220);
     expect(Math.abs(next.x - placed.x)).toBeLessThan(1);
     expect(Math.abs(next.y - placed.y)).toBeLessThan(1);

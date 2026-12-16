@@ -48,3 +48,10 @@ export function partialDuringTransfer(phase: string): "classify" | "keep" | "dro
   if (phase === "waking" || phase === "transferring" || phase === "hanging-up") return "keep";
   return "drop";
 }
+
+/** A partial heard while the call is still coming up is transcribed and held. It is not dropped. */
+export function partialShouldTranscribe(policy: "classify" | "keep" | "drop", fastFired: boolean): boolean {
+  if (policy === "drop") return false;
+  if (policy === "classify" && fastFired) return false;
+  return true;
+}

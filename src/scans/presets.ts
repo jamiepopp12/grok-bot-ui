@@ -13,7 +13,7 @@ export const ETSY_SHOP_IDS = {
   "Jesus Quest": "69067489",
 } as const;
 
-export const APP_USER_AGENT = "PoppBot/2.4.0 (personal scans; https://github.com/jamiepopp12/grok-bot-ui)";
+export const APP_USER_AGENT = "PoppBot/2.4.1 (personal scans; https://github.com/jamiepopp12/grok-bot-ui)";
 
 export function botSlug(name: string): string {
   return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");

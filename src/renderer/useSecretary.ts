@@ -6,8 +6,9 @@ import { poppAddress } from "../bots/handoff";
 import { liveBotFromLabels } from "../secretary/avatar";
 import { BOTS } from "../bots/map";
 import { classifyIntent, hangupDecisionMs, intentLog, localIntent } from "../secretary/intent";
+import { nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
 import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
-import { listeningStaysActive, markTransferUi, partialDuringTransfer, splitTransferDrive } from "../secretary/race";
+import { listeningStaysActive, markTransferUi, partialDuringTransfer, partialShouldTranscribe, splitTransferDrive } from "../secretary/race";
 import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
 import type { Settings } from "../core/types";
 import { MicLoop } from "./audio/mic";
@@ -29,6 +30,9 @@ export function useSecretary(settings: Settings): {
   callState: "live" | "connecting" | "idle" | "unknown";
   resting: boolean;
   command: { id: number; text: string } | null;
+  muted: boolean;
+  pressMute: (press: MutePress) => void;
+  callLevelRef: { current: number };
 } {
   const bridge = getBridge();
   const settingsRef = useRef(settings);
@@ -46,7 +50,11 @@ export function useSecretary(settings: Settings): {
   const [callState, setCallState] = useState<"live" | "connecting" | "idle" | "unknown">("unknown");
   const [resting, setResting] = useState(false);
   const [command, setCommand] = useState<{ id: number; text: string } | null>(null);
+  const [muted, setMuted] = useState(false);
   const levelRef = useRef(0);
+  const callLevelRef = useRef(0);
+  const mutedRef = useRef(false);
+  const muteReady = useRef(false);
   const callAudioRef = useRef(false);
   const speakingRef = useRef(false);
   const micUntilRef = useRef(0);
@@ -130,6 +138,25 @@ export function useSecretary(settings: Settings): {
   };
   const applyRef = useRef(apply);
   applyRef.current = apply;
+  const pressMute = (press: MutePress) => {
+    setMuted((current) => nextMute(current, press));
+  };
+  const pressMuteRef = useRef(pressMute);
+  pressMuteRef.current = pressMute;
+
+  useEffect(() => {
+    mutedRef.current = muted;
+    if (muted) {
+      setMicLive(false);
+      levelRef.current = 0;
+    }
+    if (!muteReady.current) {
+      muteReady.current = true;
+      return;
+    }
+    void bridge.muteGrok(muted);
+    bridge.deskLog(`mute button ${muted ? "muted" : "open"}`);
+  }, [bridge, muted]);
 
   useEffect(() => {
     const whisper = new WhisperClient(() => undefined);
@@ -154,9 +181,8 @@ export function useSecretary(settings: Settings): {
       noteSpeech();
       const phase = stateRef.current.phase;
       const policy = partialDuringTransfer(phase);
-      if (policy === "drop") return;
+      if (!partialShouldTranscribe(policy, fastFiredRef.current)) return;
       bridge.deskLog(`partial-live ${phase}`);
-      if (policy !== "classify" || fastFiredRef.current) return;
       if (partialBusy) {
         queuedPartial = pcm;
         return;
@@ -174,7 +200,14 @@ export function useSecretary(settings: Settings): {
       const next = queuedPartial;
       queuedPartial = null;
       if (!stopped && text && (!fastFiredRef.current || text !== lastIntentTextRef.current)) {
-        if (shouldHoldCommand(stateRef.current.phase)) {
+        const mute = selfMuteCommand(text);
+        if (mute) {
+          pressMuteRef.current(mute);
+          fastFiredRef.current = true;
+          lastIntentTextRef.current = text;
+        } else if (mutedRef.current) {
+          bridge.deskLog("mute held");
+        } else if (policy === "keep" || shouldHoldCommand(stateRef.current.phase)) {
           heldLines.current.push(text);
           bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
         } else {
@@ -205,6 +238,12 @@ export function useSecretary(settings: Settings): {
         return;
       }
       if (stopped || !text) return;
+      const mute = selfMuteCommand(text);
+      if (mute) {
+        pressMuteRef.current(mute);
+        return;
+      }
+      if (mutedRef.current) return;
       const phase = stateRef.current.phase;
       if (phase === "idle" && poppAddress(text).matched) {
         applyRef.current({ type: "wake" });
@@ -248,6 +287,12 @@ export function useSecretary(settings: Settings): {
     };
     const runIntent = async (text: string, kind: "partial" | "final") => {
       if (stopped || !text.trim() || (fastFiredRef.current && text === lastIntentTextRef.current)) return;
+      const mute = selfMuteCommand(text);
+      if (mute) {
+        pressMuteRef.current(mute);
+        return;
+      }
+      if (mutedRef.current) return;
       const local = localIntent(text);
       bridge.deskLog(intentLog(kind, text, local, "matcher"));
       if (local.type !== "none") {
@@ -299,13 +344,18 @@ export function useSecretary(settings: Settings): {
       noteSpeech();
       if (text) setHeardLine(text);
       bridge.deskLog(`partial-live ${phase} ${text}`.slice(0, 180));
-      if (policy === "drop") return;
+      const mute = selfMuteCommand(text);
+      if (mute) {
+        pressMuteRef.current(mute);
+        return;
+      }
+      if (policy === "drop" || mutedRef.current) return;
       if (shouldHoldCommand(phase) && text) {
         heldLines.current.push(text);
         bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
         return;
       }
-      if (policy !== "classify" || !text || (fastFiredRef.current && text === lastIntentTextRef.current)) return;
+      if (!text || (fastFiredRef.current && text === lastIntentTextRef.current) || policy !== "classify") return;
       const intent = localIntent(text);
       if (intent.type === "none") return;
       fastFiredRef.current = true;
@@ -317,6 +367,7 @@ export function useSecretary(settings: Settings): {
     void loop
       .start(settingsRef.current.micDeviceId, {
         onStart() {
+          if (mutedRef.current) return;
           speakingRef.current = true;
           fastFiredRef.current = false;
           setMicLive(true);
@@ -373,6 +424,7 @@ export function useSecretary(settings: Settings): {
         .then((poll) => {
           if (stopped) return;
           const audio = callAudioFromHost(poll);
+          callLevelRef.current = Math.max(0, Math.min(1, audio.peak));
           callAudioRef.current = callAudioActive(audio.peak);
           setCallTalking((prev) => (prev === callAudioRef.current ? prev : callAudioRef.current));
           const raw = interpretCall({
@@ -467,7 +519,7 @@ export function useSecretary(settings: Settings): {
     };
   }, [bridge]);
 
-  return { state, levelRef, micReady, note, heard, callTalking, micLive, heardLine, callState, resting, command };
+  return { state, levelRef, micReady, note, heard, callTalking, micLive, heardLine, callState, resting, command, muted, pressMute, callLevelRef };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

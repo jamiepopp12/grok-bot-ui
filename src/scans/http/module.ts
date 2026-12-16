@@ -4,7 +4,8 @@ import type { ScanContext, ScanModule, ScanRunResult } from "../module";
 import { redactText } from "../redact";
 import { formatEtIso } from "../time";
 import { cacheBag, pullCached } from "../conditional";
-import { APP_USER_AGENT, matchesKeyword, scheduleFromWatch } from "../presets";
+import { APP_USER_AGENT, scheduleFromWatch } from "../presets";
+import { httpFeedPlan } from "./feed";
 import { digest, looksLikeFeed, parseFeed, parseJsonItems, readJsonPath } from "./parse";
 
 export function createHttpModule(watchId: string): ScanModule {
@@ -39,6 +40,7 @@ export function createHttpModule(watchId: string): ScanModule {
       if ((looksLikeFeed(body) || jsonItems.length) && !watch.jsonPath.trim()) {
         const entries = looksLikeFeed(body) ? parseFeed(body) : jsonItems;
         const seen = new Set(ctx.state.seenIds);
+        const plan = httpFeedPlan({ watchId, keyword: watch.keyword, ready, seen, entries });
         const items: ScanItem[] = entries.slice(0, 20).map((entry) => ({
           id: entry.id,
           type: "feed",
@@ -47,22 +49,15 @@ export function createHttpModule(watchId: string): ScanModule {
           important: false,
           reason: "Feed item",
         }));
-        const events: EventDraft[] = [];
-        const seenAdd: string[] = [];
-        for (const entry of entries) {
-          const key = `http:${watchId}:feed:${entry.id}`;
-          const matched = matchesKeyword(entry.title, watch.keyword);
-          if (!ready) {
-            seenAdd.push(key);
-            continue;
-          }
-          if (seen.has(key)) continue;
-          if (watch.keyword.trim() && !matched) {
-            seenAdd.push(key);
-            continue;
-          }
-          events.push({ id: entry.id, source: `http:${watchId}`, shop: "", type: "feed", title: entry.title, important: true, reason: watch.keyword.trim() ? "Keyword match" : "New feed item" });
-        }
+        const events: EventDraft[] = plan.events.map((entry) => ({
+          id: entry.id,
+          source: `http:${watchId}`,
+          shop: "",
+          type: "feed",
+          title: entry.title,
+          important: true,
+          reason: watch.keyword.trim() ? "Keyword match" : "New feed item",
+        }));
         for (const event of events) {
           const item = items.find((row) => row.id === event.id);
           if (item) {
@@ -70,7 +65,8 @@ export function createHttpModule(watchId: string): ScanModule {
             item.reason = "New feed item";
           }
         }
-        return { ok: true, items, events, seenAdd, apiCalls: pulled.calls, cursor: { ready: true, httpCache: bag }, notice: ready ? "" : "Baseline saved. Later changes alert." };
+        const notice = !ready || plan.rebaseline ? "Baseline saved. Later changes alert." : "";
+        return { ok: true, items, events, seenAdd: plan.seenAdd, seenKeep: plan.seenKeep, apiCalls: pulled.calls, cursor: { ready: true, httpCache: bag }, notice };
       }
 
       let watched: unknown = body.slice(0, 20_000);
