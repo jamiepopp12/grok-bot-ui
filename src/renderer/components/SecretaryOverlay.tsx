@@ -822,22 +822,32 @@ function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "p
   );
 }
 
-function OpenMicIcon() {
+function MicGlyph({ muted }: { muted: boolean }) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="currentColor" d="M12 14.2a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5.2a3 3 0 0 0 3 3Z" />
-      <path fill="currentColor" d="M7 11.2a1 1 0 1 1 2 0 3 3 0 0 0 6 0 1 1 0 1 1 2 0 5 5 0 0 1-4 4.9V19h2.2a1 1 0 1 1 0 2H8.8a1 1 0 1 1 0-2H11v-2.9a5 5 0 0 1-4-4.9Z" />
+      <rect x="10.1" y="2.2" width="3.8" height="6.8" rx="1.9" fill="currentColor" />
+      <path
+        d="M7.4 12.2v1.8c0 2.6 9.2 2.6 9.2 0v-1.8M12 16.6v2.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {muted ? (
+        <>
+          <path d="M5.2 5.2 18.8 18.8" stroke="#041018" strokeWidth="3.2" strokeLinecap="round" />
+          <path d="M5.2 5.2 18.8 18.8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </>
+      ) : null}
     </svg>
   );
 }
 
+function OpenMicIcon() {
+  return <MicGlyph muted={false} />;
+}
+
 function MutedMicIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="currentColor" d="M12 14.2a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5.2a3 3 0 0 0 3 3Z" />
-      <path fill="currentColor" d="M7 11.2a1 1 0 1 1 2 0 3 3 0 0 0 6 0 1 1 0 1 1 2 0 5 5 0 0 1-4 4.9V19h2.2a1 1 0 1 1 0 2H8.8a1 1 0 1 1 0-2H11v-2.9a5 5 0 0 1-4-4.9Z" />
-      <path d="M4 4 20 20" stroke="#041018" strokeWidth="3.6" strokeLinecap="round" />
-      <path d="M4 4 20 20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-    </svg>
-  );
+  return <MicGlyph muted={true} />;
 }

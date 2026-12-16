@@ -1289,8 +1289,8 @@ body:has(.popbot-shell[data-sleep="side"]),
 }
 
 .popbot-mute svg {
-  width: 27px;
-  height: 27px;
+  width: 22px;
+  height: 22px;
   display: block;
 }
 
