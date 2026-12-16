@@ -824,16 +824,10 @@ function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "p
 
 function MicGlyph({ muted }: { muted: boolean }) {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="10.1" y="2.2" width="3.8" height="6.8" rx="1.9" fill="currentColor" />
-      <path
-        d="M7.4 12.2v1.8c0 2.6 9.2 2.6 9.2 0v-1.8M12 16.6v2.6"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <svg viewBox="0 0 24 24" aria-hidden="true" shapeRendering="geometricPrecision">
+      <rect x="9.15" y="2.3" width="5.7" height="10.4" rx="2.85" fill="currentColor" />
+      <path d="M6.15 8.3v1.7a5.85 5.85 0 0 0 11.7 0V8.3" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" />
+      <path d="M12 16.1v3.3" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" />
       {muted ? (
         <>
           <path d="M5.2 5.2 18.8 18.8" stroke="#041018" strokeWidth="3.2" strokeLinecap="round" />
