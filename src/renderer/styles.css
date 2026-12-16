@@ -1239,8 +1239,8 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-mic-control[data-muted="true"] .mic-bars {
-  border-color: rgba(255, 255, 255, 0.72);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  border-color: #7fe7ff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 10px rgba(127, 231, 255, 0.28);
 }
 
 .popbot-mic-control[data-muted="true"] .mic-bars span {
@@ -1250,32 +1250,57 @@ html[data-overlay="float"] #root {
 .popbot-mute {
   width: 36px;
   min-width: 36px;
-  height: 36px;
+  height: 32px;
   padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: #13a10e;
-  color: #fff;
+  border: 2px solid #7fe7ff;
+  border-radius: 8px;
+  background: rgba(4, 16, 24, 0.72);
+  color: #3ddc84;
   display: grid;
   place-items: center;
   cursor: pointer;
   -webkit-app-region: no-drag;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 10px rgba(127, 231, 255, 0.28);
 }
 
 .popbot-mute svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   display: block;
 }
 
 .popbot-mute.is-muted {
-  background: #c50f1f;
-  color: #fff;
+  background: rgba(4, 16, 24, 0.72);
+  border-color: #7fe7ff;
+  color: #ff4d5a;
 }
 
 .popbot-mute:hover {
-  filter: brightness(1.08);
+  background: rgba(127, 231, 255, 0.1);
+}
+
+.popbot-side-sleep {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 32px 36px;
+  pointer-events: none;
+}
+
+.popbot-side-sleep img {
+  width: auto;
+  height: auto;
+  max-width: min(78vw, 920px);
+  max-height: min(62vh, 520px);
+  object-fit: contain;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  pointer-events: auto;
 }
 
 .popbot-window-controls .is-close:hover {

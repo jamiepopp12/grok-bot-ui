@@ -16,6 +16,7 @@ import { deskPresence } from "../../secretary/call-signals";
 import { dozeDue } from "../../secretary/doze";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
+import sideSleepUrl from "../../../assets/popbot/side-sleep.png";
 import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
 import { ScanDialog } from "./ScanDialog";
@@ -486,7 +487,11 @@ export function SecretaryOverlay({
       </header>
       {desk.note ? <p className="popbot-error-pill" data-testid="transfer-error">{desk.note}</p> : null}
       <section className="popbot-stage" onClick={closeMenus}>
-        {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
+        {desk.state.botId === POPP_BOT_ID && demo !== "other" && (desk.muted || demo === "mute") ? (
+          <div className="popbot-side-sleep" data-frame="none" data-testid="avatar-popp" data-pose="side-sleep">
+            <img src={sideSleepUrl} alt={APP_VISIBLE_NAME} />
+          </div>
+        ) : desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
           <div
             className="popbot-avatar-wrap"
             ref={ringRef}
@@ -830,7 +835,7 @@ function MutedMicIcon() {
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path fill="currentColor" d="M12 14.2a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5.2a3 3 0 0 0 3 3Z" />
       <path fill="currentColor" d="M7 11.2a1 1 0 1 1 2 0 3 3 0 0 0 6 0 1 1 0 1 1 2 0 5 5 0 0 1-4 4.9V19h2.2a1 1 0 1 1 0 2H8.8a1 1 0 1 1 0-2H11v-2.9a5 5 0 0 1-4-4.9Z" />
-      <path d="M4 4 20 20" stroke="#6d1018" strokeWidth="3.6" strokeLinecap="round" />
+      <path d="M4 4 20 20" stroke="#041018" strokeWidth="3.6" strokeLinecap="round" />
       <path d="M4 4 20 20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
