@@ -1114,26 +1114,6 @@ html[data-overlay="float"] #root {
   transition: none;
 }
 
-.popbot-halo {
-  position: absolute;
-  z-index: 4;
-  left: 24%;
-  top: 1%;
-  width: 52%;
-  height: 28%;
-  border-radius: 50%;
-  pointer-events: none;
-  opacity: 0;
-  box-shadow:
-    0 0 0 3px rgba(127, 231, 255, 0.7),
-    0 0 22px 8px rgba(127, 231, 255, 0.55),
-    0 0 46px 14px rgba(228, 194, 122, 0.35);
-}
-
-.popbot-avatar-wrap[data-halo="true"] .popbot-halo {
-  opacity: 1;
-}
-
 .popbot-mouth {
   position: absolute;
   inset: 0;
@@ -1243,17 +1223,43 @@ html[data-overlay="float"] #root {
   line-height: 1;
 }
 
-.popbot-window-controls .popbot-mute {
+.popbot-mic-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  -webkit-app-region: no-drag;
+}
+
+.popbot-mic-control .mic-bars {
+  height: 18px;
+}
+
+.popbot-mic-control .mic-bars span {
+  height: 3px;
+  background: #7fe7ff;
+}
+
+.popbot-mic-control[data-muted="true"] .mic-bars span {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.popbot-mute {
   width: auto;
   min-width: 76px;
+  height: 32px;
   padding: 0 12px;
-  border-color: rgba(127, 231, 255, 0.55);
+  border: 1px solid rgba(127, 231, 255, 0.55);
+  border-radius: 999px;
+  background: transparent;
+  color: #f4f7fb;
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.02em;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
 }
 
-.popbot-window-controls .popbot-mute.is-muted {
+.popbot-mute.is-muted {
   border-color: transparent;
   background: #8a2a2a;
   color: #fff;

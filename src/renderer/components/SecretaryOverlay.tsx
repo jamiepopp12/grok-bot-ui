@@ -21,6 +21,7 @@ import { EmotePicker } from "./EmotePicker";
 import { ScanDialog } from "./ScanDialog";
 import { StatusPill } from "./StatusPill";
 import { mouthOpenness } from "../../secretary/mouth";
+import { MIC_BAR_COUNT, micBarHeights } from "../../secretary/mic-wave";
 import { initialMotion, motionMode, stepMotion, type MotionState } from "../avatar-motion";
 import { funnyFromLine } from "../../secretary/funny";
 import { SettingsDialog } from "./SettingsDialog";
@@ -91,6 +92,7 @@ export function SecretaryOverlay({
   const connectStart = useRef(0);
   const ringRef = useRef<HTMLDivElement>(null);
   const mouthRef = useRef<SVGEllipseElement>(null);
+  const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const mouthOpen = useRef(0);
   const motionRef = useRef<MotionState>(initialMotion(1100, 700, 480, 640));
   const [motion, setMotion] = useState(motionRef.current);
@@ -214,6 +216,13 @@ export function SecretaryOverlay({
           lips.setAttribute("rx", (7.2 + open * 2.4).toFixed(2));
           lips.parentElement?.setAttribute("data-open", open > 0.12 ? "true" : "false");
         }
+        const jamieTalking = (desk.micLive || demo === "listen") && !(desk.muted || demo === "mute");
+        const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : desk.levelRef.current) : 0;
+        const heights = micBarHeights(micLevel, now, jamieTalking);
+        heights.forEach((height, index) => {
+          const bar = barRefs.current[index];
+          if (bar) bar.style.height = `${height.toFixed(1)}px`;
+        });
         node.dataset.motion = motionRef.current.mode;
       }
       if (now - painted > 240) {
@@ -224,7 +233,7 @@ export function SecretaryOverlay({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [asleep, demo, desk.callTalking, desk.micLive, desk.state.phase, presence.id, reaction?.fly, saver, settings.roamAvatar, settings.roamPinned, wakeClip]);
+  }, [asleep, demo, desk.callTalking, desk.micLive, desk.muted, desk.state.phase, presence.id, reaction?.fly, saver, settings.roamAvatar, settings.roamPinned, wakeClip]);
 
   useEffect(() => {
     document.title = APP_VISIBLE_NAME;
@@ -446,7 +455,17 @@ export function SecretaryOverlay({
           <Emblem className="popp-portrait-mark" />
           <p className="popbot-word">{APP_VISIBLE_NAME}</p>
         </div>
-        <div className="popbot-window-controls">
+        <div className="popbot-mic-control" data-testid="mic-wave" data-talking={desk.micLive || demo === "listen" ? "true" : "false"} data-muted={desk.muted || demo === "mute" ? "true" : "false"}>
+          <span className="mic-bars" aria-hidden="true">
+            {Array.from({ length: MIC_BAR_COUNT }, (_, index) => (
+              <span
+                key={index}
+                ref={(node) => {
+                  barRefs.current[index] = node;
+                }}
+              />
+            ))}
+          </span>
           <button
             type="button"
             className={`popbot-mute${desk.muted || demo === "mute" ? " is-muted" : ""}`}
@@ -458,6 +477,8 @@ export function SecretaryOverlay({
           >
             {desk.muted || demo === "mute" ? "Muted" : "Mute"}
           </button>
+        </div>
+        <div className="popbot-window-controls">
           <button type="button" aria-label="Minimize" data-testid="minimize" onClick={() => void bridge.windowControl("minimize")}>
             –
           </button>
@@ -476,7 +497,6 @@ export function SecretaryOverlay({
           ref={ringRef}
           data-listening={desk.micLive || demo === "listen" ? "true" : "false"}
           data-talking={desk.callTalking || demo === "talk" ? "true" : "false"}
-          data-halo={desk.micLive || demo === "listen" ? "true" : "false"}
           data-presence={presence.id}
           data-motion={motion.mode}
           data-frame={desk.state.botId === POPP_BOT_ID && demo !== "other" ? "none" : "gold"}
@@ -485,7 +505,6 @@ export function SecretaryOverlay({
           onPointerEnter={() => void bridge.setPointerPassthrough(false)}
           onPointerLeave={() => void bridge.setPointerPassthrough(settings.roamAvatar && !settings.roamPinned)}
         >
-          <div className="popbot-halo" data-testid="halo" />
           <svg className="popbot-mouth" data-testid="mouth" viewBox="0 0 240 320" aria-hidden="true">
             <ellipse ref={mouthRef} data-lips="true" cx="112" cy="85" rx="9" ry="2.2" fill="#041018" stroke="#7ef6ff" strokeWidth="1.6" />
           </svg>

@@ -2,7 +2,7 @@
 
 ## 2.4.1
 
-Popp Bot is large and centered again, and the picture is not flipped. Idle, Connecting, and Live sit in the upper left of the window. A halo rings his head while Jamie is talking, and only his mouth moves while he is talking, following the call audio. The wave line is gone. Mute is in the upper right, and "mute yourself" presses that same button. Roaming walks the full width of the window without mirroring him. An emote waits for the shared rest frame before the next clip starts. The CPSC recall scan remembers the whole catalog, so the same recalls are not reported as new every 15 minutes.
+Popp Bot is large and centered again, and the picture is not flipped. Idle, Connecting, and Live sit in the upper left of the window. Jamie talking moves the five-bar microphone meter, with Mute immediately to its right. Only his mouth moves while he is talking, following the call audio. The wave line under his feet and the halo ring are gone. "Mute yourself" presses that same button. Roaming walks the full width of the window without mirroring him. An emote waits for the shared rest frame before the next clip starts. The CPSC recall scan remembers the whole catalog, so the same recalls are not reported as new every 15 minutes.
 
 The CI artifact is `GrokBotUI-Setup-2.4.1`. It is a private test installer. This build does not publish a release.
 
