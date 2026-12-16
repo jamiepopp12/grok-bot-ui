@@ -16,7 +16,7 @@ import { deskPresence } from "../../secretary/call-signals";
 import { dozeDue } from "../../secretary/doze";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
-import sideSleepUrl from "../../../assets/popbot/side-sleep.png";
+import sideSleepUrl from "../../../assets/popbot/side-sleep.mp4";
 import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
 import { ScanDialog } from "./ScanDialog";
@@ -488,8 +488,8 @@ export function SecretaryOverlay({
       {desk.note ? <p className="popbot-error-pill" data-testid="transfer-error">{desk.note}</p> : null}
       <section className="popbot-stage" onClick={closeMenus}>
         {desk.state.botId === POPP_BOT_ID && demo !== "other" && (desk.muted || demo === "mute") ? (
-          <div className="popbot-side-sleep" data-frame="none" data-testid="avatar-popp" data-pose="side-sleep">
-            <img src={sideSleepUrl} alt={APP_VISIBLE_NAME} />
+          <div className="popbot-side-sleep" data-frame="none" data-testid="avatar-popp" data-pose="side-sleep" data-media="video">
+            <video src={sideSleepUrl} autoPlay loop muted playsInline data-testid="side-sleep-video" aria-label={APP_VISIBLE_NAME} />
           </div>
         ) : desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
           <div

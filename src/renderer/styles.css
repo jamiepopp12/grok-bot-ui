@@ -1290,12 +1290,13 @@ html[data-overlay="float"] #root {
   pointer-events: none;
 }
 
-.popbot-side-sleep img {
+.popbot-side-sleep video {
   width: auto;
   height: auto;
-  max-width: min(78vw, 920px);
-  max-height: min(62vh, 520px);
+  max-width: min(848px, calc(100% - 48px));
+  max-height: min(480px, calc(100% - 24px));
   object-fit: contain;
+  object-position: center center;
   border: none;
   border-radius: 0;
   box-shadow: none;
