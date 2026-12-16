@@ -196,6 +196,8 @@ export function SecretaryOverlay({
       const fittedH = Math.round(Math.min(height * 0.86, width * 0.72, 760));
       const fittedW = Math.round(fittedH * (240 / 320));
       motionRef.current = stepMotion(current, now, width, height, fittedW, fittedH);
+      const jamieTalking = (desk.micLive || demo === "listen") && !(desk.muted || demo === "mute");
+      const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : Math.max(desk.levelRef.current, 0.2)) : 0;
       const node = ringRef.current;
       if (node) {
         node.style.width = `${fittedW}px`;
@@ -203,15 +205,13 @@ export function SecretaryOverlay({
         node.style.left = `${motionRef.current.x}px`;
         node.style.top = `${motionRef.current.y}px`;
         node.style.transform = "none";
-        const jamieTalking = (desk.micLive || demo === "listen") && !(desk.muted || demo === "mute");
-        const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : Math.max(desk.levelRef.current, 0.2)) : 0;
-        const heights = micBarHeights(micLevel, now, jamieTalking);
-        heights.forEach((height, index) => {
-          const bar = barRefs.current[index];
-          if (bar) bar.style.height = `${height.toFixed(1)}px`;
-        });
         node.dataset.motion = motionRef.current.mode;
       }
+      const heights = micBarHeights(micLevel, now, jamieTalking);
+      heights.forEach((height, index) => {
+        const bar = barRefs.current[index];
+        if (bar) bar.style.height = `${height.toFixed(1)}px`;
+      });
       if (now - painted > 240) {
         painted = now;
         setMotion({ ...motionRef.current });
@@ -485,49 +485,49 @@ export function SecretaryOverlay({
       </header>
       {desk.note ? <p className="popbot-error-pill" data-testid="transfer-error">{desk.note}</p> : null}
       <section className="popbot-stage" onClick={closeMenus}>
-        <div
-          className="popbot-avatar-wrap"
-          ref={ringRef}
-          data-listening={desk.micLive || demo === "listen" ? "true" : "false"}
-          data-talking={desk.callTalking || demo === "talk" ? "true" : "false"}
-          data-presence={presence.id}
-          data-motion={motion.mode}
-          data-frame={desk.state.botId === POPP_BOT_ID && demo !== "other" ? "none" : "gold"}
-          data-testid={desk.state.botId === POPP_BOT_ID && demo !== "other" ? "avatar-popp" : "avatar-other"}
-          style={{ left: motion.x, top: motion.y }}
-          onPointerEnter={() => void bridge.setPointerPassthrough(false)}
-          onPointerLeave={() => void bridge.setPointerPassthrough(false)}
-        >
-          <div className="popbot-mic-ring" aria-hidden="true" />
-        <div
-          className="secretary-stage"
-          onContextMenu={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            menuOpenedAt.current = Date.now();
-            setMenuOpen(false);
-            const width = 300;
-            const height = 360;
-            const x = Math.max(12, Math.min(event.clientX, window.innerWidth - width - 12));
-            const maxY = Math.min(window.innerHeight - height - 12, window.innerHeight - height - 150);
-            const y = Math.max(64, Math.min(event.clientY, maxY));
-            setContextAt({ x, y });
-          }}
-        >
-          {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
-            <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => {
-              setReaction((current) => {
-                if (!current) return null;
-                if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
-                return null;
-              });
-              setPicked(null);
-            }} />
-          ) : (
-            <img className={`secretary-portrait is-framed${popping ? " is-pop" : ""}`} data-testid="avatar-other" data-bot={demo === "other" ? "homer" : desk.state.botId} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
-          )}
-        </div>
-        </div>
+        {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
+          <div
+            className="popbot-avatar-wrap"
+            ref={ringRef}
+            data-listening={desk.micLive || demo === "listen" ? "true" : "false"}
+            data-talking={desk.callTalking || demo === "talk" ? "true" : "false"}
+            data-presence={presence.id}
+            data-motion={motion.mode}
+            data-frame="none"
+            data-testid="avatar-popp"
+            style={{ left: motion.x, top: motion.y }}
+            onPointerEnter={() => void bridge.setPointerPassthrough(false)}
+            onPointerLeave={() => void bridge.setPointerPassthrough(false)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              menuOpenedAt.current = Date.now();
+              setMenuOpen(false);
+              const width = 300;
+              const height = 360;
+              const x = Math.max(12, Math.min(event.clientX, window.innerWidth - width - 12));
+              const maxY = Math.min(window.innerHeight - height - 12, window.innerHeight - height - 150);
+              const y = Math.max(64, Math.min(event.clientY, maxY));
+              setContextAt({ x, y });
+            }}
+          >
+            <div className="popbot-mic-ring" aria-hidden="true" />
+            <div className="secretary-stage">
+              <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => {
+                setReaction((current) => {
+                  if (!current) return null;
+                  if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
+                  return null;
+                });
+                setPicked(null);
+              }} />
+            </div>
+          </div>
+        ) : (
+          <div className="popbot-gif-stage" data-frame="gold" data-testid="avatar-other" data-bot={demo === "other" ? "homer" : desk.state.botId}>
+            <img className={`secretary-portrait is-framed${popping ? " is-pop" : ""}`} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
+          </div>
+        )}
         <StatusPill id={presence.id} label={presence.label} />
       </section>
       {menuOpen || contextAt || emotesOpen || aboutOpen
