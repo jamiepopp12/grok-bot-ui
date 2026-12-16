@@ -1214,7 +1214,9 @@ function registerIpc(): void {
     if (!target.ok) return { ok: false, started: false, message: "That is not a Grok Bot chat link." };
     try {
       keepOverlayVisible();
+      raisePopp();
       await shell.openExternal(target.url);
+      raisePopp();
       let invoked: { ok: boolean; method: "invoke" | "click" | "fallback" } = { ok: false, method: "fallback" };
       for (const wait of [200, 350]) {
         await new Promise((resolve) => setTimeout(resolve, wait));

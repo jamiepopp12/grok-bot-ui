@@ -46,7 +46,8 @@ describe("avatar frame, motion, and the hang-up race", () => {
     let held = settled;
     for (let step = 0; step < 40; step += 1) held = stepMotion(held, step * 16, 1280, 800, 220);
     expect(Math.abs(held.scale - 1)).toBeLessThan(0.2);
-    expect(motionMode({ roam: true, pinned: false, saver: false, phase: "calling", listening: true, talking: false, funny: false, waking: false, sleeping: false })).toBe("walk");
+    expect(motionMode({ roam: true, pinned: false, saver: false, phase: "calling", listening: true, talking: false, funny: false, waking: false, sleeping: false })).toBe("settle");
+    expect(motionMode({ roam: true, pinned: false, saver: false, phase: "idle", listening: false, talking: false, funny: false, waking: false, sleeping: false })).toBe("settle");
   });
 
   it("detects a cheap laugh and clamps call volume at 1", () => {

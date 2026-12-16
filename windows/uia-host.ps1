@@ -460,10 +460,9 @@ namespace SecretaryHost
         {
             IntPtr hwnd = FindGrok();
             if (hwnd == IntPtr.Zero) return false;
-            Native.ShowWindow(hwnd, 9);
-            Native.keybd_event(0x12, 0, 0, UIntPtr.Zero);
-            Native.keybd_event(0x12, 0, 2, UIntPtr.Zero);
-            return Native.SetForegroundWindow(hwnd);
+            // SW_SHOWNOACTIVATE. The click runs on Grok Bot while Popp Bot stays the front window.
+            Native.ShowWindow(hwnd, 4);
+            return true;
         }
     }
 }

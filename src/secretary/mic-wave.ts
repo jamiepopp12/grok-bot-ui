@@ -24,14 +24,3 @@ export function micBarHeights(level: number, timeMs: number, talking: boolean): 
   }
   return heights;
 }
-
-/** A short squiggle for speech. Jamie and the bot each get one. It is not drawn under the feet. */
-export function speechSquigglePath(level: number, timeMs: number): string {
-  const amp = 2 + Math.max(0, Math.min(1, Number.isFinite(level) ? level : 0)) * 8;
-  let path = "M0 14";
-  for (let x = 6; x <= 72; x += 6) {
-    const y = 14 + Math.sin(x / 8 + timeMs / 150) * amp;
-    path += ` L${x} ${y.toFixed(1)}`;
-  }
-  return path;
-}

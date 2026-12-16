@@ -20,7 +20,7 @@ import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
 import { ScanDialog } from "./ScanDialog";
 import { StatusPill } from "./StatusPill";
-import { MIC_BAR_COUNT, micBarHeights, speechSquigglePath } from "../../secretary/mic-wave";
+import { MIC_BAR_COUNT, micBarHeights } from "../../secretary/mic-wave";
 import { initialMotion, motionMode, stepMotion, type MotionState } from "../avatar-motion";
 import { funnyFromLine } from "../../secretary/funny";
 import { SettingsDialog } from "./SettingsDialog";
@@ -91,8 +91,6 @@ export function SecretaryOverlay({
   const connectStart = useRef(0);
   const ringRef = useRef<HTMLDivElement>(null);
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
-  const jamieSquiggle = useRef<SVGPathElement>(null);
-  const botSquiggle = useRef<SVGPathElement>(null);
   const motionRef = useRef<MotionState>(initialMotion(1100, 700, 480, 640));
   const [motion, setMotion] = useState(motionRef.current);
   const saver = false;
@@ -175,7 +173,7 @@ export function SecretaryOverlay({
     let painted = 0;
     const tick = (now: number) => {
       const funny = Date.now() < funnyUntil.current || demo === "laugh";
-      const mode = demo === "walk" ? "walk" : demo === "settle" || demo === "listen" || demo === "talk" || demo === "mute" ? "settle" : demo === "sleep" ? "yawn" : demo === "wake" ? "hop" : demo === "transfer" ? "slide" : motionMode({
+      const mode = demo === "settle" || demo === "listen" || demo === "talk" || demo === "mute" || demo === "walk" ? "settle" : demo === "sleep" ? "yawn" : demo === "wake" ? "hop" : demo === "transfer" ? "slide" : motionMode({
         roam: settings.roamAvatar,
         pinned: settings.roamPinned,
         saver,
@@ -206,17 +204,7 @@ export function SecretaryOverlay({
         node.style.top = `${motionRef.current.y}px`;
         node.style.transform = "none";
         const jamieTalking = (desk.micLive || demo === "listen") && !(desk.muted || demo === "mute");
-        const botTalking = (desk.callTalking || demo === "talk") && !(desk.muted || demo === "mute");
         const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : Math.max(desk.levelRef.current, 0.2)) : 0;
-        if (jamieSquiggle.current) {
-          jamieSquiggle.current.setAttribute("d", speechSquigglePath(jamieTalking ? micLevel : 0, now));
-          jamieSquiggle.current.parentElement?.setAttribute("data-on", jamieTalking ? "true" : "false");
-        }
-        if (botSquiggle.current) {
-          const botLevel = botTalking ? (demo === "talk" ? 0.78 : Math.max(0.2, desk.callLevelRef.current)) : 0;
-          botSquiggle.current.setAttribute("d", speechSquigglePath(botLevel, now + 40));
-          botSquiggle.current.parentElement?.setAttribute("data-on", botTalking ? "true" : "false");
-        }
         const heights = micBarHeights(micLevel, now, jamieTalking);
         heights.forEach((height, index) => {
           const bar = barRefs.current[index];
@@ -461,12 +449,6 @@ export function SecretaryOverlay({
           data-muted={desk.muted || demo === "mute" ? "true" : "false"}
           onPointerDown={() => void bridge.setPointerPassthrough(false)}
         >
-          <svg className="speech-squiggle is-jamie" data-testid="squiggle-jamie" data-on="false" viewBox="0 0 72 28" aria-hidden="true">
-            <path ref={jamieSquiggle} d="M0 14 L72 14" />
-          </svg>
-          <svg className="speech-squiggle is-bot" data-testid="squiggle-bot" data-on="false" viewBox="0 0 72 28" aria-hidden="true">
-            <path ref={botSquiggle} d="M0 14 L72 14" />
-          </svg>
           <span className="mic-bars" aria-hidden="true">
             {Array.from({ length: MIC_BAR_COUNT }, (_, index) => (
               <span
