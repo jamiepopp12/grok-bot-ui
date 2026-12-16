@@ -408,6 +408,7 @@ export function SecretaryOverlay({
       data-doze={asleep ? "asleep" : "awake"}
       data-avatar={desk.state.botId}
       data-roam={settings.roamAvatar && !settings.roamPinned && !saver ? "on" : "off"}
+      data-sleep={desk.state.botId === POPP_BOT_ID && demo !== "other" && (desk.muted || demo === "mute") ? "side" : "off"}
       onPointerDown={() => {
         activityRef.current = Date.now();
         if (!asleepRef.current) return;

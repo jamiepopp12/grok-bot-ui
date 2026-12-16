@@ -973,6 +973,24 @@ html[data-overlay="float"] #root {
     linear-gradient(180deg, #123049 0%, #0a1c2e 42%, #031223 100%);
 }
 
+body:has(.popbot-shell[data-sleep="side"]),
+.popbot-shell[data-sleep="side"],
+.popbot-shell[data-sleep="side"] .popbot-titlebar,
+.popbot-shell[data-sleep="side"] .popbot-stage,
+.popbot-shell[data-sleep="side"] .popbot-side-sleep,
+.popbot-shell[data-sleep="side"] .popbot-side-sleep video {
+  background: #000;
+}
+
+.popbot-shell[data-sleep="side"]::before {
+  opacity: 0;
+}
+
+.popbot-shell[data-sleep="side"] .popbot-titlebar {
+  border-bottom-color: transparent;
+  backdrop-filter: none;
+}
+
 .popbot-shell::before {
   content: "";
   position: absolute;
@@ -1145,6 +1163,13 @@ html[data-overlay="float"] #root {
   background: transparent;
 }
 
+.popbot-shell[data-sleep="side"],
+.popbot-shell[data-roam="on"][data-sleep="side"],
+.popbot-shell[data-roam="on"][data-sleep="side"] .popbot-titlebar,
+.popbot-shell[data-roam="on"][data-sleep="side"] .popbot-stage {
+  background: #000;
+}
+
 .popbot-avatar-wrap[data-presence="sleeping"] {
   filter: brightness(0.62);
 }
@@ -1264,8 +1289,8 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-mute svg {
-  width: 18px;
-  height: 18px;
+  width: 27px;
+  height: 27px;
   display: block;
 }
 
