@@ -463,12 +463,13 @@ export function SecretaryOverlay({
             type="button"
             className={`popbot-mute${desk.muted || demo === "mute" ? " is-muted" : ""}`}
             data-testid="mute"
+            data-state={desk.muted || demo === "mute" ? "muted" : "open"}
             aria-pressed={desk.muted || demo === "mute"}
             aria-label={desk.muted || demo === "mute" ? "Unmute" : "Mute"}
-            title="Mute"
+            title={desk.muted || demo === "mute" ? "Unmute" : "Mute"}
             onClick={() => desk.pressMute("toggle")}
           >
-            {desk.muted || demo === "mute" ? "Muted" : "Mute"}
+            {desk.muted || demo === "mute" ? <MutedMicIcon /> : <OpenMicIcon />}
           </button>
         </div>
         <div className="popbot-window-controls">
@@ -811,6 +812,26 @@ function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "p
   return (
     <svg {...common}>
       <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}
+
+function OpenMicIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="currentColor" d="M12 14.2a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5.2a3 3 0 0 0 3 3Z" />
+      <path fill="currentColor" d="M7 11.2a1 1 0 1 1 2 0 3 3 0 0 0 6 0 1 1 0 1 1 2 0 5 5 0 0 1-4 4.9V19h2.2a1 1 0 1 1 0 2H8.8a1 1 0 1 1 0-2H11v-2.9a5 5 0 0 1-4-4.9Z" />
+    </svg>
+  );
+}
+
+function MutedMicIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="currentColor" d="M12 14.2a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5.2a3 3 0 0 0 3 3Z" />
+      <path fill="currentColor" d="M7 11.2a1 1 0 1 1 2 0 3 3 0 0 0 6 0 1 1 0 1 1 2 0 5 5 0 0 1-4 4.9V19h2.2a1 1 0 1 1 0 2H8.8a1 1 0 1 1 0-2H11v-2.9a5 5 0 0 1-4-4.9Z" />
+      <path d="M4 4 20 20" stroke="#6d1018" strokeWidth="3.6" strokeLinecap="round" />
+      <path d="M4 4 20 20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
 }
