@@ -100,7 +100,7 @@ export function promoteUnknownCall(input: {
   unknownSince: number;
   now: number;
 }): CallVerdict {
-  const watching = input.phase === "waking" || input.phase === "calling" || input.phase === "transferring";
+  const watching = input.phase === "waking" || input.phase === "calling";
   if (!watching || input.call !== "unknown" || input.startPresent || input.unknownSince <= 0) return input.call;
   if (input.now - input.unknownSince < UNKNOWN_IS_LIVE_MS) return input.call;
   return "live";

@@ -108,7 +108,7 @@ describe("secretary state machine", () => {
     expect(moved.ok).toBe(true);
     expect(moved.clicks).toEqual(["hang-up", "sidebar:Homer - Designer", "start-voice-chat"]);
 
-    state = reduceSecretary(gap, { type: "observe", call: "live", micSpeech: false, callAudio: true }, 5_000, { timeoutSec: TIMEOUT });
+    state = reduceSecretary(gap, { type: "observe", call: "live", micSpeech: false, callAudio: true }, 9_100, { timeoutSec: TIMEOUT });
     expect(state.phase).toBe("calling");
     expect(state.pose).toBe("talking");
     expect(state.botId).toBe("homer");

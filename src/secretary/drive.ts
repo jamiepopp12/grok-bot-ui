@@ -16,6 +16,8 @@ export interface UiaPort {
   snapshot(): Promise<UiaSnapshot>;
   clickStart(): Promise<{ ok: boolean; name?: string }>;
   clickHangup(): Promise<{ ok: boolean; name?: string }>;
+  /** Restore a minimized Grok Bot so its web tree exists, then put Popp Bot back on top. */
+  ensureGrokReady?(): Promise<{ ok: boolean }>;
   clickSidebar(queries: string[]): Promise<{ ok: boolean; name?: string }>;
   wait(ms: number): Promise<void>;
 }
@@ -87,10 +89,16 @@ export async function driveCall(
         continue;
       }
       if (action.type === "hang-up") {
-        const hit = await port.clickHangup();
+        let hit = await port.clickHangup();
         if (!hit.ok) {
           clicks.push("hang-up-absent");
-          continue;
+          if (port.ensureGrokReady) await port.ensureGrokReady();
+          hit = await port.clickHangup();
+          if (!hit.ok) {
+            const snap = await port.snapshot();
+            if (isHangupButton(snap.hangupName)) return { ok: false, clicks, error: "hang-up-absent" };
+            continue;
+          }
         }
         if (!isHangupButton(hit.name ?? "")) return { ok: false, clicks, error: "hang-up-failed" };
         clicks.push("hang-up");

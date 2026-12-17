@@ -31,6 +31,17 @@ public static class DeskUia {
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT pt);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lparam);
+  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int count);
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   public static bool KeyDown(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
   public static POINT Cursor() { POINT pt; GetCursorPos(out pt); return pt; }
@@ -118,19 +129,77 @@ function Find-ByPath($root, $segments) {
 }
 
 function Find-ByNames($root, [string[]]$wanted) {
-  $button = [System.Windows.Automation.ControlType]::Button
-  $cond = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-    $button
-  )
-  $found = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  $found = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
   foreach ($el in @($found)) {
     $label = ""
     try { $label = [string]$el.Current.Name } catch { continue }
-    Write-UiaLog "seen button name='$label' id='$($el.Current.AutomationId)' type='Button'"
-    if (Test-NameMatch $label $wanted) { return $el }
+    if (-not (Test-NameMatch $label $wanted)) { continue }
+    $type = ""
+    try { $type = [string]$el.Current.ControlType.ProgrammaticName } catch {}
+    $pattern = $null
+    $invoke = $false
+    try { $invoke = $el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { $invoke = $false }
+    $rect = $el.Current.BoundingRectangle
+    $clickable = $invoke -or $rect.Width -ge 2
+    if (-not $clickable -and $type -notmatch "Button|ListItem|Custom|Group") { continue }
+    Write-UiaLog "seen control name='$label' type='$type'"
+    return $el
   }
   return $null
+}
+
+function Get-PoppHwnd {
+  $proc = Get-Process | Where-Object { $_.MainWindowTitle -like "*Popp Bot*" } | Select-Object -First 1
+  if ($proc -and $proc.MainWindowHandle -ne 0) { return [IntPtr]$proc.MainWindowHandle }
+  return [IntPtr]::Zero
+}
+
+function Protect-PoppTop {
+  try {
+    $popp = Get-PoppHwnd
+    if ($popp -ne [IntPtr]::Zero) {
+      [void][DeskUia]::SetWindowPos($popp, [IntPtr](-1), 0, 0, 0, 0, 0x0013)
+    }
+  } catch {
+    Write-UiaLog "popp topmost $($_.Exception.Message)"
+  }
+}
+
+function Ensure-GrokMaximized($window) {
+  $hwnd = [IntPtr]::Zero
+  try { $hwnd = [IntPtr]$window.Current.NativeWindowHandle } catch {}
+  if ($hwnd -eq [IntPtr]::Zero) { return }
+  if ([DeskUia]::IsIconic($hwnd) -or -not [DeskUia]::IsZoomed($hwnd)) {
+    [void][DeskUia]::ShowWindow($hwnd, 3)
+    Write-UiaLog "maximized grok before $Which"
+  }
+  Protect-PoppTop
+  $deadline = (Get-Date).AddMilliseconds(1500)
+  do {
+    $count = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)).Count
+    if ($count -gt 0) { return }
+    Start-Sleep -Milliseconds 100
+  } while ((Get-Date) -lt $deadline)
+}
+
+function Invoke-CoordFallback($window) {
+  $hwnd = [IntPtr]::Zero
+  try { $hwnd = [IntPtr]$window.Current.NativeWindowHandle } catch {}
+  if ($hwnd -eq [IntPtr]::Zero) { return $false }
+  $rect = New-Object DeskUia+RECT
+  if (-not [DeskUia]::GetClientRect($hwnd, [ref]$rect)) { return $false }
+  $point = New-Object DeskUia+POINT
+  $point.X = $rect.Right
+  $point.Y = $rect.Bottom
+  if (-not [DeskUia]::ClientToScreen($hwnd, [ref]$point)) { return $false }
+  $dpi = [DeskUia]::GetDpiForWindow($hwnd)
+  if ($dpi -le 0) { $dpi = 120 }
+  $x = $point.X - [int][Math]::Round(333.0 * $dpi / 120.0)
+  $y = $point.Y - [int][Math]::Round(48.0 * $dpi / 120.0)
+  [DeskUia]::Click($x, $y)
+  Protect-PoppTop
+  Write-UiaLog "invoke which=$Which method=maximized-coord-fallback x=$x y=$y dpi=$dpi"
+  return $true
 }
 
 function Invoke-Element($el, [string]$via) {
@@ -141,8 +210,8 @@ function Invoke-Element($el, [string]$via) {
   try { $ok = $el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
   if ($ok -and $pattern) {
     $pattern.Invoke()
-    Write-UiaLog "invoke which=$Which via=$via method=invoke name='$label'"
-    Write-Output (@{ ok = $true; method = "invoke"; via = $via; name = $label } | ConvertTo-Json -Compress)
+    Write-UiaLog "invoke which=$Which via=$via method=uia-invoke name='$label'"
+    Write-Output (@{ ok = $true; method = "uia-invoke"; via = $via; name = $label } | ConvertTo-Json -Compress)
     return
   }
   $rect = $el.Current.BoundingRectangle
@@ -157,12 +226,12 @@ function Invoke-Element($el, [string]$via) {
     $window = Get-GrokWindow
     if ($window) { try { $hwnd = [IntPtr]$window.Current.NativeWindowHandle } catch {} }
   }
-  if ($hwnd -ne [IntPtr]::Zero) { [void][DeskUia]::SetForegroundWindow($hwnd) }
   $cx = [int]($rect.X + ($rect.Width / 2))
   $cy = [int]($rect.Y + ($rect.Height / 2))
   [DeskUia]::Click($cx, $cy)
-  Write-UiaLog "invoke which=$Which via=$via method=click name='$label' x=$cx y=$cy"
-  Write-Output (@{ ok = $true; method = "click"; via = $via; name = $label } | ConvertTo-Json -Compress)
+  Protect-PoppTop
+  Write-UiaLog "invoke which=$Which via=$via method=uia-rect-click name='$label' x=$cx y=$cy"
+  Write-Output (@{ ok = $true; method = "uia-rect-click"; via = $via; name = $label } | ConvertTo-Json -Compress)
 }
 
 Write-UiaLog "action=$Action which=$Which"
@@ -173,6 +242,7 @@ if (-not $window) {
   exit 0
 }
 Write-UiaLog "window='$($window.Current.Name)'"
+if ($Action -eq "invoke") { Ensure-GrokMaximized $window }
 
 if ($Action -eq "watch") {
   $button = [System.Windows.Automation.ControlType]::Button
@@ -254,6 +324,8 @@ if ($Action -eq "learn") {
 }
 
 $wanted = @($Names.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($Which -eq "call") { $wanted = @($wanted) + @("Start voice chat", "Voice chat", "Call") }
+if ($Which -eq "hangup") { $wanted = @($wanted) + @("End call", "Hang up", "Leave call", "Disconnect", "End voice chat") }
 $learned = $null
 if ($Learned) {
   try { $learned = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Learned)) | ConvertFrom-Json } catch { $learned = $null }
@@ -277,6 +349,12 @@ if (-not $target -and $learned -and $learned.name) {
 if (-not $target) {
   $target = Find-ByNames $window $wanted
   if ($target) { $via = "name" }
+}
+if (-not $target -and $Action -eq "invoke" -and $Which -eq "call") {
+  if (Invoke-CoordFallback $window) {
+    Write-Output '{"ok":true,"method":"maximized-coord-fallback"}'
+    exit 0
+  }
 }
 if (-not $target) {
   Write-UiaLog "invoke which=$Which method=fallback reason=not-found"

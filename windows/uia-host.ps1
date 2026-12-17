@@ -66,6 +66,26 @@ namespace SecretaryHost
         public static extern bool ShowWindow(IntPtr hWnd, int cmd);
 
         [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+
+        [DllImport("user32.dll")]
+        public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
+
+        public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        [DllImport("user32.dll")]
         public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
         [DllImport("user32.dll")]
@@ -434,7 +454,7 @@ namespace SecretaryHost
             int best = 0;
             Native.EnumWindows((hwnd, lparam) =>
             {
-                if (!Native.IsWindowVisible(hwnd)) return true;
+                if (!Native.IsWindowVisible(hwnd) && !Native.IsIconic(hwnd)) return true;
                 StringBuilder title = new StringBuilder(512);
                 Native.GetWindowText(hwnd, title, title.Capacity);
                 string text = title.ToString();
@@ -462,6 +482,57 @@ namespace SecretaryHost
             if (hwnd == IntPtr.Zero) return false;
             // SW_SHOWNOACTIVATE. The click runs on Grok Bot while Popp Bot stays the front window.
             Native.ShowWindow(hwnd, 4);
+            return true;
+        }
+
+        public static IntPtr FindPopp()
+        {
+            IntPtr found = IntPtr.Zero;
+            Native.EnumWindows((hwnd, lparam) =>
+            {
+                StringBuilder title = new StringBuilder(512);
+                Native.GetWindowText(hwnd, title, title.Capacity);
+                string text = title.ToString();
+                if (text.IndexOf("Popp Bot", StringComparison.OrdinalIgnoreCase) < 0) return true;
+                found = hwnd;
+                return false;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        public static bool MaximizeForTransfer()
+        {
+            IntPtr hwnd = FindGrok();
+            if (hwnd == IntPtr.Zero) return false;
+            if (Native.IsIconic(hwnd) || !Native.IsZoomed(hwnd)) Native.ShowWindow(hwnd, 3);
+            IntPtr popp = FindPopp();
+            if (popp != IntPtr.Zero)
+            {
+                Native.SetWindowPos(popp, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            }
+            return true;
+        }
+
+        public static bool CallFallbackClick()
+        {
+            IntPtr hwnd = FindGrok();
+            if (hwnd == IntPtr.Zero) return false;
+            Native.RECT rect;
+            if (!Native.GetClientRect(hwnd, out rect)) return false;
+            Native.POINT point = new Native.POINT();
+            point.X = rect.Right;
+            point.Y = rect.Bottom;
+            if (!Native.ClientToScreen(hwnd, ref point)) return false;
+            uint dpi = Native.GetDpiForWindow(hwnd);
+            if (dpi == 0) dpi = 120;
+            int x = point.X - (int)Math.Round(333.0 * dpi / 120.0);
+            int y = point.Y - (int)Math.Round(48.0 * dpi / 120.0);
+            Native.Click(x, y);
+            IntPtr popp = FindPopp();
+            if (popp != IntPtr.Zero)
+            {
+                Native.SetWindowPos(popp, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            }
             return true;
         }
     }
@@ -687,6 +758,7 @@ function Invoke-Allowed($element) {
   try { $ok = $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
   if ($ok -and $pattern) {
     $pattern.Invoke()
+    $script:LastMethod = "uia-invoke"
     return $true
   }
   $rect = $element.Current.BoundingRectangle
@@ -694,6 +766,8 @@ function Invoke-Allowed($element) {
   $x = [int]($rect.X + ($rect.Width / 2))
   $y = [int]($rect.Y + ($rect.Height / 2))
   [SecretaryHost.Native]::Click($x, $y)
+  [void][SecretaryHost.Window]::MaximizeForTransfer()
+  $script:LastMethod = "uia-rect-click"
   return $true
 }
 
@@ -758,7 +832,7 @@ function Get-CachedHangup($window) {
     } catch {}
     $script:CachedHangup = $null
   }
-  $hit = Find-AcrossGrok { param($text) Test-HangupName $text } -buttonsOnly
+  $hit = Find-AcrossGrok { param($text) Test-HangupName $text }
   if ($hit) {
     $script:CachedHangup = $hit.element
     return $hit.element
@@ -766,7 +840,37 @@ function Get-CachedHangup($window) {
   return $null
 }
 
+function Get-WebControlCount($window) {
+  if (-not $window) { return 0 }
+  $count = 0
+  try {
+    $all = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($element in @($all)) {
+      $type = ""
+      try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { continue }
+      if ($type -match "Button|ListItem|Custom|Group|Hyperlink") { $count += 1 }
+      if ($count -gt 0) { return $count }
+    }
+  } catch { return 0 }
+  return $count
+}
+
+function Wait-GrokWebTree {
+  $ready = [SecretaryHost.Window]::MaximizeForTransfer()
+  if (-not $ready) { return $false }
+  $deadline = (Get-Date).AddMilliseconds(1500)
+  do {
+    $root = Get-GrokRoot
+    if ((Get-WebControlCount $root) -gt 0) { return $true }
+    Start-Sleep -Milliseconds 100
+  } while ((Get-Date) -lt $deadline)
+  return $false
+}
+
 function Invoke-Click($id, $target, $queries) {
+  if ($target -eq "hang-up" -or $target -eq "sidebar" -or $target -eq "start-voice-chat") {
+    [void](Wait-GrokWebTree)
+  }
   $windows = @(Get-GrokWindows)
   if ($windows.Count -eq 0) { return @{ id = $id; ok = $false; error = "no_window" } }
   $window = Get-GrokRoot
@@ -779,7 +883,16 @@ function Invoke-Click($id, $target, $queries) {
       if ($label.Trim().ToLowerInvariant() -eq "send message") { continue }
       if (Test-StartName $label) { $chosen = $element; break }
     }
-    if (-not $chosen) { return @{ id = $id; ok = $false; error = "start-not-available"; name = "" } }
+    if (-not $chosen) {
+      $hit = Find-AcrossGrok { param($text) Test-StartName $text }
+      if ($hit) { $chosen = $hit.element }
+    }
+    if (-not $chosen) {
+      if ([SecretaryHost.Window]::CallFallbackClick()) {
+        return @{ id = $id; ok = $true; name = "Start voice chat"; method = "maximized-coord-fallback" }
+      }
+      return @{ id = $id; ok = $false; error = "start-not-available"; name = "" }
+    }
   } elseif ($target -eq "hang-up") {
     $chosen = Get-CachedHangup $window
     if (-not $chosen) {
@@ -802,7 +915,8 @@ function Invoke-Click($id, $target, $queries) {
   if ($target -eq "hang-up" -and -not (Test-HangupName $name)) { return @{ id = $id; ok = $false; error = "refused"; name = "" } }
   $invoked = Invoke-Allowed $chosen
   if (-not $invoked) { return @{ id = $id; ok = $false; error = "click-failed"; name = $name } }
-  return @{ id = $id; ok = $true; name = $name }
+  $method = if ($script:LastMethod) { $script:LastMethod } else { "uia-invoke" }
+  return @{ id = $id; ok = $true; name = $name; method = $method }
 }
 
 Write-Reply @{ id = 0; ok = $true; ready = $true }
@@ -819,6 +933,9 @@ while ($true) {
     $cmd = [string]$command.cmd
     if ($cmd -eq "ping") {
       Write-Reply @{ id = $id; ok = $true }
+    } elseif ($cmd -eq "prepare") {
+      $ready = Wait-GrokWebTree
+      if ($ready) { Write-Reply @{ id = $id; ok = $true } } else { Write-Reply @{ id = $id; ok = $false; error = "no_window" } }
     } elseif ($cmd -eq "focus") {
       $focused = [SecretaryHost.Window]::Focus()
       if ($focused) { Write-Reply @{ id = $id; ok = $true } } else { Write-Reply @{ id = $id; ok = $false; error = "no_window" } }

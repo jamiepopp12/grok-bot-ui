@@ -30,12 +30,14 @@ describe("Grok Bot 1.10.1 call signals", () => {
       "End call",
       "Hang up",
       "End voice chat",
+      "Leave call",
+      "Disconnect",
       "Mute",
       "Unmute",
       "Voice chat in progress",
       "Return to the voice chat",
     ]);
-    expect(json.hangup).toEqual(["End call", "Hang up", "End voice chat"]);
+    expect(json.hangup).toEqual(["End call", "Hang up", "End voice chat", "Leave call", "Disconnect"]);
     expect(verdictFromSignals({ labels: ["Mute"], connecting: false, start: true })).toBe("live");
     expect(verdictFromSignals({ labels: ["Voice chat in progress"], connecting: false, start: false })).toBe("live");
     expect(verdictFromSignals({ labels: ["Return to the voice chat"], connecting: false, start: false })).toBe("live");

@@ -92,7 +92,7 @@ describe("avatar frame, motion, and the hang-up race", () => {
       state = reduceSecretary(state, { type: "intent", intent: { type: "transfer", botId: "homer", botName: "Homer" } }, 2000);
       state = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: false }, 2000 + gap);
       state = reduceSecretary(state, { type: "observe", call: "idle", micSpeech: false, callAudio: false }, 2000 + gap + 400);
-      state = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: false }, 2000 + gap + 1800);
+      state = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: false }, 2000 + gap + 6400);
       if (state.phase === "calling" && state.botId === "homer") passes += 1;
     }
     expect(passes).toBe(20);
@@ -110,7 +110,7 @@ describe("avatar frame, motion, and the hang-up race", () => {
     state = reduceSecretary(state, { type: "observe", call: "idle", micSpeech: false, callAudio: false }, 23_533);
     expect(state.phase).toBe("transferring");
     expect(state.botId).toBe("comic-book-guy");
-    state = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: false, liveBotId: "comic-book-guy" }, 25_400);
+    state = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: false, liveBotId: "comic-book-guy" }, 27_000);
     expect(state.phase).toBe("calling");
     expect(state.botId).toBe("comic-book-guy");
     state = reduceSecretary(state, { type: "observe", call: "idle", micSpeech: false, callAudio: false }, 30_000);
