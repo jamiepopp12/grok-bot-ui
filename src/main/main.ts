@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, execFile, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell, Tray } from "electron";
@@ -27,7 +27,7 @@ import { chromeMousePassthrough, windowControlEffect } from "../core/window-chro
 import { coverLevel, foregroundIsGrok } from "../core/window-cover";
 import { overlayEffect } from "../core/window-policy";
 import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
-import { deepLinkSwitched, driveCall, parseActions } from "../secretary/drive";
+import { driveCall, grokbotProtocolReady, parseActions } from "../secretary/drive";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
@@ -1209,22 +1209,34 @@ function registerIpc(): void {
     const state = parsed?.state === "live" || parsed?.state === "idle" ? parsed.state : "unknown";
     return { ok: parsed?.ok === true, window: parsed?.window === true, state, names };
   });
-  async function waitForChatTitle(botName: string): Promise<boolean> {
-  if (!botName.trim()) return false;
-  const deadline = Date.now() + 1200;
-  do {
-    let titles: string[] = [];
-    try {
-      const snap = await uiaHost.request({ cmd: "snapshot" }, 1200);
-      titles = snap.titles ?? [];
-    } catch {
-      return false;
-    }
-    if (deepLinkSwitched(titles, botName)) return true;
-    if (Date.now() >= deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  } while (Date.now() < deadline);
-  return false;
+async function registryKeyExists(key: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile("reg", ["query", key], { windowsHide: true, timeout: 2000 }, (error) => resolve(!error));
+  });
+}
+
+/** HKCU or HKCR. Missing means grokbot:// is not installed, so openExternal must not run. */
+async function grokbotProtocolRegistered(): Promise<boolean> {
+  if (process.platform !== "win32") return false;
+  const hkcu = await registryKeyExists("HKCU\\Software\\Classes\\grokbot");
+  const hkcr = hkcu ? false : await registryKeyExists("HKCR\\grokbot");
+  return grokbotProtocolReady({ hkcu, hkcr });
+}
+
+function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
 }
 
 ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
@@ -1233,13 +1245,15 @@ ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
     const botName = String(request?.botName ?? "");
     const target = summonTarget(url);
     if (!target.ok) return { ok: false, started: false, message: "That is not a Grok Bot chat link." };
+    const registered = await grokbotProtocolRegistered();
+    log(`summon ${botName || "bot"} registered=${registered}`);
+    if (!registered) return { ok: false, started: false, message: "grokbot-unregistered" };
     try {
       keepOverlayVisible();
       raisePopp();
-      await shell.openExternal(target.url);
+      const opened = await within(shell.openExternal(target.url).then(() => true), 1500);
       raisePopp();
-      const switched = await waitForChatTitle(botName);
-      if (!switched) return { ok: false, started: false, message: "chat-not-switched" };
+      if (!opened) return { ok: false, started: false, message: "chat-open-timeout" };
       let invoked: { ok: boolean; method: "invoke" | "click" | "fallback" } = { ok: false, method: "fallback" };
       for (const wait of [200, 350]) {
         await new Promise((resolve) => setTimeout(resolve, wait));

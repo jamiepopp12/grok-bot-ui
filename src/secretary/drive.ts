@@ -83,22 +83,15 @@ export interface DeepLinkOpen {
   started: boolean;
 }
 
-/** The grokbot:// link switched the chat only when a Grok window title names that bot. */
-export function deepLinkSwitched(titles: string[], botName: string): boolean {
-  const want = botName.trim().toLowerCase();
-  if (!want) return false;
-  return titles.some((title) => {
-    const name = title.trim().toLowerCase();
-    if (!name || name === "grok bot" || name === "voice chat") return false;
-    if (name === want) return true;
-    return name.startsWith(`${want} `) || name.startsWith(`${want}-`) || name.startsWith(`${want},`);
-  });
+/** The grokbot:// handler is registered for this user or for the machine. An unregistered protocol must not be opened. */
+export function grokbotProtocolReady(present: { hkcu: boolean; hkcr: boolean }): boolean {
+  return present.hkcu || present.hkcr;
 }
 
 /**
- * The chat link is opened whenever the bot has one, including while the probe is active.
- * The sidebar click is dropped only after that open succeeds. Start voice chat is dropped
- * when summon already pressed Call.
+ * The chat link is opened when grokbot:// is registered, including while the probe is active.
+ * The sidebar click stays when that open does not run. Start voice chat is dropped when summon already pressed Call.
+ * Grok Bot's top-level window title stays "Grok Bot", so a title change is not the signal.
  */
 export function planTransferDrive(actions: SecretaryAction[], opened: DeepLinkOpen | null): SecretaryAction[] {
   if (!opened?.ok) return actions;

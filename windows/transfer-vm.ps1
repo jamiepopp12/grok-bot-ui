@@ -434,6 +434,10 @@ try {
   }
   if ($failed.Count -gt 0) {
     $failed | ForEach-Object { Write-Output ("FAIL " + $_.name + " " + $_.detail) }
+    Write-Output "----- desk.log (tail) -----"
+    @(Read-Lines $deskLog) | Select-Object -Last 40 | ForEach-Object { Write-Output $_ }
+    Write-Output "----- mock.log (tail) -----"
+    @(Read-Lines $mockLog) | Select-Object -Last 40 | ForEach-Object { Write-Output $_ }
     throw "transfer vm failed"
   }
   Write-Output "transfer vm passed"

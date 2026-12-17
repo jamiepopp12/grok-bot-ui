@@ -311,7 +311,7 @@ namespace MockGrok
     {
         readonly MuteButton owner;
         public MuteProvider(MuteButton owner) { this.owner = owner; }
-        public ProviderOptions ProviderOptions { get { return ProviderOptions.ServerSideProvider | ProviderOptions.UseComThreading; } }
+        public ProviderOptions ProviderOptions { get { return ProviderOptions.ServerSideProvider; } }
         public IRawElementProviderSimple HostRawElementProvider { get { return AutomationInteropProvider.HostProviderFromHandle(owner.Handle); } }
         public object GetPatternProvider(int patternId)
         {
@@ -322,6 +322,8 @@ namespace MockGrok
         {
             if (propertyId == AutomationElementIdentifiers.ControlTypeProperty.Id) return ControlType.Button.Id;
             if (propertyId == AutomationElementIdentifiers.NameProperty.Id) return "Mute";
+            if (propertyId == AutomationElementIdentifiers.IsControlElementProperty.Id) return true;
+            if (propertyId == AutomationElementIdentifiers.IsContentElementProperty.Id) return true;
             if (propertyId == AutomationElementIdentifiers.IsEnabledProperty.Id) return true;
             if (propertyId == AutomationElementIdentifiers.IsKeyboardFocusableProperty.Id) return true;
             if (propertyId == TogglePatternIdentifiers.ToggleStateProperty.Id) return ToggleState;
