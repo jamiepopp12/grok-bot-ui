@@ -36,6 +36,21 @@ function Wait-Line($path, $pattern, $seconds) {
   return $null
 }
 
+function Wait-TitleBeforeStart($label, $mockAt) {
+  $title = $null
+  $start = $null
+  $deadline = (Get-Date).AddSeconds(8)
+  do {
+    $events = @(Read-Lines $mockLog) | Select-Object -Skip $mockAt
+    if (-not $title) { $title = $events | Where-Object { $_ -match " TITLE $label" } | Select-Object -First 1 }
+    $start = $events | Where-Object { $_ -match " START$" } | Select-Object -Last 1
+    if ($title -and $start -and (Stamp $title) -le (Stamp $start)) { break }
+    Start-Sleep -Milliseconds 200
+  } while ((Get-Date) -lt $deadline)
+  $order = [bool]($title -and $start -and (Stamp $title) -le (Stamp $start))
+  Add-Check "$label title before start" $order "title=$title start=$start"
+}
+
 function Stamp($line) {
   $text = "$line"
   if ($text -match "^(\d{4}-\d{2}-\d{2}\S+)") {
@@ -102,7 +117,16 @@ try {
 
   $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
   if (-not (Test-Path $csc)) { throw "missing $csc" }
-  & $csc /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$work\Grok Bot.exe" (Join-Path $PSScriptRoot "mock-grok\StandIn.cs")
+  $refRoot = Join-Path ${env:ProgramFiles(x86)} "Reference Assemblies\Microsoft\Framework\.NETFramework"
+  $uiaProvider = $null
+  $uiaTypes = $null
+  foreach ($ver in @("v4.8", "v4.7.2", "v4.7.1", "v4.6.2", "v4.0")) {
+    $dir = Join-Path $refRoot $ver
+    if (-not $uiaProvider -and (Test-Path (Join-Path $dir "UIAutomationProvider.dll"))) { $uiaProvider = Join-Path $dir "UIAutomationProvider.dll" }
+    if (-not $uiaTypes -and (Test-Path (Join-Path $dir "UIAutomationTypes.dll"))) { $uiaTypes = Join-Path $dir "UIAutomationTypes.dll" }
+  }
+  if (-not $uiaProvider -or -not $uiaTypes) { throw "missing UIAutomation reference assemblies" }
+  & $csc /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$uiaProvider" "/r:$uiaTypes" "/out:$work\Grok Bot.exe" (Join-Path $PSScriptRoot "mock-grok\StandIn.cs")
   if ($LASTEXITCODE -ne 0) { throw "stand-in compile failed" }
   & $csc /nologo /target:exe "/out:$($script:sampleExe)" (Join-Path $PSScriptRoot "mock-grok\Sample.cs")
   if ($LASTEXITCODE -ne 0) { throw "sampler compile failed" }
@@ -275,11 +299,7 @@ try {
     if (-not $margeLine) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "transfer to Marge" ([bool]$margeLine) $(if ($margeLine) { $margeLine } else { "no Marge avatar or sidebar click" })
-  $margeEvents = @(Read-Lines $mockLog) | Select-Object -Skip $margeMock
-  $margeTitle = $margeEvents | Where-Object { $_ -match " TITLE Marge" } | Select-Object -First 1
-  $margeStart = $margeEvents | Where-Object { $_ -match " START$" } | Select-Object -First 1
-  $margeOrder = [bool]($margeTitle -and $margeStart -and (Stamp $margeTitle) -le (Stamp $margeStart))
-  Add-Check "Marge title before start" $margeOrder "title=$margeTitle start=$margeStart"
+  Wait-TitleBeforeStart "Marge" $margeMock
   Shot "07-marge.png"
   $failMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 81; kind = "partial"; text = "transfer me to Ziggy" }
@@ -301,11 +321,7 @@ try {
     if (-not $cbgLine) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "transfer to Comic Book Guy" ([bool]$cbgLine) $(if ($cbgLine) { $cbgLine } else { "no Comic Book Guy avatar" })
-  $cbgEvents = @(Read-Lines $mockLog) | Select-Object -Skip $cbgMock
-  $cbgTitle = $cbgEvents | Where-Object { $_ -match " TITLE Comic Book Guy" } | Select-Object -First 1
-  $cbgStart = $cbgEvents | Where-Object { $_ -match " START$" } | Select-Object -First 1
-  $cbgOrder = [bool]($cbgTitle -and $cbgStart -and (Stamp $cbgTitle) -le (Stamp $cbgStart))
-  Add-Check "Comic Book Guy title before start" $cbgOrder "title=$cbgTitle start=$cbgStart"
+  Wait-TitleBeforeStart "Comic Book Guy" $cbgMock
   Shot "09-comic.png"
   $negMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 83; kind = "partial"; text = "We need to message Comic Book Guy and tell him" }

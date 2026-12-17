@@ -27,12 +27,12 @@ import { chromeMousePassthrough, windowControlEffect } from "../core/window-chro
 import { coverLevel, foregroundIsGrok } from "../core/window-cover";
 import { overlayEffect } from "../core/window-policy";
 import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
+import { deepLinkSwitched, driveCall, parseActions } from "../secretary/drive";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
 import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, shouldReplacePersona, withBye } from "./persona-migrate";
 import { APP_VISIBLE_NAME, secretaryChrome } from "../secretary/chrome";
-import { driveCall, parseActions } from "../secretary/drive";
 import { migrateSilenceDefault } from "../secretary/silence";
 import { createHostPort, UiaHost } from "./uia-host";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
@@ -1209,14 +1209,37 @@ function registerIpc(): void {
     const state = parsed?.state === "live" || parsed?.state === "idle" ? parsed.state : "unknown";
     return { ok: parsed?.ok === true, window: parsed?.window === true, state, names };
   });
-  ipcMain.handle("grok:summon", async (_event, url: string) => {
-    const target = summonTarget(String(url ?? ""));
+  async function waitForChatTitle(botName: string): Promise<boolean> {
+  if (!botName.trim()) return false;
+  const deadline = Date.now() + 1200;
+  do {
+    let titles: string[] = [];
+    try {
+      const snap = await uiaHost.request({ cmd: "snapshot" }, 1200);
+      titles = snap.titles ?? [];
+    } catch {
+      return false;
+    }
+    if (deepLinkSwitched(titles, botName)) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  } while (Date.now() < deadline);
+  return false;
+}
+
+ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
+    const request = typeof payload === "string" ? { url: payload, botName: "" } : (payload as { url?: unknown; botName?: unknown } | null);
+    const url = String(request?.url ?? "");
+    const botName = String(request?.botName ?? "");
+    const target = summonTarget(url);
     if (!target.ok) return { ok: false, started: false, message: "That is not a Grok Bot chat link." };
     try {
       keepOverlayVisible();
       raisePopp();
       await shell.openExternal(target.url);
       raisePopp();
+      const switched = await waitForChatTitle(botName);
+      if (!switched) return { ok: false, started: false, message: "chat-not-switched" };
       let invoked: { ok: boolean; method: "invoke" | "click" | "fallback" } = { ok: false, method: "fallback" };
       for (const wait of [200, 350]) {
         await new Promise((resolve) => setTimeout(resolve, wait));

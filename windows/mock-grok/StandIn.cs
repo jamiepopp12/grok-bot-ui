@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows.Automation;
+using System.Windows.Automation.Provider;
 using System.Windows.Forms;
 
 namespace MockGrok
@@ -111,13 +113,11 @@ namespace MockGrok
             popup.StartPosition = FormStartPosition.Manual;
             popup.Bounds = new System.Drawing.Rectangle(720, 40, 360, 220);
             popup.TopMost = false;
-            var mute = new CheckBox();
-            mute.Appearance = Appearance.Button;
+            var mute = new MuteButton();
             mute.Text = "Mute";
             mute.AccessibleName = "Mute";
-            mute.AccessibleRole = AccessibleRole.CheckButton;
             mute.Bounds = new System.Drawing.Rectangle(24, 24, 180, 40);
-            mute.Click += delegate { Log(mute.Checked ? "MUTE" : "UNMUTE"); };
+            mute.Toggled += delegate(bool muted) { Log(muted ? "MUTE" : "UNMUTE"); };
             hangup = new Button();
             hangup.Text = "Hang up";
             hangup.AccessibleName = "Hang up";
@@ -274,6 +274,60 @@ namespace MockGrok
             if (args.Length < 2) return;
             Application.EnableVisualStyles();
             Application.Run(new StandIn(args[0], args[1]));
+        }
+    }
+
+    public class MuteButton : Button
+    {
+        const int WM_GETOBJECT = 0x003D;
+        const int UiaRootObjectId = -25;
+        MuteProvider provider;
+        public bool Muted;
+        public event Action<bool> Toggled;
+
+        public MuteButton()
+        {
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_GETOBJECT && m.LParam.ToInt32() == UiaRootObjectId)
+            {
+                if (provider == null) provider = new MuteProvider(this);
+                m.Result = AutomationInteropProvider.ReturnRawElementProvider(Handle, m.WParam, m.LParam, provider);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+
+    public class MuteProvider : IRawElementProviderSimple, IToggleProvider
+    {
+        readonly MuteButton owner;
+        public MuteProvider(MuteButton owner) { this.owner = owner; }
+        public ProviderOptions ProviderOptions { get { return ProviderOptions.ServerSideProvider | ProviderOptions.UseComThreading; } }
+        public IRawElementProviderSimple HostRawElementProvider { get { return AutomationInteropProvider.HostProviderFromHandle(owner.Handle); } }
+        public object GetPatternProvider(int patternId)
+        {
+            if (patternId == TogglePatternIdentifiers.Pattern.Id) return this;
+            return null;
+        }
+        public object GetPropertyValue(int propertyId)
+        {
+            if (propertyId == AutomationElementIdentifiers.ControlTypeProperty.Id) return ControlType.Button.Id;
+            if (propertyId == AutomationElementIdentifiers.NameProperty.Id) return "Mute";
+            if (propertyId == AutomationElementIdentifiers.IsEnabledProperty.Id) return true;
+            if (propertyId == AutomationElementIdentifiers.IsKeyboardFocusableProperty.Id) return true;
+            if (propertyId == TogglePatternIdentifiers.ToggleStateProperty.Id) return ToggleState;
+            return null;
+        }
+        public ToggleState ToggleState { get { return owner.Muted ? ToggleState.On : ToggleState.Off; } }
+        public void Toggle()
+        {
+            bool next = !owner.Muted;
+            owner.Muted = next;
+            try { owner.BeginInvoke((Action)delegate { if (owner.Toggled != null) owner.Toggled(next); }); }
+            catch { if (owner.Toggled != null) owner.Toggled(next); }
         }
     }
 }

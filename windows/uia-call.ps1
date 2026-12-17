@@ -72,6 +72,26 @@ public static class DeskUia {
 }
 "@
 
+function Get-GrokProcessWindows {
+  $ids = @{}
+  foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq "Grok Bot" })) {
+    $ids[[int]$proc.Id] = $true
+  }
+  if ($ids.Count -eq 0) { return @() }
+  $root = [System.Windows.Automation.AutomationElement]::RootElement
+  $cond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Window
+  )
+  $found = @()
+  foreach ($window in @($root.FindAll([System.Windows.Automation.TreeScope]::Children, $cond))) {
+    $procId = 0
+    try { $procId = [int]$window.Current.ProcessId } catch { continue }
+    if ($ids.ContainsKey($procId)) { $found += $window }
+  }
+  return $found
+}
+
 function Get-GrokWindow {
   $root = [System.Windows.Automation.AutomationElement]::RootElement
   $cond = New-Object System.Windows.Automation.PropertyCondition(
@@ -166,7 +186,7 @@ function Find-ByPath($root, $segments) {
   return $cursor
 }
 
-function Find-ByNames($root, [string[]]$wanted, [switch]$AllowToggle) {
+function Find-ByNames($root, [string[]]$wanted) {
   $found = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
   foreach ($el in @($found)) {
     if (Test-InTranscript $el) { continue }
@@ -175,9 +195,7 @@ function Find-ByNames($root, [string[]]$wanted, [switch]$AllowToggle) {
     if (-not (Test-NameMatch $label $wanted)) { continue }
     $type = ""
     try { $type = [string]$el.Current.ControlType.ProgrammaticName } catch {}
-    $button = $type -eq "ControlType.Button"
-    $toggle = $AllowToggle -and ($type -eq "ControlType.CheckBox" -or $type -eq "ControlType.Button")
-    if (-not $button -and -not $toggle) { continue }
+    if ($type -ne "ControlType.Button") { continue }
     Write-UiaLog "seen control name='$label' type='$type'"
     return $el
   }
@@ -342,7 +360,18 @@ function Invoke-Element($el, [string]$via) {
 }
 
 Write-UiaLog "action=$Action which=$Which"
-$window = Get-GrokWindow
+$windows = @(Get-GrokProcessWindows)
+if ($windows.Count -eq 0) {
+  $titled = Get-GrokWindow
+  if ($titled) { $windows = @($titled) }
+}
+$window = $null
+foreach ($candidate in @($windows)) {
+  $title = ""
+  try { $title = [string]$candidate.Current.Name } catch {}
+  if ($title -match "Grok") { $window = $candidate; break }
+}
+if (-not $window -and $windows.Count -gt 0) { $window = $windows[0] }
 if (-not $window) {
   Write-UiaLog "no Grok window"
   Write-Output '{"ok":false,"method":"fallback","error":"no_window"}'
@@ -442,35 +471,45 @@ if ($Learned) {
 }
 $target = $null
 $via = ""
-$allowToggle = $Which -eq "mute" -or $Which -eq "unmute"
 if ($learned -and $learned.automationId) {
-  $target = Find-ById $window ([string]$learned.automationId) $wanted
+  foreach ($root in @($windows)) {
+    $target = Find-ById $root ([string]$learned.automationId) $wanted
+    if ($target) { break }
+  }
   if ($target) { $via = "automationId" }
   Write-UiaLog "lookup automationId='$($learned.automationId)' hit=$([bool]$target)"
 }
 if (-not $target -and $learned -and $learned.path) {
-  $target = Find-ByPath $window @($learned.path)
-  if ($target) {
+  foreach ($root in @($windows)) {
+    $target = Find-ByPath $root @($learned.path)
+    if (-not $target) { continue }
     $pathName = ""
     $pathType = ""
     try { $pathName = [string]$target.Current.Name } catch {}
     try { $pathType = [string]$target.Current.ControlType.ProgrammaticName } catch {}
-    $pathButton = $pathType -eq "ControlType.Button" -or ($allowToggle -and $pathType -eq "ControlType.CheckBox")
+    $pathButton = $pathType -eq "ControlType.Button"
     if ((Test-InTranscript $target) -or -not $pathButton -or -not (Test-NameMatch $pathName $wanted)) {
       Write-UiaLog "path rejected name='$pathName' type='$pathType'"
       $target = $null
-    } else {
-      $via = "path"
+      continue
     }
+    break
   }
+  if ($target) { $via = "path" }
   Write-UiaLog "lookup path hit=$([bool]$target)"
 }
 if (-not $target -and $learned -and $learned.name) {
-  $target = Find-ByNames $window @([string]$learned.name) -AllowToggle:$allowToggle
+  foreach ($root in @($windows)) {
+    $target = Find-ByNames $root @([string]$learned.name)
+    if ($target) { break }
+  }
   if ($target) { $via = "learned-name" }
 }
 if (-not $target) {
-  $target = Find-ByNames $window $wanted -AllowToggle:$allowToggle
+  foreach ($root in @($windows)) {
+    $target = Find-ByNames $root $wanted
+    if ($target) { break }
+  }
   if ($target) { $via = "name" }
 }
 if (-not $target -and $Action -eq "invoke" -and $Which -eq "call") {

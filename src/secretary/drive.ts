@@ -83,6 +83,18 @@ export interface DeepLinkOpen {
   started: boolean;
 }
 
+/** The grokbot:// link switched the chat only when a Grok window title names that bot. */
+export function deepLinkSwitched(titles: string[], botName: string): boolean {
+  const want = botName.trim().toLowerCase();
+  if (!want) return false;
+  return titles.some((title) => {
+    const name = title.trim().toLowerCase();
+    if (!name || name === "grok bot" || name === "voice chat") return false;
+    if (name === want) return true;
+    return name.startsWith(`${want} `) || name.startsWith(`${want}-`) || name.startsWith(`${want},`);
+  });
+}
+
 /**
  * The chat link is opened whenever the bot has one, including while the probe is active.
  * The sidebar click is dropped only after that open succeeds. Start voice chat is dropped

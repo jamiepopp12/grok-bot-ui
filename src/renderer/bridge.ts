@@ -68,7 +68,7 @@ export interface DeskBridge {
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
   openExternal(url: string): Promise<boolean>;
   callWatch(): Promise<{ ok: boolean; window: boolean; state: "live" | "idle" | "unknown"; names: string[] }>;
-  summonBot(url: string): Promise<{ ok: boolean; started: boolean; message: string }>;
+  summonBot(url: string, botName?: string): Promise<{ ok: boolean; started: boolean; message: string }>;
   hangupCall(): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
   muteGrok(on: boolean): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
   deliverMessage(url: string, text: string): Promise<{ ok: boolean; sent: boolean; message: string }>;

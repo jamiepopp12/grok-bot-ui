@@ -111,7 +111,7 @@ export function useSecretary(settings: Settings): {
           const deepLink = Boolean(target?.chatUrl);
           let opened: { ok: boolean; started: boolean } | null = null;
           if (batch.some((action) => action.type === "start-voice-chat") && deepLink && target) {
-            const result = await bridge.summonBot(target.chatUrl);
+            const result = await bridge.summonBot(target.chatUrl, target.name);
             opened = { ok: result.ok, started: result.started };
             bridge.deskLog(`transfer chat ${opened.started ? "started" : result.message || "not-started"}`);
             await new Promise((resolve) => setTimeout(resolve, 500));
