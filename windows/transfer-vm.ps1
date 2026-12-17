@@ -276,7 +276,7 @@ try {
   Add-Check "transfer to Marge" ([bool]$margeLine) $(if ($margeLine) { $margeLine } else { "no Marge avatar or sidebar click" })
   Shot "07-marge.png"
   $failMark = @(Read-Lines $deskLog).Count
-  Send-Probe @{ id = 81; kind = "partial"; text = "transfer to Apu" }
+  Send-Probe @{ id = 81; kind = "partial"; text = "transfer me to Ziggy" }
   $failLine = $null
   $failDeadline = (Get-Date).AddSeconds(8)
   while ((Get-Date) -lt $failDeadline -and -not $failLine) {

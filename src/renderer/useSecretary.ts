@@ -213,12 +213,20 @@ export function useSecretary(settings: Settings): {
           bridge.deskLog("mute held");
         } else if (policy === "keep" || shouldHoldCommand(stateRef.current.phase)) {
           heldLines.current.push(text);
+          const missed = unresolvedTransfer(text);
+          if (missed) {
+            setNote(missed);
+            bridge.deskLog("transfer error not-on-roster");
+          }
           bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
         } else {
           const intent = localIntent(text);
           bridge.deskLog(intentLog("partial", text, intent, "matcher"));
           const missed = unresolvedTransfer(text);
-          if (missed) setNote(missed);
+          if (missed) {
+            setNote(missed);
+            bridge.deskLog("transfer error not-on-roster");
+          }
           if (intent.type !== "none") {
             fastFiredRef.current = true;
             lastIntentTextRef.current = text;

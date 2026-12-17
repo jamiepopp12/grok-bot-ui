@@ -45,6 +45,7 @@ describe("transfer flow", () => {
 
   it("says when the named bot is not on the roster", () => {
     expect(unresolvedTransfer("transfer me to Ziggy Stardust")).toBe("I couldn't find that bot");
+    expect(unresolvedTransfer("transfer me to Ziggy")).toBe("I couldn't find that bot");
     expect(unresolvedTransfer("transfer me to Homer")).toBeNull();
     expect(unresolvedTransfer("hello there")).toBeNull();
   });
