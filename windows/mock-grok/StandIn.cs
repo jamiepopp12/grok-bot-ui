@@ -299,6 +299,12 @@ namespace MockGrok
             }
             base.WndProc(ref m);
         }
+
+        internal void RaiseToggled(bool state)
+        {
+            Action<bool> handler = Toggled;
+            if (handler != null) handler(state);
+        }
     }
 
     public class MuteProvider : IRawElementProviderSimple, IToggleProvider
@@ -326,8 +332,8 @@ namespace MockGrok
         {
             bool next = !owner.Muted;
             owner.Muted = next;
-            try { owner.BeginInvoke((Action)delegate { if (owner.Toggled != null) owner.Toggled(next); }); }
-            catch { if (owner.Toggled != null) owner.Toggled(next); }
+            try { owner.BeginInvoke((Action)delegate { owner.RaiseToggled(next); }); }
+            catch { owner.RaiseToggled(next); }
         }
     }
 }
