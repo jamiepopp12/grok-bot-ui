@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { promoteUnknownCall } from "../src/secretary/call-signals";
 import { hangupPlan } from "../src/secretary/call-signals";
-import { driveCall, offscreenSidebarPlan, withoutSidebar, type UiaPort } from "../src/secretary/drive";
+import { driveCall, offscreenSidebarPlan, planTransferDrive, withoutSidebar, type UiaPort } from "../src/secretary/drive";
 import { grokNeedsMaximize, HANDOFF_MS, maximizedCallPoint, POPP_ZORDER_FLAGS, poppCoverLeavesControl } from "../src/secretary/grok-window";
 import { localIntent } from "../src/secretary/intent";
 import { createSecretary, reduceSecretary } from "../src/secretary/machine";
@@ -127,5 +127,25 @@ describe("transfer restore", () => {
     const host = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
     expect(host).not.toContain("CachedHangup");
     expect(host).toContain("ScrollIntoView");
+    expect(host).toContain("POPP_PID");
+    expect(host).not.toContain("$hangupName = [string]$signals[0]");
+    expect(host).toContain("Conversation transcript");
+  });
+
+  it("opens the chat link while the probe is active and keeps the sidebar until that open succeeds", () => {
+    const state = reduceSecretary(calling(), { type: "intent", intent: localIntent("transfer me to Homer") }, 1_000);
+    const later = state.actions.filter((action) => action.type !== "hang-up");
+    expect(planTransferDrive(later, null).some((action) => action.type === "select-sidebar")).toBe(true);
+    expect(planTransferDrive(later, { ok: false, started: false }).some((action) => action.type === "select-sidebar")).toBe(true);
+    const opened = planTransferDrive(later, { ok: true, started: false });
+    expect(opened.some((action) => action.type === "select-sidebar")).toBe(false);
+    expect(opened.some((action) => action.type === "start-voice-chat")).toBe(true);
+    const started = planTransferDrive(later, { ok: true, started: true });
+    expect(started.some((action) => action.type === "select-sidebar")).toBe(false);
+    expect(started.some((action) => action.type === "start-voice-chat")).toBe(false);
+    const probe = readFileSync(new URL("../src/renderer/useSecretary.ts", import.meta.url), "utf8");
+    const drive = probe.slice(probe.indexOf("for (const batch of batches)"), probe.indexOf("if (!report.ok)"));
+    expect(drive).not.toContain("probeSeen");
+    expect(drive).toContain("planTransferDrive");
   });
 });

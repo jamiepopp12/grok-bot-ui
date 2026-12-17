@@ -252,7 +252,7 @@ try {
   $emote = @(Read-Lines $deskLog | Where-Object { $_ -match "emote (listening|talking|thinking)" })
   Add-Check "avatar swaps to Homer" ($avatar.Count -ge 1) $(if ($avatar[0]) { $avatar[0] } else { "no avatar homer log" })
   Add-Check "emote follows the call" ($emote.Count -ge 1) $(if ($emote[0]) { $emote[0] } else { "no call emote log" })
-  $livePoll = @(Read-Lines $deskLog | Where-Object { $_ -match "poll windows=\d+ call=live" -and $_ -match "End call|Mute|Voice chat in progress" })
+  $livePoll = @(Read-Lines $deskLog | Where-Object { $_ -match "poll windows=\d+ call=live" -and $_ -match "End call|Hang up|Mute|Voice chat in progress" })
   Add-Check "live signal from the 1.10.1 popup" ($livePoll.Count -ge 1) $(if ($livePoll[0]) { $livePoll[0] } else { "no live poll" })
   $callLive = Read-Lines $deskLog | Where-Object { $_ -match "call \S+->live reason=" } | Select-Object -First 1
   $callAt = Stamp $callLive
@@ -265,6 +265,7 @@ try {
   $statusAt = Stamp $statusLive
   $liveDelta = if ($callAt -and $statusAt) { ($statusAt - $callAt).TotalSeconds } else { 99 }
   Add-Check "live within 2s of the call" ($liveDelta -ge -0.05 -and $liveDelta -le 2) "call=$callAt status=$statusAt delta=$liveDelta"
+  $margeMock = @(Read-Lines $mockLog).Count
   $margeMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 80; kind = "partial"; text = "transfer to Marge" }
   $margeLine = $null
@@ -274,6 +275,11 @@ try {
     if (-not $margeLine) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "transfer to Marge" ([bool]$margeLine) $(if ($margeLine) { $margeLine } else { "no Marge avatar or sidebar click" })
+  $margeEvents = @(Read-Lines $mockLog) | Select-Object -Skip $margeMock
+  $margeTitle = $margeEvents | Where-Object { $_ -match " TITLE Marge" } | Select-Object -First 1
+  $margeStart = $margeEvents | Where-Object { $_ -match " START$" } | Select-Object -First 1
+  $margeOrder = [bool]($margeTitle -and $margeStart -and (Stamp $margeTitle) -le (Stamp $margeStart))
+  Add-Check "Marge title before start" $margeOrder "title=$margeTitle start=$margeStart"
   Shot "07-marge.png"
   $failMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 81; kind = "partial"; text = "transfer me to Ziggy" }
@@ -285,6 +291,7 @@ try {
   }
   Add-Check "failed transfer shows an error" ([bool]$failLine) $(if ($failLine) { $failLine } else { "no transfer error log" })
   Shot "08-transfer-error.png"
+  $cbgMock = @(Read-Lines $mockLog).Count
   $cbgMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 82; kind = "partial"; text = "switch to Comic Book Guy" }
   $cbgLine = $null
@@ -294,6 +301,11 @@ try {
     if (-not $cbgLine) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "transfer to Comic Book Guy" ([bool]$cbgLine) $(if ($cbgLine) { $cbgLine } else { "no Comic Book Guy avatar" })
+  $cbgEvents = @(Read-Lines $mockLog) | Select-Object -Skip $cbgMock
+  $cbgTitle = $cbgEvents | Where-Object { $_ -match " TITLE Comic Book Guy" } | Select-Object -First 1
+  $cbgStart = $cbgEvents | Where-Object { $_ -match " START$" } | Select-Object -First 1
+  $cbgOrder = [bool]($cbgTitle -and $cbgStart -and (Stamp $cbgTitle) -le (Stamp $cbgStart))
+  Add-Check "Comic Book Guy title before start" $cbgOrder "title=$cbgTitle start=$cbgStart"
   Shot "09-comic.png"
   $negMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 83; kind = "partial"; text = "We need to message Comic Book Guy and tell him" }
@@ -318,6 +330,22 @@ try {
     if (-not $settled) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "Popp transfer finished before the title change" ([bool]$settled) $(if ($settled) { $settled } else { "drive still running" })
+  $muteMock = @(Read-Lines $mockLog).Count
+  $muteMark = @(Read-Lines $deskLog).Count
+  Send-Probe @{ id = 85; kind = "partial"; text = "mute yourself" }
+  $muteUi = $null
+  $muteGrok = $null
+  $muteDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $muteDeadline -and (-not $muteUi -or -not $muteGrok)) {
+    if (-not $muteUi) {
+      $muteUi = @(Read-Lines $deskLog) | Select-Object -Skip $muteMark | Where-Object { $_ -match "mute button muted" } | Select-Object -First 1
+    }
+    if (-not $muteGrok) {
+      $muteGrok = @(Read-Lines $mockLog) | Select-Object -Skip $muteMock | Where-Object { $_ -match " MUTE$" } | Select-Object -First 1
+    }
+    if (-not $muteUi -or -not $muteGrok) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "spoken mute hits popp and grok" ([bool]($muteUi -and $muteGrok)) "ui=$muteUi grok=$muteGrok"
   $titleMark = @(Read-Lines $deskLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "chat-title"), "Homer")
   $titleLine = $null

@@ -18,7 +18,7 @@ export class UiaHost {
     const child = spawn(
       "powershell.exe",
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", this.scriptPath()],
-      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, POPP_PID: String(process.pid) } },
     );
     this.child = child;
     child.stdout.setEncoding("utf8");

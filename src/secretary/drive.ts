@@ -78,6 +78,23 @@ export function withoutSidebar(actions: SecretaryAction[], deepLink: boolean): S
   return actions.filter((action) => action.type !== "select-sidebar");
 }
 
+export interface DeepLinkOpen {
+  ok: boolean;
+  started: boolean;
+}
+
+/**
+ * The chat link is opened whenever the bot has one, including while the probe is active.
+ * The sidebar click is dropped only after that open succeeds. Start voice chat is dropped
+ * when summon already pressed Call.
+ */
+export function planTransferDrive(actions: SecretaryAction[], opened: DeepLinkOpen | null): SecretaryAction[] {
+  if (!opened?.ok) return actions;
+  const next = withoutSidebar(actions, true);
+  if (!opened.started) return next;
+  return next.filter((action) => action.type !== "start-voice-chat");
+}
+
 /** Offscreen sidebar buttons still have Invoke. Scroll them into view when the pattern exists. */
 export function offscreenSidebarPlan(offscreen: boolean, canScroll: boolean): "invoke" | "scroll-then-invoke" {
   if (offscreen && canScroll) return "scroll-then-invoke";

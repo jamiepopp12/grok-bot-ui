@@ -692,7 +692,7 @@ function lastJson(raw: string): Record<string, unknown> | null {
 
 function runCapture(bin: string, args: string[], timeoutMs: number): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { windowsHide: true });
+    const child = spawn(bin, args, { windowsHide: true, env: { ...process.env, POPP_PID: String(process.pid) } });
     let out = "";
     const timer = setTimeout(() => child.kill(), timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => {

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createSecretary, reduceSecretary } from "../src/secretary/machine";
 import { funnyFromLine, needsFunnyJudgment } from "../src/secretary/funny";
@@ -5,7 +6,7 @@ import { callSessionLevel, CALL_VOLUME_MAX } from "../src/secretary/call-volume"
 import { initialMotion, motionMode, stepMotion } from "../src/renderer/avatar-motion";
 import { MIC_BAR_COUNT, micBarHeights } from "../src/secretary/mic-wave";
 import { loopSwapDelay, mouthOpenness } from "../src/secretary/mouth";
-import { nextMute, selfMuteCommand } from "../src/secretary/mute";
+import { muteTogglePlan, nextMute, selfMuteCommand } from "../src/secretary/mute";
 import { liveBotFromLabels, transferredAvatar } from "../src/secretary/avatar";
 import { classifyIntent, hasClearTransferPhrase } from "../src/secretary/intent";
 
@@ -58,7 +59,25 @@ describe("avatar frame, motion, and the hang-up race", () => {
     expect(callSessionLevel(1.4)).toBe(CALL_VOLUME_MAX);
     expect(selfMuteCommand("mute yourself")).toBe("mute");
     expect(selfMuteCommand("please unmute yourself")).toBe("unmute");
+    expect(selfMuteCommand("hey mute yourself now")).toBe("mute");
     expect(selfMuteCommand("message Comic Book Guy and tell him")).toBeNull();
+    expect(selfMuteCommand("please mute the music")).toBeNull();
+    expect(muteTogglePlan("off", true)).toBe("toggle");
+    expect(muteTogglePlan("on", true)).toBe("already");
+    expect(muteTogglePlan("on", false)).toBe("toggle");
+    expect(muteTogglePlan("off", false)).toBe("already");
+    const secretary = readFileSync(new URL("../src/renderer/useSecretary.ts", import.meta.url), "utf8");
+    const partial = secretary.slice(secretary.indexOf("const onPartial"), secretary.indexOf("const onSegment"));
+    const segment = secretary.slice(secretary.indexOf("const onSegment"), secretary.indexOf("const runIntent"));
+    const held = secretary.slice(secretary.indexOf("const runIntent"), secretary.indexOf("flushHeld.current = (lines)"));
+    const probe = secretary.slice(secretary.indexOf("bridge.onTransferProbe"), secretary.indexOf("stopProbe()"));
+    for (const block of [partial, segment, held, probe]) {
+      const muteAt = block.indexOf("selfMuteCommand");
+      const modelAt = block.indexOf("classifyIntent");
+      expect(muteAt).toBeGreaterThan(-1);
+      if (modelAt >= 0) expect(muteAt).toBeLessThan(modelAt);
+    }
+    expect(secretary).toContain("void bridge.muteGrok(next)");
     expect(nextMute(false, "mute")).toBe(true);
     expect(nextMute(true, "toggle")).toBe(false);
     let open = 0;

@@ -25,20 +25,86 @@ export function matchSignal(text: string, list: readonly string[]): string | nul
   return null;
 }
 
+export function exactListed(text: string, list: readonly string[]): boolean {
+  const label = norm(text);
+  if (!label) return false;
+  return list.some((item) => norm(item) === label);
+}
+
+/** "Return to the voice chat" or that phrase plus the bot name. A sentence that only mentions it does not count. */
+export function isReturnPrefix(text: string): boolean {
+  const label = norm(text);
+  return label === "return to the voice chat" || label.startsWith("return to the voice chat ");
+}
+
+export interface UiaControl {
+  controlType: string;
+  name: string;
+  inTranscript?: boolean;
+}
+
+function controlKind(controlType: string): "button" | "hyperlink" | "other" {
+  const type = controlType.trim().toLowerCase();
+  if (type === "button" || type.endsWith(".button")) return "button";
+  if (type === "hyperlink" || type.endsWith(".hyperlink")) return "hyperlink";
+  return "other";
+}
+
+/**
+ * A live call control is a Button, or a Hyperlink whose name is the return-to-call prefix.
+ * Text inside the Conversation transcript is never a control, even when it quotes one.
+ */
+export function acceptedCallControl(input: UiaControl): "hangup" | "return" | "start" | "live" | null {
+  if (input.inTranscript) return null;
+  const kind = controlKind(input.controlType);
+  if (kind === "other") return null;
+  if (kind === "button" && exactListed(input.name, HANGUP_BUTTONS)) return "hangup";
+  if (isReturnPrefix(input.name)) return "return";
+  if (kind === "button" && exactListed(input.name, START_BUTTONS)) return "start";
+  if (kind === "button" && exactListed(input.name, LIVE_SIGNALS)) return "live";
+  return null;
+}
+
+/** Snapshot fields from real controls. A live phrase in the transcript does not fill hangupName. */
+export function snapshotFromControls(controls: UiaControl[]): {
+  call: CallVerdict;
+  startName: string;
+  hangupName: string;
+  signals: string[];
+} {
+  let startName = "";
+  let hangupName = "";
+  const signals: string[] = [];
+  for (const control of controls) {
+    const hit = acceptedCallControl(control);
+    if (!hit) continue;
+    if (hit === "start") {
+      if (!startName) startName = control.name;
+      continue;
+    }
+    if ((hit === "hangup" || hit === "return") && !hangupName) hangupName = control.name;
+    if (!signals.includes(control.name)) signals.push(control.name);
+  }
+  let call: CallVerdict = "unknown";
+  if (hangupName || signals.length > 0) call = "live";
+  else if (startName) call = "idle";
+  return { call, startName, hangupName, signals };
+}
+
 export function isLiveSignal(text: string): boolean {
   return matchSignal(text, LIVE_SIGNALS) !== null;
 }
 
 export function isHangupControl(text: string): boolean {
-  return matchSignal(text, HANGUP_BUTTONS) !== null;
+  return exactListed(text, HANGUP_BUTTONS);
 }
 
 export function isStartControl(text: string): boolean {
-  return matchSignal(text, START_BUTTONS) !== null;
+  return exactListed(text, START_BUTTONS);
 }
 
 export function isReturnToCall(text: string): boolean {
-  return matchSignal(text, RETURN_TO_CALL) !== null;
+  return isReturnPrefix(text);
 }
 
 export function hangupPlan(labels: string[]): "hangup" | "return-then-hangup" | "absent" {

@@ -9,7 +9,7 @@ import { classifyIntent, hangupDecisionMs, intentLog, localIntent, unresolvedTra
 import { muteSessionLevel } from "../core/window-chrome";
 import { nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
 import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
-import { withoutSidebar } from "../secretary/drive";
+import { planTransferDrive } from "../secretary/drive";
 import { listeningStaysActive, markTransferUi, partialDuringTransfer, partialShouldTranscribe, splitTransferDrive } from "../secretary/race";
 import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
 import type { Settings } from "../core/types";
@@ -109,12 +109,14 @@ export function useSecretary(settings: Settings): {
         try {
           const target = BOTS.find((item) => item.id === stateRef.current.botId);
           const deepLink = Boolean(target?.chatUrl);
-          if (batch.some((action) => action.type === "start-voice-chat") && !probeSeen.current && deepLink && target) {
-            const opened = await bridge.summonBot(target.chatUrl);
-            bridge.deskLog(`transfer chat ${opened.started ? "started" : opened.message || "not-started"}`);
+          let opened: { ok: boolean; started: boolean } | null = null;
+          if (batch.some((action) => action.type === "start-voice-chat") && deepLink && target) {
+            const result = await bridge.summonBot(target.chatUrl);
+            opened = { ok: result.ok, started: result.started };
+            bridge.deskLog(`transfer chat ${opened.started ? "started" : result.message || "not-started"}`);
             await new Promise((resolve) => setTimeout(resolve, 500));
           }
-          const report = await bridge.secretaryDrive(withoutSidebar(batch, deepLink));
+          const report = await bridge.secretaryDrive(planTransferDrive(batch, opened));
           if (!report.ok) {
             const error = report.error ?? "failed";
             bridge.deskLog(`transfer error ${error}`);
@@ -141,7 +143,10 @@ export function useSecretary(settings: Settings): {
   const applyRef = useRef(apply);
   applyRef.current = apply;
   const pressMute = (press: MutePress) => {
-    setMuted((current) => nextMute(current, press));
+    const next = nextMute(mutedRef.current, press);
+    mutedRef.current = next;
+    setMuted(next);
+    void bridge.muteGrok(next);
   };
   const pressMuteRef = useRef(pressMute);
   pressMuteRef.current = pressMute;
@@ -157,7 +162,6 @@ export function useSecretary(settings: Settings): {
       return;
     }
     const level = muteSessionLevel(muted, settingsRef.current.callVolume ?? 1);
-    void bridge.muteGrok(muted);
     void bridge.applyCallVolume(level);
     bridge.deskLog(`mute button ${muted ? "muted" : "open"} session=${level}`);
   }, [bridge, muted]);

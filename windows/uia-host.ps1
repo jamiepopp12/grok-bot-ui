@@ -89,6 +89,27 @@ namespace SecretaryHost
         public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
         [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT point);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+        public static bool OwnedBy(IntPtr owner, int x, int y)
+        {
+            if (owner == IntPtr.Zero) return false;
+            POINT point = new POINT();
+            point.X = x;
+            point.Y = y;
+            IntPtr under = WindowFromPoint(point);
+            if (under == IntPtr.Zero) return false;
+            uint ownerPid;
+            uint underPid;
+            GetWindowThreadProcessId(owner, out ownerPid);
+            GetWindowThreadProcessId(under, out underPid);
+            return ownerPid != 0 && ownerPid == underPid;
+        }
+
+        [DllImport("user32.dll")]
         public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
         [DllImport("user32.dll")]
@@ -487,15 +508,33 @@ namespace SecretaryHost
 
         public static IntPtr FindPopp()
         {
+            int wanted = 0;
+            string raw = Environment.GetEnvironmentVariable("POPP_PID");
+            if (!string.IsNullOrEmpty(raw)) int.TryParse(raw, out wanted);
+            if (wanted <= 0) return IntPtr.Zero;
             IntPtr found = IntPtr.Zero;
+            int bestArea = -1;
             Native.EnumWindows((hwnd, lparam) =>
             {
+                uint pid;
+                Native.GetWindowThreadProcessId(hwnd, out pid);
+                if ((int)pid != wanted) return true;
+                if (!Native.IsWindowVisible(hwnd) && !Native.IsIconic(hwnd)) return true;
                 StringBuilder title = new StringBuilder(512);
                 Native.GetWindowText(hwnd, title, title.Capacity);
-                string text = title.ToString();
-                if (text.IndexOf("Popp Bot", StringComparison.OrdinalIgnoreCase) < 0) return true;
-                found = hwnd;
-                return false;
+                if (title.Length == 0) return true;
+                Native.RECT rect;
+                int area = 0;
+                if (Native.GetWindowRect(hwnd, out rect))
+                {
+                    area = Math.Max(0, rect.Right - rect.Left) * Math.Max(0, rect.Bottom - rect.Top);
+                }
+                if (found == IntPtr.Zero || area > bestArea)
+                {
+                    found = hwnd;
+                    bestArea = area;
+                }
+                return true;
             }, IntPtr.Zero);
             return found;
         }
@@ -518,8 +557,10 @@ namespace SecretaryHost
             return true;
         }
 
-        public static bool CallFallbackClick()
+        public static bool TryStartPoint(out int x, out int y)
         {
+            x = 0;
+            y = 0;
             IntPtr hwnd = FindGrok();
             if (hwnd == IntPtr.Zero) return false;
             Native.RECT rect;
@@ -530,11 +571,14 @@ namespace SecretaryHost
             if (!Native.ClientToScreen(hwnd, ref point)) return false;
             uint dpi = Native.GetDpiForWindow(hwnd);
             if (dpi == 0) dpi = 120;
-            int x = point.X - (int)Math.Round(333.0 * dpi / 120.0);
-            int y = point.Y - (int)Math.Round(48.0 * dpi / 120.0);
-            Native.Click(x, y);
-            CoverPopp();
+            x = point.X - (int)Math.Round(333.0 * dpi / 120.0);
+            y = point.Y - (int)Math.Round(48.0 * dpi / 120.0);
             return true;
+        }
+
+        public static bool CallFallbackClick()
+        {
+            return false;
         }
     }
 }
@@ -558,6 +602,7 @@ if (Test-Path $signalFile) {
   if ($loaded.returnToCall) { $script:ReturnToCall = @($loaded.returnToCall) }
   if ($loaded.start) { $script:StartButtons = @($loaded.start) }
 }
+$script:StartButtons = @($script:StartButtons | Where-Object { $_ -and $_ -ne "Voice chat" -and $_ -ne "Call" })
 
 Add-Type -TypeDefinition @'
 using System;
@@ -687,16 +732,45 @@ function Test-Listed([string]$text, $list) {
   return $false
 }
 
+function Test-ExactName([string]$name, $list) {
+  if (-not $name) { return $false }
+  $label = $name.Trim().ToLowerInvariant()
+  foreach ($item in @($list)) {
+    $want = ([string]$item).Trim().ToLowerInvariant()
+    if ($want -and $label -eq $want) { return $true }
+  }
+  return $false
+}
+
+function Test-ReturnName([string]$name) {
+  if (-not $name) { return $false }
+  $label = $name.Trim().ToLowerInvariant()
+  return ($label -eq "return to the voice chat") -or $label.StartsWith("return to the voice chat ")
+}
+
+function Test-InTranscript($element) {
+  $cursor = $element
+  $guard = 0
+  while ($cursor -and $guard -lt 24) {
+    $name = ""
+    try { $name = [string]$cursor.Current.Name } catch { $name = "" }
+    if ($name.Trim().Equals("Conversation transcript", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    try { $cursor = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cursor) } catch { break }
+    $guard++
+  }
+  return $false
+}
+
 function Test-Button($element) {
   try { return [string]$element.Current.ControlType.ProgrammaticName -eq "ControlType.Button" } catch { return $false }
 }
 
 function Test-HangupName([string]$name) {
-  return Test-Listed $name $script:HangupButtons
+  return Test-ExactName $name $script:HangupButtons
 }
 
 function Test-StartName([string]$name) {
-  return Test-Listed $name $script:StartButtons
+  return Test-ExactName $name $script:StartButtons
 }
 
 function Get-ControlTexts($element) {
@@ -762,10 +836,22 @@ function Invoke-Allowed($element) {
     $script:LastMethod = "uia-invoke"
     return $true
   }
+  $legacy = $null
+  $hasLegacy = $false
+  try { $hasLegacy = $element.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$legacy) } catch { $hasLegacy = $false }
+  if ($hasLegacy -and $legacy) {
+    try {
+      $legacy.DoDefaultAction()
+      $script:LastMethod = "uia-default"
+      return $true
+    } catch {}
+  }
   $rect = $element.Current.BoundingRectangle
   if ($rect.Width -lt 2 -or $rect.Height -lt 2) { return $false }
   $x = [int]($rect.X + ($rect.Width / 2))
   $y = [int]($rect.Y + ($rect.Height / 2))
+  $owner = [SecretaryHost.Window]::FindGrok()
+  if (-not [SecretaryHost.Native]::OwnedBy($owner, $x, $y)) { return $false }
   [SecretaryHost.Native]::Click($x, $y)
   [void][SecretaryHost.Window]::MaximizeForTransfer()
   $script:LastMethod = "uia-rect-click"
@@ -792,41 +878,57 @@ function Get-Snapshot($id) {
     } catch {}
     if (-not $connecting) { $connecting = Test-Connecting $window }
     foreach ($element in @(Get-WindowElements $window)) {
-      foreach ($text in @(Get-ControlTexts $element)) {
-        if ($candidates.Count -lt 16 -and $text.Length -le 80 -and -not ($candidates -contains $text)) { $candidates += $text }
-        if ((Test-Listed $text $script:LiveSignals) -and -not ($signals -contains $text)) { $signals += $text }
-        if ((Test-StartName $text) -and -not $startName) { $startName = "Start voice chat" }
-        if ((Test-HangupName $text) -and -not $hangupName) { $hangupName = $text }
-        if ($text.Trim().ToLowerInvariant().StartsWith("return to the voice chat") -and -not $hangupName) { $hangupName = $text }
-      }
+      if (Test-InTranscript $element) { continue }
+      $type = ""
+      try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { continue }
+      $button = $type -eq "ControlType.Button"
+      $link = $type -eq "ControlType.Hyperlink"
+      if (-not $button -and -not $link) { continue }
+      $text = ""
+      try { $text = [string]$element.Current.Name } catch { continue }
+      if (-not $text) { continue }
+      $isReturn = Test-ReturnName $text
+      if (-not $button -and -not $isReturn) { continue }
+      if ($candidates.Count -lt 16 -and $text.Length -le 80 -and -not ($candidates -contains $text)) { $candidates += $text }
+      $isLive = $button -and (Test-ExactName $text $script:LiveSignals)
+      if (($isLive -or $isReturn) -and -not ($signals -contains $text)) { $signals += $text }
+      if ($button -and (Test-StartName $text) -and -not $startName) { $startName = "Start voice chat" }
+      if ($button -and (Test-HangupName $text) -and -not $hangupName) { $hangupName = $text }
+      if ($isReturn -and -not $hangupName) { $hangupName = $text }
     }
   }
   $call = "unknown"
   if ($signals.Count -gt 0 -or $hangupName) { $call = "live" }
   elseif ($connecting) { $call = "connecting" }
   elseif ($startName) { $call = "idle" }
-  if (-not $hangupName -and $signals.Count -gt 0) { $hangupName = [string]$signals[0] }
   return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName; windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles) }
 }
 
-function Find-AcrossGrok([scriptblock]$match, [switch]$buttonsOnly) {
+function Find-AcrossGrok([scriptblock]$match, [switch]$buttonsOnly, [switch]$allowLink) {
   foreach ($window in @(Get-GrokWindows)) {
     foreach ($element in @(Get-WindowElements $window)) {
-      if ($buttonsOnly -and -not (Test-Button $element)) { continue }
-      foreach ($text in @(Get-ControlTexts $element)) {
-        if (& $match $text) { return @{ element = $element; text = $text } }
-      }
+      if (Test-InTranscript $element) { continue }
+      $type = ""
+      try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { continue }
+      $button = $type -eq "ControlType.Button"
+      $link = $type -eq "ControlType.Hyperlink"
+      if ($buttonsOnly -and -not $button -and -not ($allowLink -and $link)) { continue }
+      if (-not $buttonsOnly -and -not $button -and -not $link) { continue }
+      $text = ""
+      try { $text = [string]$element.Current.Name } catch { continue }
+      if (-not $text) { continue }
+      if (& $match $text) { return @{ element = $element; text = $text } }
     }
   }
   return $null
 }
 
 function Find-HangupLive {
-  return Find-AcrossGrok { param($text) Test-HangupName $text }
+  return Find-AcrossGrok { param($text) Test-HangupName $text } -buttonsOnly
 }
 
 function Find-ReturnLive {
-  return Find-AcrossGrok { param($text) $text.Trim().ToLowerInvariant().StartsWith("return to the voice chat") }
+  return Find-AcrossGrok { param($text) Test-ReturnName $text } -buttonsOnly -allowLink
 }
 
 function Wait-CallEnded {
@@ -868,6 +970,26 @@ function Wait-GrokWebTree {
   return $false
 }
 
+function Invoke-VerifiedStartPoint {
+  $x = 0
+  $y = 0
+  if (-not [SecretaryHost.Window]::TryStartPoint([ref]$x, [ref]$y)) { return $false }
+  $point = New-Object System.Windows.Point([double]$x, [double]$y)
+  $element = $null
+  try { $element = [System.Windows.Automation.AutomationElement]::FromPoint($point) } catch { return $false }
+  if (-not $element) { return $false }
+  if (Test-InTranscript $element) { return $false }
+  $type = ""
+  try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { return $false }
+  if ($type -ne "ControlType.Button") { return $false }
+  $label = ""
+  try { $label = [string]$element.Current.Name } catch { return $false }
+  if (-not (Test-StartName $label)) { return $false }
+  $owner = [SecretaryHost.Window]::FindGrok()
+  if (-not [SecretaryHost.Native]::OwnedBy($owner, $x, $y)) { return $false }
+  return Invoke-Allowed $element
+}
+
 function Invoke-Click($id, $target, $queries) {
   if ($target -eq "hang-up") {
     $hwnd = [SecretaryHost.Window]::FindGrok()
@@ -888,12 +1010,12 @@ function Invoke-Click($id, $target, $queries) {
       if (Test-StartName $label) { $chosen = $element; break }
     }
     if (-not $chosen) {
-      $hit = Find-AcrossGrok { param($text) Test-StartName $text }
+      $hit = Find-AcrossGrok { param($text) Test-StartName $text } -buttonsOnly
       if ($hit) { $chosen = $hit.element }
     }
     if (-not $chosen) {
-      if ([SecretaryHost.Window]::CallFallbackClick()) {
-        return @{ id = $id; ok = $true; name = "Start voice chat"; method = "maximized-coord-fallback" }
+      if (Invoke-VerifiedStartPoint) {
+        return @{ id = $id; ok = $true; name = "Start voice chat"; method = "verified-point" }
       }
       return @{ id = $id; ok = $false; error = "start-not-available"; name = "" }
     }
