@@ -869,7 +869,10 @@ function Wait-GrokWebTree {
 }
 
 function Invoke-Click($id, $target, $queries) {
-  if ($target -eq "hang-up" -or $target -eq "sidebar" -or $target -eq "start-voice-chat") {
+  if ($target -eq "hang-up") {
+    $hwnd = [SecretaryHost.Window]::FindGrok()
+    if ($hwnd -ne [IntPtr]::Zero -and [SecretaryHost.Native]::IsIconic($hwnd)) { [void](Wait-GrokWebTree) }
+  } elseif ($target -eq "sidebar" -or $target -eq "start-voice-chat") {
     [void](Wait-GrokWebTree)
   }
   $windows = @(Get-GrokWindows)
@@ -899,17 +902,22 @@ function Invoke-Click($id, $target, $queries) {
     if (-not $back) { return @{ id = $id; ok = $false; error = "return-absent"; name = "" } }
     $chosen = $back.element
   } elseif ($target -eq "hang-up") {
-    $chosenHit = Find-HangupLive
-    if (-not $chosenHit) {
+    foreach ($element in $buttons) {
+      $label = Get-ButtonName $element
+      if (Test-HangupName $label) { $chosen = $element; break }
+    }
+    if (-not $chosen) {
       $back = Find-ReturnLive
       if ($back) {
         [void](Invoke-Allowed $back.element)
         Start-Sleep -Milliseconds 400
-        $chosenHit = Find-HangupLive
+        foreach ($element in @(Get-Buttons (Get-GrokRoot))) {
+          $label = Get-ButtonName $element
+          if (Test-HangupName $label) { $chosen = $element; break }
+        }
       }
     }
-    if (-not $chosenHit) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
-    $chosen = $chosenHit.element
+    if (-not $chosen) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" }
   } elseif ($target -eq "sidebar") {
     $chosen = Find-Sidebar $buttons $queries
     if (-not $chosen) { return @{ id = $id; ok = $false; error = "sidebar-miss"; name = "" } }

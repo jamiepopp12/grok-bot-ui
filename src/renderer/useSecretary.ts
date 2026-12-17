@@ -362,11 +362,6 @@ export function useSecretary(settings: Settings): {
       noteSpeech();
       if (text) setHeardLine(text);
       bridge.deskLog(`partial-live ${phase} ${text}`.slice(0, 180));
-      const missedProbe = unresolvedTransfer(text);
-      if (missedProbe) {
-        setNote(missedProbe);
-        bridge.deskLog("transfer error not-on-roster");
-      }
       const mute = selfMuteCommand(text);
       if (mute) {
         pressMuteRef.current(mute);
@@ -375,13 +370,21 @@ export function useSecretary(settings: Settings): {
       if (policy === "drop" || mutedRef.current) return;
       if (shouldHoldCommand(phase) && text) {
         heldLines.current.push(text);
+        const missedHeld = unresolvedTransfer(text);
+        if (missedHeld) {
+          setNote(missedHeld);
+          bridge.deskLog("transfer error not-on-roster");
+        }
         bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
         return;
       }
       if (!text || (fastFiredRef.current && text === lastIntentTextRef.current) || policy !== "classify") return;
       const intent = localIntent(text);
       const missed = unresolvedTransfer(text);
-      if (missed) setNote(missed);
+      if (missed) {
+        setNote(missed);
+        bridge.deskLog("transfer error not-on-roster");
+      }
       if (intent.type === "none") return;
       fastFiredRef.current = true;
       lastIntentTextRef.current = text;

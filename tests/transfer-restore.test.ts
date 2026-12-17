@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { promoteUnknownCall } from "../src/secretary/call-signals";
+import { hangupPlan } from "../src/secretary/call-signals";
 import { driveCall, offscreenSidebarPlan, withoutSidebar, type UiaPort } from "../src/secretary/drive";
 import { grokNeedsMaximize, HANDOFF_MS, maximizedCallPoint, POPP_ZORDER_FLAGS, poppCoverLeavesControl } from "../src/secretary/grok-window";
 import { localIntent } from "../src/secretary/intent";
@@ -75,7 +76,7 @@ describe("transfer restore", () => {
       async wait() { return; },
       async ensureGrokReady() { ready += 1; return { ok: true }; },
     });
-    expect(ready).toBe(2);
+    expect(ready).toBe(1);
     expect(recovered.ok).toBe(true);
     expect(recovered.clicks).toContain("hang-up-absent");
     expect(recovered.clicks).toContain("hang-up");
@@ -94,36 +95,15 @@ describe("transfer restore", () => {
     expect(stuck.clicks).not.toContain("start-voice-chat");
   });
 
-  it("returns to the live call, hangs up, and will not open the next chat while that call is up", async () => {
-    const state = reduceSecretary(calling(), { type: "intent", intent: localIntent("transfer me to Homer") }, 1_000);
-    const seen: string[] = [];
-    let phase: "return" | "hangup" | "clear" = "return";
-    const report = await driveCall(state.actions, {
-      async focus() { return { ok: true }; },
-      async snapshot() {
-        if (phase === "return") return { startName: "", hangupName: "Return to the voice chat with PoppBot" };
-        if (phase === "hangup") return { startName: "", hangupName: "Hang up" };
-        return { startName: "Start voice chat", hangupName: "" };
-      },
-      async clickReturn() {
-        seen.push("return");
-        phase = "hangup";
-        return { ok: true, name: "Return to the voice chat with PoppBot" };
-      },
-      async clickHangup() {
-        seen.push("hang-up");
-        phase = "clear";
-        return { ok: true, name: "Hang up" };
-      },
-      async clickSidebar() { seen.push("sidebar"); return { ok: false }; },
-      async clickStart() { seen.push("start"); return { ok: true, name: "Start voice chat" }; },
-      async wait() { return; },
-      async ensureGrokReady() { return { ok: true }; },
-    }, null, () => 0, { skipSidebar: true });
-    expect(report.ok).toBe(true);
-    expect(seen.indexOf("return")).toBeLessThan(seen.indexOf("hang-up"));
-    expect(seen.indexOf("hang-up")).toBeLessThan(seen.indexOf("start"));
-    expect(report.error).not.toBe("call-still-live");
+  it("hangs up immediately when that button is mounted, and returns to the call only when it is not", () => {
+    expect(hangupPlan(["Hang up", "Mute"])).toBe("hangup");
+    expect(hangupPlan(["Return to the voice chat with PoppBot"])).toBe("return-then-hangup");
+    const host = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
+    const hangup = host.slice(host.indexOf('elseif ($target -eq "hang-up")'));
+    expect(hangup.indexOf("Test-HangupName")).toBeLessThan(hangup.indexOf("Find-ReturnLive"));
+    const probe = readFileSync(new URL("../src/renderer/useSecretary.ts", import.meta.url), "utf8");
+    const handler = probe.slice(probe.indexOf("onTransferProbe"));
+    expect(handler).toContain('bridge.deskLog("transfer error not-on-roster")');
   });
 
   it("does not click the sidebar when the bot already has a chat link", async () => {

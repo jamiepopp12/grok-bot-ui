@@ -109,15 +109,6 @@ export async function driveCall(
         continue;
       }
       if (action.type === "hang-up") {
-        if (port.ensureGrokReady) await port.ensureGrokReady();
-        const seen = await port.snapshot();
-        if (port.clickReturn && isReturnToCall(seen.hangupName) && !isHangupButton(seen.hangupName)) {
-          const back = await port.clickReturn();
-          if (back.ok) {
-            clicks.push("return-to-call");
-            await port.wait(400);
-          }
-        }
         let hit = await port.clickHangup();
         if (hit.error === "call-still-live") return { ok: false, clicks, error: "call-still-live" };
         if (!hit.ok) {
