@@ -20,7 +20,6 @@ import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
 import { ScanDialog } from "./ScanDialog";
 import { StatusPill } from "./StatusPill";
-import { mouthOpenness } from "../../secretary/mouth";
 import { MIC_BAR_COUNT, micBarHeights } from "../../secretary/mic-wave";
 import { initialMotion, motionMode, stepMotion, type MotionState } from "../avatar-motion";
 import { funnyFromLine } from "../../secretary/funny";
@@ -84,6 +83,7 @@ export function SecretaryOverlay({
     ? resolveClipById(library.manifest, picked, library.urls)
     : resolveClip(library.manifest, bodyEmote(face), library.urls);
   const popbotClip = reaction ? { ...popbotClipRaw, loop: false } : popbotClipRaw;
+  const sleepClip = { ...resolveClip(library.manifest, "sleep", library.urls), loop: true };
   const avatar = transferredAvatar(desk.state.botId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   const portrait = avatar.src;
   const resting = asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
@@ -91,11 +91,8 @@ export function SecretaryOverlay({
   const [connectingForSec, setConnectingForSec] = useState(0);
   const connectStart = useRef(0);
   const ringRef = useRef<HTMLDivElement>(null);
-  const mouthRef = useRef<SVGEllipseElement>(null);
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
-  const mouthOpen = useRef(0);
   const motionRef = useRef<MotionState>(initialMotion(1100, 700, 480, 640));
-  const [motion, setMotion] = useState(motionRef.current);
   const saver = false;
   const smoothed = useRef(0);
   const funnyUntil = useRef(0);
@@ -173,10 +170,9 @@ export function SecretaryOverlay({
 
   useEffect(() => {
     let frame = 0;
-    let painted = 0;
     const tick = (now: number) => {
       const funny = Date.now() < funnyUntil.current || demo === "laugh";
-      const mode = demo === "walk" ? "walk" : demo === "settle" || demo === "listen" || demo === "talk" || demo === "mute" ? "settle" : demo === "sleep" ? "yawn" : demo === "wake" ? "hop" : demo === "transfer" ? "slide" : motionMode({
+      const mode = demo === "settle" || demo === "listen" || demo === "talk" || demo === "mute" || demo === "walk" ? "settle" : demo === "sleep" ? "yawn" : demo === "wake" ? "hop" : demo === "transfer" ? "slide" : motionMode({
         roam: settings.roamAvatar,
         pinned: settings.roamPinned,
         saver,
@@ -199,6 +195,8 @@ export function SecretaryOverlay({
       const fittedH = Math.round(Math.min(height * 0.86, width * 0.72, 760));
       const fittedW = Math.round(fittedH * (240 / 320));
       motionRef.current = stepMotion(current, now, width, height, fittedW, fittedH);
+      const jamieTalking = (desk.micLive || demo === "listen") && !(desk.muted || demo === "mute");
+      const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : Math.max(desk.levelRef.current, 0.2)) : 0;
       const node = ringRef.current;
       if (node) {
         node.style.width = `${fittedW}px`;
@@ -206,29 +204,13 @@ export function SecretaryOverlay({
         node.style.left = `${motionRef.current.x}px`;
         node.style.top = `${motionRef.current.y}px`;
         node.style.transform = "none";
-        const talkingNow = desk.callTalking || demo === "talk";
-        const level = talkingNow ? (demo === "talk" ? 0.78 : Math.max(0.2, desk.callLevelRef.current)) : 0;
-        mouthOpen.current = mouthOpenness(level, mouthOpen.current);
-        const lips = mouthRef.current;
-        if (lips) {
-          const open = mouthOpen.current;
-          lips.setAttribute("ry", (1.8 + open * 3.6).toFixed(2));
-          lips.setAttribute("rx", (7.2 + open * 2.4).toFixed(2));
-          lips.parentElement?.setAttribute("data-open", open > 0.12 ? "true" : "false");
-        }
-        const jamieTalking = (desk.micLive || demo === "listen") && !(desk.muted || demo === "mute");
-        const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : desk.levelRef.current) : 0;
-        const heights = micBarHeights(micLevel, now, jamieTalking);
-        heights.forEach((height, index) => {
-          const bar = barRefs.current[index];
-          if (bar) bar.style.height = `${height.toFixed(1)}px`;
-        });
         node.dataset.motion = motionRef.current.mode;
       }
-      if (now - painted > 240) {
-        painted = now;
-        setMotion({ ...motionRef.current });
-      }
+      const heights = micBarHeights(micLevel, now, jamieTalking);
+      heights.forEach((height, index) => {
+        const bar = barRefs.current[index];
+        if (bar) bar.style.height = `${height.toFixed(1)}px`;
+      });
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -420,6 +402,7 @@ export function SecretaryOverlay({
       data-doze={asleep ? "asleep" : "awake"}
       data-avatar={desk.state.botId}
       data-roam={settings.roamAvatar && !settings.roamPinned && !saver ? "on" : "off"}
+      data-sleep={desk.state.botId === POPP_BOT_ID && demo !== "other" && (desk.muted || demo === "mute") ? "side" : "off"}
       onPointerDown={() => {
         activityRef.current = Date.now();
         if (!asleepRef.current) return;
@@ -455,7 +438,13 @@ export function SecretaryOverlay({
           <Emblem className="popp-portrait-mark" />
           <p className="popbot-word">{APP_VISIBLE_NAME}</p>
         </div>
-        <div className="popbot-mic-control" data-testid="mic-wave" data-talking={desk.micLive || demo === "listen" ? "true" : "false"} data-muted={desk.muted || demo === "mute" ? "true" : "false"}>
+        <div
+          className="popbot-mic-control"
+          data-testid="mic-wave"
+          data-talking={desk.micLive || demo === "listen" ? "true" : "false"}
+          data-muted={desk.muted || demo === "mute" ? "true" : "false"}
+          onPointerDown={() => void bridge.setPointerPassthrough(false)}
+        >
           <span className="mic-bars" aria-hidden="true">
             {Array.from({ length: MIC_BAR_COUNT }, (_, index) => (
               <span
@@ -470,12 +459,13 @@ export function SecretaryOverlay({
             type="button"
             className={`popbot-mute${desk.muted || demo === "mute" ? " is-muted" : ""}`}
             data-testid="mute"
+            data-state={desk.muted || demo === "mute" ? "muted" : "open"}
             aria-pressed={desk.muted || demo === "mute"}
             aria-label={desk.muted || demo === "mute" ? "Unmute" : "Mute"}
-            title="Mute"
+            title={desk.muted || demo === "mute" ? "Unmute" : "Mute"}
             onClick={() => desk.pressMute("toggle")}
           >
-            {desk.muted || demo === "mute" ? "Muted" : "Mute"}
+            {desk.muted || demo === "mute" ? <MutedMicIcon /> : <OpenMicIcon />}
           </button>
         </div>
         <div className="popbot-window-controls">
@@ -492,52 +482,45 @@ export function SecretaryOverlay({
       </header>
       {desk.note ? <p className="popbot-error-pill" data-testid="transfer-error">{desk.note}</p> : null}
       <section className="popbot-stage" onClick={closeMenus}>
-        <div
-          className="popbot-avatar-wrap"
-          ref={ringRef}
-          data-listening={desk.micLive || demo === "listen" ? "true" : "false"}
-          data-talking={desk.callTalking || demo === "talk" ? "true" : "false"}
-          data-presence={presence.id}
-          data-motion={motion.mode}
-          data-frame={desk.state.botId === POPP_BOT_ID && demo !== "other" ? "none" : "gold"}
-          data-testid={desk.state.botId === POPP_BOT_ID && demo !== "other" ? "avatar-popp" : "avatar-other"}
-          style={{ left: motion.x, top: motion.y }}
-          onPointerEnter={() => void bridge.setPointerPassthrough(false)}
-          onPointerLeave={() => void bridge.setPointerPassthrough(settings.roamAvatar && !settings.roamPinned)}
-        >
-          <svg className="popbot-mouth" data-testid="mouth" viewBox="0 0 240 320" aria-hidden="true">
-            <ellipse ref={mouthRef} data-lips="true" cx="112" cy="85" rx="9" ry="2.2" fill="#041018" stroke="#7ef6ff" strokeWidth="1.6" />
-          </svg>
-          <div className="popbot-mic-ring" aria-hidden="true" />
-        <div
-          className="secretary-stage"
-          onContextMenu={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            menuOpenedAt.current = Date.now();
-            setMenuOpen(false);
-            const width = 300;
-            const height = 360;
-            const x = Math.max(12, Math.min(event.clientX, window.innerWidth - width - 12));
-            const maxY = Math.min(window.innerHeight - height - 12, window.innerHeight - height - 150);
-            const y = Math.max(64, Math.min(event.clientY, maxY));
-            setContextAt({ x, y });
-          }}
-        >
-          {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
-            <EmotePlayer clip={popbotClip} label={APP_VISIBLE_NAME} volume={settings.voiceVolume} onEnded={() => {
-              setReaction((current) => {
-                if (!current) return null;
-                if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
-                return null;
-              });
-              setPicked(null);
-            }} />
-          ) : (
-            <img className={`secretary-portrait is-framed${popping ? " is-pop" : ""}`} data-testid="avatar-other" data-bot={demo === "other" ? "homer" : desk.state.botId} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
-          )}
-        </div>
-        </div>
+        {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
+          <div
+            className={`popbot-native-emote${desk.muted || demo === "mute" ? " is-sleep" : ""}`}
+            data-frame="none"
+            data-testid="avatar-popp"
+            data-pose={desk.muted || demo === "mute" ? "sleep" : "stand"}
+            data-media="video"
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              menuOpenedAt.current = Date.now();
+              setMenuOpen(false);
+              const width = 300;
+              const height = 360;
+              const x = Math.max(12, Math.min(event.clientX, window.innerWidth - width - 12));
+              const maxY = Math.min(window.innerHeight - height - 12, window.innerHeight - height - 150);
+              const y = Math.max(64, Math.min(event.clientY, maxY));
+              setContextAt({ x, y });
+            }}
+          >
+            <EmotePlayer
+              clip={desk.muted || demo === "mute" ? sleepClip : popbotClip}
+              label={APP_VISIBLE_NAME}
+              volume={settings.voiceVolume}
+              onEnded={() => {
+                setReaction((current) => {
+                  if (!current) return null;
+                  if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
+                  return null;
+                });
+                setPicked(null);
+              }}
+            />
+          </div>
+        ) : (
+          <div className="popbot-gif-stage" data-frame="none" data-testid="avatar-other" data-bot={demo === "other" ? "homer" : desk.state.botId}>
+            <img className={`secretary-portrait${popping ? " is-pop" : ""}`} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
+          </div>
+        )}
         <StatusPill id={presence.id} label={presence.label} />
       </section>
       {menuOpen || contextAt || emotesOpen || aboutOpen
@@ -634,7 +617,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.4.1"}</p>
+                  <p>Version {version || "2.4.2"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close
@@ -823,4 +806,28 @@ function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "p
       <path d="M6 6l12 12M18 6L6 18" />
     </svg>
   );
+}
+
+function MicGlyph({ muted }: { muted: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" shapeRendering="geometricPrecision">
+      <rect x="9.15" y="2.3" width="5.7" height="10.4" rx="2.85" fill="currentColor" />
+      <path d="M6.15 8.3v1.7a5.85 5.85 0 0 0 11.7 0V8.3" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" />
+      <path d="M12 16.1v3.3" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" />
+      {muted ? (
+        <>
+          <path d="M5.2 5.2 18.8 18.8" stroke="#041018" strokeWidth="3.2" strokeLinecap="round" />
+          <path d="M5.2 5.2 18.8 18.8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </>
+      ) : null}
+    </svg>
+  );
+}
+
+function OpenMicIcon() {
+  return <MicGlyph muted={false} />;
+}
+
+function MutedMicIcon() {
+  return <MicGlyph muted={true} />;
 }

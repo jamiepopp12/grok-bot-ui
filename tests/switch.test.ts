@@ -93,6 +93,8 @@ describe("mid-call transfer", () => {
 
   it("keeps the published phrase lists", () => {
     expect(DEFAULT_TRANSFER_PHRASES).toEqual([
+      "transfer me back to",
+      "transfer back to",
       "transfer me to",
       "transfer to",
       "transfer",

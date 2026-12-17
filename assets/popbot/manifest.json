@@ -1,7 +1,7 @@
 [
   {
     "name": "idle",
-    "file_webm": "emotes/idle.webp",
+    "file_webm": "emotes/idle.webm",
     "file_mp4": "emotes/idle.mp4",
     "loop": true,
     "durationMs": 5932,
@@ -19,7 +19,7 @@
   },
   {
     "name": "talking",
-    "file_webm": "emotes/talking.webp",
+    "file_webm": "emotes/talking.webm",
     "file_mp4": "emotes/talking.mp4",
     "loop": true,
     "durationMs": 5932,
@@ -37,7 +37,7 @@
   },
   {
     "name": "wave",
-    "file_webm": "emotes/wave.webp",
+    "file_webm": "emotes/wave.webm",
     "file_mp4": "emotes/wave.mp4",
     "loop": false,
     "durationMs": 4000,
@@ -46,7 +46,7 @@
   },
   {
     "name": "thumbsup",
-    "file_webm": "emotes/thumbsup.webp",
+    "file_webm": "emotes/thumbsup.webm",
     "file_mp4": "emotes/thumbsup.mp4",
     "loop": false,
     "durationMs": 4000,
@@ -55,7 +55,7 @@
   },
   {
     "name": "laugh",
-    "file_webm": "emotes/laugh.webp",
+    "file_webm": "emotes/laugh.webm",
     "file_mp4": "emotes/laugh.mp4",
     "loop": false,
     "durationMs": 4000,
@@ -64,16 +64,16 @@
   },
   {
     "name": "sleep",
-    "file_webm": "emotes/sleep.webp",
+    "file_webm": "emotes/sleep.webm",
     "file_mp4": "emotes/sleep.mp4",
     "loop": true,
-    "durationMs": 5000,
+    "durationMs": 8000,
     "state": "sleep",
     "category": "core"
   },
   {
     "name": "dance-groove",
-    "file_webm": "emotes/dance-groove.webp",
+    "file_webm": "emotes/dance-groove.webm",
     "file_mp4": "emotes/dance-groove.mp4",
     "loop": true,
     "durationMs": 6000,

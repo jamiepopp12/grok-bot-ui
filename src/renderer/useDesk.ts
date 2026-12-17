@@ -417,7 +417,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       setOnCall(true);
       lastVoiceRef.current = Date.now();
       setHangupIn(null);
-      const opened = await bridge.summonBot(bot.chatUrl);
+      const opened = await bridge.summonBot(bot.chatUrl, bot.name);
       guardUntilRef.current = Date.now() + 2500;
       bridge.deskLog(`desk transfer chosen=${bot.id} name="${bot.name}" uia=${opened.started ? "call-ok" : "call-miss"} ${opened.message ?? ""}`);
       setHint(opened.started ? `On call with ${bot.name}.` : opened.message || "Tap Call in Grok Bot.");

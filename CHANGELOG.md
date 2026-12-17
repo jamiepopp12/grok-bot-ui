@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.2
+
+The window stays above Grok Bot and can be dragged, minimized, maximized, and closed. Roaming no longer makes the title bar ignore the mouse, which is why the X, mute, and drag had stopped working. Mute by click or by "mute yourself" sets the Grok Bot audio session to 0 as well as pressing Grok Bot's mute control. "Unmute yourself" restores the saved level. A transfer hangs up, then clicks the next bot behind this window: Grok Bot is shown without being brought in front. "Transfer me back to Popp Bot" is a transfer. The microphone meter is sixteen bars. The drawn mouth circle and the speech squiggles are gone. Idle, Connecting, and Live are twice as large. There is no new 4K walk video. The only transparent emotes are 240 by 320, so the picture is not slid across the window in place of a walk.
+
+The CI artifact is `GrokBotUI-Setup-2.4.2`. It is a private test installer. This build does not publish a release.
+
 ## 2.4.1
 
 Popp Bot is large and centered again, and the picture is not flipped. Idle, Connecting, and Live sit in the upper left of the window. Jamie talking moves the five-bar microphone meter, with Mute immediately to its right. Only his mouth moves while he is talking, following the call audio. The wave line under his feet and the halo ring are gone. "Mute yourself" presses that same button. Roaming walks the full width of the window without mirroring him. An emote waits for the shared rest frame before the next clip starts. The CPSC recall scan remembers the whole catalog, so the same recalls are not reported as new every 15 minutes.

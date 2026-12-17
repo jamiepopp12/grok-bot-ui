@@ -5,9 +5,11 @@ import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
 import { liveBotFromLabels } from "../secretary/avatar";
 import { BOTS } from "../bots/map";
-import { classifyIntent, hangupDecisionMs, intentLog, localIntent } from "../secretary/intent";
+import { classifyIntent, hangupDecisionMs, intentLog, localIntent, unresolvedTransfer } from "../secretary/intent";
+import { muteSessionLevel } from "../core/window-chrome";
 import { nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
 import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
+import { planTransferDrive } from "../secretary/drive";
 import { listeningStaysActive, markTransferUi, partialDuringTransfer, partialShouldTranscribe, splitTransferDrive } from "../secretary/race";
 import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
 import type { Settings } from "../core/types";
@@ -105,14 +107,16 @@ export function useSecretary(settings: Settings): {
       for (const batch of batches) {
         if (!batch.length) continue;
         try {
-          if (batch.some((action) => action.type === "start-voice-chat") && !probeSeen.current) {
-            const target = BOTS.find((item) => item.id === stateRef.current.botId);
-            if (target?.chatUrl) {
-              const opened = await bridge.summonBot(target.chatUrl);
-              bridge.deskLog(`transfer chat ${opened.started ? "started" : opened.message || "not-started"}`);
-            }
+          const target = BOTS.find((item) => item.id === stateRef.current.botId);
+          const deepLink = Boolean(target?.chatUrl);
+          let opened: { ok: boolean; started: boolean } | null = null;
+          if (batch.some((action) => action.type === "start-voice-chat") && deepLink && target) {
+            const result = await bridge.summonBot(target.chatUrl, target.name);
+            opened = { ok: result.ok, started: result.started };
+            bridge.deskLog(`transfer chat ${opened.started ? "started" : result.message || "not-started"}`);
+            await new Promise((resolve) => setTimeout(resolve, 500));
           }
-          const report = await bridge.secretaryDrive(batch);
+          const report = await bridge.secretaryDrive(planTransferDrive(batch, opened));
           if (!report.ok) {
             const error = report.error ?? "failed";
             bridge.deskLog(`transfer error ${error}`);
@@ -139,7 +143,10 @@ export function useSecretary(settings: Settings): {
   const applyRef = useRef(apply);
   applyRef.current = apply;
   const pressMute = (press: MutePress) => {
-    setMuted((current) => nextMute(current, press));
+    const next = nextMute(mutedRef.current, press);
+    mutedRef.current = next;
+    setMuted(next);
+    void bridge.muteGrok(next);
   };
   const pressMuteRef = useRef(pressMute);
   pressMuteRef.current = pressMute;
@@ -154,8 +161,9 @@ export function useSecretary(settings: Settings): {
       muteReady.current = true;
       return;
     }
-    void bridge.muteGrok(muted);
-    bridge.deskLog(`mute button ${muted ? "muted" : "open"}`);
+    const level = muteSessionLevel(muted, settingsRef.current.callVolume ?? 1);
+    void bridge.applyCallVolume(level);
+    bridge.deskLog(`mute button ${muted ? "muted" : "open"} session=${level}`);
   }, [bridge, muted]);
 
   useEffect(() => {
@@ -209,10 +217,20 @@ export function useSecretary(settings: Settings): {
           bridge.deskLog("mute held");
         } else if (policy === "keep" || shouldHoldCommand(stateRef.current.phase)) {
           heldLines.current.push(text);
+          const missed = unresolvedTransfer(text);
+          if (missed) {
+            setNote(missed);
+            bridge.deskLog("transfer error not-on-roster");
+          }
           bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
         } else {
           const intent = localIntent(text);
           bridge.deskLog(intentLog("partial", text, intent, "matcher"));
+          const missed = unresolvedTransfer(text);
+          if (missed) {
+            setNote(missed);
+            bridge.deskLog("transfer error not-on-roster");
+          }
           if (intent.type !== "none") {
             fastFiredRef.current = true;
             lastIntentTextRef.current = text;
@@ -260,6 +278,8 @@ export function useSecretary(settings: Settings): {
       }
       const local = localIntent(text);
       bridge.deskLog(intentLog("final", text, local, "matcher"));
+      const missed = unresolvedTransfer(text);
+      if (missed) setNote(missed);
       if (local.type !== "none") {
         fastFiredRef.current = true;
         bridge.deskLog(`transfer fast ${local.type} ${hangupDecisionMs(Date.now(), Date.now())}ms`);
@@ -295,6 +315,8 @@ export function useSecretary(settings: Settings): {
       if (mutedRef.current) return;
       const local = localIntent(text);
       bridge.deskLog(intentLog(kind, text, local, "matcher"));
+      const missed = unresolvedTransfer(text);
+      if (missed) setNote(missed);
       if (local.type !== "none") {
         fastFiredRef.current = true;
         lastIntentTextRef.current = text;
@@ -352,11 +374,21 @@ export function useSecretary(settings: Settings): {
       if (policy === "drop" || mutedRef.current) return;
       if (shouldHoldCommand(phase) && text) {
         heldLines.current.push(text);
+        const missedHeld = unresolvedTransfer(text);
+        if (missedHeld) {
+          setNote(missedHeld);
+          bridge.deskLog("transfer error not-on-roster");
+        }
         bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
         return;
       }
       if (!text || (fastFiredRef.current && text === lastIntentTextRef.current) || policy !== "classify") return;
       const intent = localIntent(text);
+      const missed = unresolvedTransfer(text);
+      if (missed) {
+        setNote(missed);
+        bridge.deskLog("transfer error not-on-roster");
+      }
       if (intent.type === "none") return;
       fastFiredRef.current = true;
       lastIntentTextRef.current = text;
@@ -424,8 +456,9 @@ export function useSecretary(settings: Settings): {
         .then((poll) => {
           if (stopped) return;
           const audio = callAudioFromHost(poll);
-          callLevelRef.current = Math.max(0, Math.min(1, audio.peak));
-          callAudioRef.current = callAudioActive(audio.peak);
+          const peak = mutedRef.current ? 0 : Math.max(0, Math.min(1, audio.peak));
+          callLevelRef.current = peak;
+          callAudioRef.current = !mutedRef.current && callAudioActive(peak);
           setCallTalking((prev) => (prev === callAudioRef.current ? prev : callAudioRef.current));
           const raw = interpretCall({
             startName: poll.startName,

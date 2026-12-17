@@ -26,16 +26,14 @@ export function motionMode(input: {
   sleeping: boolean;
   reactionFly?: boolean;
 }): MotionMode {
-  if (input.phase === "transferring") return input.roam && !input.pinned && !input.saver ? "slide" : "settle";
-  if (input.reactionFly && !input.pinned && !input.saver) return "fly";
+  if (input.phase === "transferring") return "settle";
   if (!input.roam || input.pinned || input.saver) return "settle";
-  if (input.listening || input.talking || input.phase === "calling" || input.phase === "waking") {
-    return "settle";
-  }
+  if (input.listening || input.talking || input.phase === "calling" || input.phase === "waking") return "settle";
   if (input.funny) return "fly";
   if (input.waking) return "hop";
   if (input.sleeping) return "yawn";
-  return "walk";
+  // A walk cycle video does not exist yet. Do not slide the still picture across the window.
+  return "settle";
 }
 
 function clamp(value: number, min: number, max: number): number {

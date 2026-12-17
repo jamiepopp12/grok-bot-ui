@@ -6,9 +6,11 @@ import {
   callerQuietDue,
   deskPresence,
   hangupPlan,
+  isStartControl,
   keepCallAfterMiss,
   promoteUnknownCall,
   shouldHoldCommand,
+  snapshotFromControls,
   stallRetry,
   statusLamp,
   verdictFromSignals,
@@ -30,18 +32,56 @@ describe("Grok Bot 1.10.1 call signals", () => {
       "End call",
       "Hang up",
       "End voice chat",
+      "Leave call",
+      "Disconnect",
       "Mute",
       "Unmute",
       "Voice chat in progress",
       "Return to the voice chat",
     ]);
-    expect(json.hangup).toEqual(["End call", "Hang up", "End voice chat"]);
+    expect(json.hangup).toEqual(["End call", "Hang up", "End voice chat", "Leave call", "Disconnect"]);
+    const start = JSON.parse(readFileSync(new URL("../windows/call-signals.json", import.meta.url), "utf8")) as { start: string[] };
+    expect(start.start).toEqual(["Start voice chat"]);
+    expect(isStartControl("Voice chat")).toBe(false);
+    expect(isStartControl("Call")).toBe(false);
+    expect(isStartControl("Start voice chat")).toBe(true);
     expect(verdictFromSignals({ labels: ["Mute"], connecting: false, start: true })).toBe("live");
     expect(verdictFromSignals({ labels: ["Voice chat in progress"], connecting: false, start: false })).toBe("live");
     expect(verdictFromSignals({ labels: ["Return to the voice chat"], connecting: false, start: false })).toBe("live");
     expect(interpretCall({ startName: "Start voice chat", hangupName: "", connecting: false, signals: ["Mute"] })).toBe("live");
     expect(verdictFromSignals({ labels: [], connecting: true, start: false })).toBe("connecting");
     expect(verdictFromSignals({ labels: [], connecting: false, start: true })).toBe("idle");
+  });
+
+  it("ignores transcript text and only accepts real call buttons", () => {
+    const transcript = snapshotFromControls([
+      { controlType: "ControlType.Text", name: "Return to the voice chat with PoppBot", inTranscript: true },
+      { controlType: "ControlType.Text", name: "Start voice chat", inTranscript: true },
+      { controlType: "ControlType.Group", name: "Voice chat" },
+      { controlType: "ControlType.Button", name: "Call" },
+    ]);
+    expect(transcript).toEqual({ call: "unknown", startName: "", hangupName: "", signals: [] });
+    const live = snapshotFromControls([
+      { controlType: "ControlType.Text", name: "please return to the voice chat", inTranscript: true },
+      { controlType: "ControlType.Button", name: "Hang up" },
+      { controlType: "ControlType.Hyperlink", name: "Return to the voice chat with Homer" },
+    ]);
+    expect(live.call).toBe("live");
+    expect(live.hangupName).toBe("Hang up");
+    expect(live.signals).not.toContain("please return to the voice chat");
+    const back = snapshotFromControls([
+      { controlType: "ControlType.Hyperlink", name: "Return to the voice chat with PoppBot" },
+    ]);
+    expect(back.hangupName).toBe("Return to the voice chat with PoppBot");
+    expect(back.call).toBe("live");
+    const host = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
+    expect(host).toContain('Test-InTranscript');
+    expect(host).not.toContain("$hangupName = [string]$signals[0]");
+    const call = readFileSync(new URL("../windows/uia-call.ps1", import.meta.url), "utf8");
+    expect(call).not.toContain('"Voice chat", "Call"');
+    expect(call).toContain("TogglePattern");
+    expect(call).toContain("LegacyIAccessiblePattern");
+    expect(call).toContain("foreign-window");
   });
 
   it("returns to the call before hanging up when that is the only control", () => {

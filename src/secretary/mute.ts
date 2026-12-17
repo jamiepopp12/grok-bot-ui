@@ -19,3 +19,15 @@ export function nextMute(muted: boolean, press: MutePress): boolean {
   if (press === "toggle") return !muted;
   return press === "mute";
 }
+
+export type ToggleRead = "on" | "off" | "indeterminate";
+
+/**
+ * Grok Bot's Mute button is TogglePattern only. On means muted.
+ * Return "already" when the button is already in the requested state so a second phrase does not flip it.
+ */
+export function muteTogglePlan(current: ToggleRead, wantMuted: boolean): "already" | "toggle" {
+  if (current === "indeterminate") return "toggle";
+  if ((current === "on") === wantMuted) return "already";
+  return "toggle";
+}

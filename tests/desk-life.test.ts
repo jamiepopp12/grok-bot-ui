@@ -22,7 +22,7 @@ describe("doze, call faces, avatar, and full volume", () => {
 
   it("drives call emotes from the call, the speaker meter, and the heard line", () => {
     expect(faceForCall({ phase: "calling", connecting: false, grokTalking: true, micTalking: false, line: "", dozing: false })).toBe("talking");
-    expect(bodyEmote("talking")).toBe("idle");
+    expect(bodyEmote("talking")).toBe("talking");
     expect(bodyEmote("listening")).toBe("idle");
     expect(bodyEmote("thinking")).toBe("thinking");
     expect(faceForCall({ phase: "calling", connecting: false, grokTalking: false, micTalking: true, line: "", dozing: false })).toBe("listening");

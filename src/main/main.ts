@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, execFile, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell, Tray } from "electron";
@@ -23,15 +23,16 @@ import { mergeSavedTransferPhrases } from "../bots/phrases";
 import { summonTarget } from "../bots/switcher";
 import { halfLayout } from "../core/layout";
 import { externalHttpsUrl } from "../core/external-link";
+import { chromeMousePassthrough, windowControlEffect } from "../core/window-chrome";
 import { coverLevel, foregroundIsGrok } from "../core/window-cover";
 import { overlayEffect } from "../core/window-policy";
 import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
+import { driveCall, grokbotProtocolReady, parseActions } from "../secretary/drive";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
 import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, shouldReplacePersona, withBye } from "./persona-migrate";
 import { APP_VISIBLE_NAME, secretaryChrome } from "../secretary/chrome";
-import { driveCall, parseActions } from "../secretary/drive";
 import { migrateSilenceDefault } from "../secretary/silence";
 import { createHostPort, UiaHost } from "./uia-host";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
@@ -364,6 +365,9 @@ function createWindow(): void {
     },
   });
   applyTopmost();
+  win.setMovable(true);
+  win.setIgnoreMouseEvents(false);
+  win.on("restore", () => applyWindowLevel());
   win.setMenu(null);
   const openHttps = (raw: string): boolean => {
     const url = externalHttpsUrl(raw);
@@ -688,7 +692,7 @@ function lastJson(raw: string): Record<string, unknown> | null {
 
 function runCapture(bin: string, args: string[], timeoutMs: number): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { windowsHide: true });
+    const child = spawn(bin, args, { windowsHide: true, env: { ...process.env, POPP_PID: String(process.pid) } });
     let out = "";
     const timer = setTimeout(() => child.kill(), timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => {
@@ -1091,18 +1095,24 @@ function registerIpc(): void {
   });
   ipcMain.handle("window:control", (event, action: string) => {
     const window = BrowserWindow.fromWebContents(event.sender);
-    if (!window) return false;
-    if (action === "minimize") {
+    if (!window || window.isDestroyed()) return false;
+    window.setIgnoreMouseEvents(false);
+    window.setMovable(true);
+    const effect = windowControlEffect(String(action));
+    if (effect === "minimize") {
       if (window.isFullScreen()) window.setFullScreen(false);
+      window.setAlwaysOnTop(false);
       window.minimize();
-    }
-    if (action === "close") window.close();
-    if (action === "maximize") {
+    } else if (effect === "close") {
+      window.setAlwaysOnTop(false);
+      window.close();
+    } else if (effect === "toggle-maximize") {
       if (window.isMaximized()) window.unmaximize();
       else window.maximize();
+    } else if (effect === "toggle-fullscreen") {
+      window.setFullScreen(!window.isFullScreen());
     }
-    if (action === "fullscreen") window.setFullScreen(!window.isFullScreen());
-    return window.isFullScreen() || window.isMaximized();
+    return window.isDestroyed() ? false : window.isFullScreen() || window.isMaximized();
   });
   ipcMain.handle("window:topmost", () => {
     if (!win) return false;
@@ -1122,10 +1132,11 @@ function registerIpc(): void {
     if (callCover) raisePopp();
     return callCover;
   });
-  ipcMain.handle("window:passthrough", (_event, on: boolean) => {
+  ipcMain.handle("window:passthrough", () => {
     if (!win || win.isDestroyed()) return;
-    if (on) win.setIgnoreMouseEvents(true, { forward: true });
-    else win.setIgnoreMouseEvents(false);
+    if (chromeMousePassthrough()) return;
+    win.setIgnoreMouseEvents(false);
+    win.setMovable(true);
   });
   ipcMain.handle("audio:call-volume", async (_event, level: number) => {
     const { callSessionLevel } = await import("../secretary/call-volume");
@@ -1198,12 +1209,51 @@ function registerIpc(): void {
     const state = parsed?.state === "live" || parsed?.state === "idle" ? parsed.state : "unknown";
     return { ok: parsed?.ok === true, window: parsed?.window === true, state, names };
   });
-  ipcMain.handle("grok:summon", async (_event, url: string) => {
-    const target = summonTarget(String(url ?? ""));
+async function registryKeyExists(key: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile("reg", ["query", key], { windowsHide: true, timeout: 2000 }, (error) => resolve(!error));
+  });
+}
+
+/** HKCU or HKCR. Missing means grokbot:// is not installed, so openExternal must not run. */
+async function grokbotProtocolRegistered(): Promise<boolean> {
+  if (process.platform !== "win32") return false;
+  const hkcu = await registryKeyExists("HKCU\\Software\\Classes\\grokbot");
+  const hkcr = hkcu ? false : await registryKeyExists("HKCR\\grokbot");
+  return grokbotProtocolReady({ hkcu, hkcr });
+}
+
+function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
+ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
+    const request = typeof payload === "string" ? { url: payload, botName: "" } : (payload as { url?: unknown; botName?: unknown } | null);
+    const url = String(request?.url ?? "");
+    const botName = String(request?.botName ?? "");
+    const target = summonTarget(url);
     if (!target.ok) return { ok: false, started: false, message: "That is not a Grok Bot chat link." };
+    const registered = await grokbotProtocolRegistered();
+    log(`summon ${botName || "bot"} registered=${registered}`);
+    if (!registered) return { ok: false, started: false, message: "grokbot-unregistered" };
     try {
       keepOverlayVisible();
-      await shell.openExternal(target.url);
+      raisePopp();
+      const opened = await within(shell.openExternal(target.url).then(() => true), 1500);
+      raisePopp();
+      if (!opened) return { ok: false, started: false, message: "chat-open-timeout" };
       let invoked: { ok: boolean; method: "invoke" | "click" | "fallback" } = { ok: false, method: "fallback" };
       for (const wait of [200, 350]) {
         await new Promise((resolve) => setTimeout(resolve, wait));
