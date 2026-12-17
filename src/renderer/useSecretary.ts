@@ -9,6 +9,7 @@ import { classifyIntent, hangupDecisionMs, intentLog, localIntent, unresolvedTra
 import { muteSessionLevel } from "../core/window-chrome";
 import { nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
 import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
+import { withoutSidebar } from "../secretary/drive";
 import { listeningStaysActive, markTransferUi, partialDuringTransfer, partialShouldTranscribe, splitTransferDrive } from "../secretary/race";
 import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
 import type { Settings } from "../core/types";
@@ -106,14 +107,14 @@ export function useSecretary(settings: Settings): {
       for (const batch of batches) {
         if (!batch.length) continue;
         try {
-          if (batch.some((action) => action.type === "start-voice-chat") && !probeSeen.current) {
-            const target = BOTS.find((item) => item.id === stateRef.current.botId);
-            if (target?.chatUrl) {
-              const opened = await bridge.summonBot(target.chatUrl);
-              bridge.deskLog(`transfer chat ${opened.started ? "started" : opened.message || "not-started"}`);
-            }
+          const target = BOTS.find((item) => item.id === stateRef.current.botId);
+          const deepLink = Boolean(target?.chatUrl);
+          if (batch.some((action) => action.type === "start-voice-chat") && !probeSeen.current && deepLink && target) {
+            const opened = await bridge.summonBot(target.chatUrl);
+            bridge.deskLog(`transfer chat ${opened.started ? "started" : opened.message || "not-started"}`);
+            await new Promise((resolve) => setTimeout(resolve, 500));
           }
-          const report = await bridge.secretaryDrive(batch);
+          const report = await bridge.secretaryDrive(withoutSidebar(batch, deepLink));
           if (!report.ok) {
             const error = report.error ?? "failed";
             bridge.deskLog(`transfer error ${error}`);

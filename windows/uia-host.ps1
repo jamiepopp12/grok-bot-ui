@@ -796,10 +796,8 @@ function Get-Snapshot($id) {
         if ($candidates.Count -lt 16 -and $text.Length -le 80 -and -not ($candidates -contains $text)) { $candidates += $text }
         if ((Test-Listed $text $script:LiveSignals) -and -not ($signals -contains $text)) { $signals += $text }
         if ((Test-StartName $text) -and -not $startName) { $startName = "Start voice chat" }
-        if ((Test-HangupName $text) -and (Test-Button $element) -and -not $hangupName) {
-          $hangupName = $text
-          $script:CachedHangup = $element
-        }
+        if ((Test-HangupName $text) -and -not $hangupName) { $hangupName = $text }
+        if ($text.Trim().ToLowerInvariant().StartsWith("return to the voice chat") -and -not $hangupName) { $hangupName = $text }
       }
     }
   }
@@ -810,8 +808,6 @@ function Get-Snapshot($id) {
   if (-not $hangupName -and $signals.Count -gt 0) { $hangupName = [string]$signals[0] }
   return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName; windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles) }
 }
-
-$script:CachedHangup = $null
 
 function Find-AcrossGrok([scriptblock]$match, [switch]$buttonsOnly) {
   foreach ($window in @(Get-GrokWindows)) {
@@ -825,20 +821,21 @@ function Find-AcrossGrok([scriptblock]$match, [switch]$buttonsOnly) {
   return $null
 }
 
-function Get-CachedHangup($window) {
-  if ($script:CachedHangup) {
-    try {
-      $name = (Get-ControlTexts $script:CachedHangup | Select-Object -First 1)
-      if (Test-HangupName $name) { return $script:CachedHangup }
-    } catch {}
-    $script:CachedHangup = $null
-  }
-  $hit = Find-AcrossGrok { param($text) Test-HangupName $text }
-  if ($hit) {
-    $script:CachedHangup = $hit.element
-    return $hit.element
-  }
-  return $null
+function Find-HangupLive {
+  return Find-AcrossGrok { param($text) Test-HangupName $text }
+}
+
+function Find-ReturnLive {
+  return Find-AcrossGrok { param($text) $text.Trim().ToLowerInvariant().StartsWith("return to the voice chat") }
+}
+
+function Wait-CallEnded {
+  $deadline = (Get-Date).AddSeconds(3)
+  do {
+    if (-not (Find-HangupLive) -and -not (Find-ReturnLive)) { return $true }
+    Start-Sleep -Milliseconds 200
+  } while ((Get-Date) -lt $deadline)
+  return $false
 }
 
 function Get-WebControlCount($window) {
@@ -894,17 +891,22 @@ function Invoke-Click($id, $target, $queries) {
       }
       return @{ id = $id; ok = $false; error = "start-not-available"; name = "" }
     }
+  } elseif ($target -eq "return-to-call") {
+    $back = Find-ReturnLive
+    if (-not $back) { return @{ id = $id; ok = $false; error = "return-absent"; name = "" } }
+    $chosen = $back.element
   } elseif ($target -eq "hang-up") {
-    $chosen = Get-CachedHangup $window
-    if (-not $chosen) {
-      $back = Find-AcrossGrok { param($text) Test-Listed $text $script:ReturnToCall } -buttonsOnly
+    $chosenHit = Find-HangupLive
+    if (-not $chosenHit) {
+      $back = Find-ReturnLive
       if ($back) {
         [void](Invoke-Allowed $back.element)
         Start-Sleep -Milliseconds 400
-        $chosen = Get-CachedHangup $window
+        $chosenHit = Find-HangupLive
       }
     }
-    if (-not $chosen) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
+    if (-not $chosenHit) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
+    $chosen = $chosenHit.element
   } elseif ($target -eq "sidebar") {
     $chosen = Find-Sidebar $buttons $queries
     if (-not $chosen) { return @{ id = $id; ok = $false; error = "sidebar-miss"; name = "" } }
@@ -914,8 +916,21 @@ function Invoke-Click($id, $target, $queries) {
   $name = Get-ButtonName $chosen
   if ($target -eq "start-voice-chat" -and -not (Test-StartName $name)) { return @{ id = $id; ok = $false; error = "refused"; name = "" } }
   if ($target -eq "hang-up" -and -not (Test-HangupName $name)) { return @{ id = $id; ok = $false; error = "refused"; name = "" } }
+  if ($target -eq "sidebar") {
+    try {
+      if ($chosen.Current.IsOffscreen) {
+        $scroll = $null
+        $canScroll = $false
+        try { $canScroll = $chosen.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll) } catch { $canScroll = $false }
+        if ($canScroll -and $scroll) { $scroll.ScrollIntoView() }
+      }
+    } catch {}
+  }
   $invoked = Invoke-Allowed $chosen
   if (-not $invoked) { return @{ id = $id; ok = $false; error = "click-failed"; name = $name } }
+  if ($target -eq "hang-up" -and -not (Wait-CallEnded)) {
+    return @{ id = $id; ok = $false; error = "call-still-live"; name = $name }
+  }
   $method = if ($script:LastMethod) { $script:LastMethod } else { "uia-invoke" }
   return @{ id = $id; ok = $true; name = $name; method = $method }
 }

@@ -1,4 +1,5 @@
 import { isHangupButton, isStartVoiceChat } from "./buttons";
+import { isReturnToCall } from "./call-signals";
 import type { SecretaryAction } from "./machine";
 import { splitTransferDrive, markTransferStep, type TransferRace } from "./race";
 import { bestSidebarButton } from "./sidebar";
@@ -15,7 +16,9 @@ export interface UiaPort {
   focus(): Promise<{ ok: boolean }>;
   snapshot(): Promise<UiaSnapshot>;
   clickStart(): Promise<{ ok: boolean; name?: string }>;
-  clickHangup(): Promise<{ ok: boolean; name?: string }>;
+  clickHangup(): Promise<{ ok: boolean; name?: string; error?: string }>;
+  /** Return to the live call when Hang up is not mounted because another chat is showing. */
+  clickReturn?(): Promise<{ ok: boolean; name?: string }>;
   /** Restore a minimized Grok Bot so its web tree exists, then put Popp Bot back on top. */
   ensureGrokReady?(): Promise<{ ok: boolean }>;
   clickSidebar(queries: string[]): Promise<{ ok: boolean; name?: string }>;
@@ -69,11 +72,28 @@ async function waitFor(port: UiaPort, ready: (snap: UiaSnapshot) => boolean, tri
  * Run one batch of secretary actions. Clicks are only Start voice chat, Hang up,
  * and a sidebar bot chosen by prefix. Send message is refused.
  */
+/** A bot opened by grokbot:// does not need a sidebar click. Offscreen buttons cannot cause sidebar-miss. */
+export function withoutSidebar(actions: SecretaryAction[], deepLink: boolean): SecretaryAction[] {
+  if (!deepLink) return actions;
+  return actions.filter((action) => action.type !== "select-sidebar");
+}
+
+/** Offscreen sidebar buttons still have Invoke. Scroll them into view when the pattern exists. */
+export function offscreenSidebarPlan(offscreen: boolean, canScroll: boolean): "invoke" | "scroll-then-invoke" {
+  if (offscreen && canScroll) return "scroll-then-invoke";
+  return "invoke";
+}
+
+function callControlsGone(snap: UiaSnapshot): boolean {
+  return !isHangupButton(snap.hangupName) && !isReturnToCall(snap.hangupName);
+}
+
 export async function driveCall(
   actions: SecretaryAction[],
   port: UiaPort,
   race: TransferRace | null = null,
   now: () => number = Date.now,
+  options: { skipSidebar?: boolean } = {},
 ): Promise<DriveReport> {
   const split = splitTransferDrive(actions);
   const batches = split.first.length ? [split.first, split.later] : [actions];
@@ -89,24 +109,37 @@ export async function driveCall(
         continue;
       }
       if (action.type === "hang-up") {
+        if (port.ensureGrokReady) await port.ensureGrokReady();
+        const seen = await port.snapshot();
+        if (port.clickReturn && isReturnToCall(seen.hangupName) && !isHangupButton(seen.hangupName)) {
+          const back = await port.clickReturn();
+          if (back.ok) {
+            clicks.push("return-to-call");
+            await port.wait(400);
+          }
+        }
         let hit = await port.clickHangup();
+        if (hit.error === "call-still-live") return { ok: false, clicks, error: "call-still-live" };
         if (!hit.ok) {
           clicks.push("hang-up-absent");
           if (port.ensureGrokReady) await port.ensureGrokReady();
           hit = await port.clickHangup();
+          if (hit.error === "call-still-live") return { ok: false, clicks, error: "call-still-live" };
           if (!hit.ok) {
             const snap = await port.snapshot();
-            if (isHangupButton(snap.hangupName)) return { ok: false, clicks, error: "hang-up-absent" };
+            if (isHangupButton(snap.hangupName) || isReturnToCall(snap.hangupName)) return { ok: false, clicks, error: "hang-up-absent" };
             continue;
           }
         }
         if (!isHangupButton(hit.name ?? "")) return { ok: false, clicks, error: "hang-up-failed" };
         clicks.push("hang-up");
         if (race) Object.assign(race, markTransferStep(race, "hang-up", now()));
-        await waitFor(port, (next) => !isHangupButton(next.hangupName) || isStartVoiceChat(next.startName), 4);
+        const ended = await waitFor(port, callControlsGone, 15);
+        if (!ended) return { ok: false, clicks, error: "call-still-live" };
         continue;
       }
       if (action.type === "select-sidebar") {
+        if (options.skipSidebar) continue;
         const hit = await port.clickSidebar(action.queries);
         if (!hit.ok || !hit.name) return { ok: false, clicks, error: "sidebar-miss" };
         if (!bestSidebarButton([hit.name], action.queries)) return { ok: false, clicks, error: "sidebar-miss" };

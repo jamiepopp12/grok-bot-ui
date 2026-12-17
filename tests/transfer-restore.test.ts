@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { promoteUnknownCall } from "../src/secretary/call-signals";
-import { driveCall, type UiaPort } from "../src/secretary/drive";
+import { driveCall, offscreenSidebarPlan, withoutSidebar, type UiaPort } from "../src/secretary/drive";
 import { grokNeedsMaximize, HANDOFF_MS, maximizedCallPoint, POPP_ZORDER_FLAGS, poppCoverLeavesControl } from "../src/secretary/grok-window";
 import { localIntent } from "../src/secretary/intent";
 import { createSecretary, reduceSecretary } from "../src/secretary/machine";
@@ -75,7 +75,7 @@ describe("transfer restore", () => {
       async wait() { return; },
       async ensureGrokReady() { ready += 1; return { ok: true }; },
     });
-    expect(ready).toBe(1);
+    expect(ready).toBe(2);
     expect(recovered.ok).toBe(true);
     expect(recovered.clicks).toContain("hang-up-absent");
     expect(recovered.clicks).toContain("hang-up");
@@ -92,5 +92,60 @@ describe("transfer restore", () => {
     expect(stuck.ok).toBe(false);
     expect(stuck.error).toBe("hang-up-absent");
     expect(stuck.clicks).not.toContain("start-voice-chat");
+  });
+
+  it("returns to the live call, hangs up, and will not open the next chat while that call is up", async () => {
+    const state = reduceSecretary(calling(), { type: "intent", intent: localIntent("transfer me to Homer") }, 1_000);
+    const seen: string[] = [];
+    let phase: "return" | "hangup" | "clear" = "return";
+    const report = await driveCall(state.actions, {
+      async focus() { return { ok: true }; },
+      async snapshot() {
+        if (phase === "return") return { startName: "", hangupName: "Return to the voice chat with PoppBot" };
+        if (phase === "hangup") return { startName: "", hangupName: "Hang up" };
+        return { startName: "Start voice chat", hangupName: "" };
+      },
+      async clickReturn() {
+        seen.push("return");
+        phase = "hangup";
+        return { ok: true, name: "Return to the voice chat with PoppBot" };
+      },
+      async clickHangup() {
+        seen.push("hang-up");
+        phase = "clear";
+        return { ok: true, name: "Hang up" };
+      },
+      async clickSidebar() { seen.push("sidebar"); return { ok: false }; },
+      async clickStart() { seen.push("start"); return { ok: true, name: "Start voice chat" }; },
+      async wait() { return; },
+      async ensureGrokReady() { return { ok: true }; },
+    }, null, () => 0, { skipSidebar: true });
+    expect(report.ok).toBe(true);
+    expect(seen.indexOf("return")).toBeLessThan(seen.indexOf("hang-up"));
+    expect(seen.indexOf("hang-up")).toBeLessThan(seen.indexOf("start"));
+    expect(report.error).not.toBe("call-still-live");
+  });
+
+  it("does not click the sidebar when the bot already has a chat link", async () => {
+    const state = reduceSecretary(calling(), { type: "intent", intent: localIntent("transfer me to Homer") }, 1_000);
+    const actions = withoutSidebar(state.actions, true);
+    expect(actions.some((action) => action.type === "select-sidebar")).toBe(false);
+    let sidebar = false;
+    const report = await driveCall(state.actions, {
+      async focus() { return { ok: true }; },
+      async snapshot() { return { startName: "Start voice chat", hangupName: "" }; },
+      async clickHangup() { return { ok: true, name: "Hang up" }; },
+      async clickSidebar() { sidebar = true; return { ok: false }; },
+      async clickStart() { return { ok: true, name: "Start voice chat" }; },
+      async wait() { return; },
+    }, null, () => 0, { skipSidebar: true });
+    expect(sidebar).toBe(false);
+    expect(report.ok).toBe(true);
+    expect(report.error).not.toBe("sidebar-miss");
+    expect(offscreenSidebarPlan(true, true)).toBe("scroll-then-invoke");
+    expect(offscreenSidebarPlan(true, false)).toBe("invoke");
+    const host = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
+    expect(host).not.toContain("CachedHangup");
+    expect(host).toContain("ScrollIntoView");
   });
 });

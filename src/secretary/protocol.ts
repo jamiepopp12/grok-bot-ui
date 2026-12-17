@@ -3,7 +3,7 @@ import { redactSecrets } from "../core/errors";
 export interface HostCommand {
   id: number;
   cmd: "ping" | "snapshot" | "audio" | "focus" | "click" | "prepare";
-  target?: "start-voice-chat" | "hang-up" | "sidebar";
+  target?: "start-voice-chat" | "hang-up" | "return-to-call" | "sidebar";
   queries?: string[];
 }
 

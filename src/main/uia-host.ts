@@ -96,6 +96,10 @@ export function createHostPort(host: UiaHost): UiaPort {
     },
     async clickHangup() {
       const response = await host.request({ cmd: "click", target: "hang-up" });
+      return { ok: response.ok, name: response.name ?? "", error: response.error };
+    },
+    async clickReturn() {
+      const response = await host.request({ cmd: "click", target: "return-to-call" });
       return { ok: response.ok, name: response.name ?? "" };
     },
     async ensureGrokReady() {
