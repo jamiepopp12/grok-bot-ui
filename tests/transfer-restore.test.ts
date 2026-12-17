@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { promoteUnknownCall } from "../src/secretary/call-signals";
 import { driveCall, type UiaPort } from "../src/secretary/drive";
-import { grokNeedsMaximize, HANDOFF_MS, maximizedCallPoint } from "../src/secretary/grok-window";
+import { grokNeedsMaximize, HANDOFF_MS, maximizedCallPoint, POPP_ZORDER_FLAGS, poppCoverLeavesControl } from "../src/secretary/grok-window";
 import { localIntent } from "../src/secretary/intent";
 import { createSecretary, reduceSecretary } from "../src/secretary/machine";
 
@@ -16,6 +17,14 @@ describe("transfer restore", () => {
     expect(grokNeedsMaximize(false, true)).toBe(false);
     expect(maximizedCallPoint(1920, 1020, 120)).toEqual({ x: 1587, y: 972 });
     expect(maximizedCallPoint(1920, 1020, 96)).toEqual({ x: 1654, y: 982 });
+    expect(poppCoverLeavesControl(POPP_ZORDER_FLAGS)).toBe(true);
+    expect(poppCoverLeavesControl(POPP_ZORDER_FLAGS | 0x0040)).toBe(false);
+    const host = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
+    const call = readFileSync(new URL("../windows/uia-call.ps1", import.meta.url), "utf8");
+    expect(host).toContain("0x0001 | 0x0002 | 0x0010");
+    expect(host).toContain("IsIconic(popp)");
+    expect(call).toContain("0x0001 -bor 0x0002 -bor 0x0010");
+    expect(call).toContain("IsIconic($popp)");
   });
 
   it("does not turn an unknown poll into a live call during a transfer", () => {

@@ -500,16 +500,21 @@ namespace SecretaryHost
             return found;
         }
 
+        public static void CoverPopp()
+        {
+            IntPtr popp = FindPopp();
+            if (popp == IntPtr.Zero) return;
+            if (Native.IsIconic(popp) || !Native.IsWindowVisible(popp)) return;
+            // Z-order only. Do not move, resize, activate, or pull a minimized window back.
+            Native.SetWindowPos(popp, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        }
+
         public static bool MaximizeForTransfer()
         {
             IntPtr hwnd = FindGrok();
             if (hwnd == IntPtr.Zero) return false;
             if (Native.IsIconic(hwnd) || !Native.IsZoomed(hwnd)) Native.ShowWindow(hwnd, 3);
-            IntPtr popp = FindPopp();
-            if (popp != IntPtr.Zero)
-            {
-                Native.SetWindowPos(popp, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
-            }
+            CoverPopp();
             return true;
         }
 
@@ -528,11 +533,7 @@ namespace SecretaryHost
             int x = point.X - (int)Math.Round(333.0 * dpi / 120.0);
             int y = point.Y - (int)Math.Round(48.0 * dpi / 120.0);
             Native.Click(x, y);
-            IntPtr popp = FindPopp();
-            if (popp != IntPtr.Zero)
-            {
-                Native.SetWindowPos(popp, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
-            }
+            CoverPopp();
             return true;
         }
     }

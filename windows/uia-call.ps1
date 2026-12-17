@@ -33,6 +33,7 @@ public static class DeskUia {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -157,9 +158,10 @@ function Get-PoppHwnd {
 function Protect-PoppTop {
   try {
     $popp = Get-PoppHwnd
-    if ($popp -ne [IntPtr]::Zero) {
-      [void][DeskUia]::SetWindowPos($popp, [IntPtr](-1), 0, 0, 0, 0, 0x0013)
-    }
+    if ($popp -eq [IntPtr]::Zero) { return }
+    if ([DeskUia]::IsIconic($popp) -or -not [DeskUia]::IsWindowVisible($popp)) { return }
+    # Z-order only: SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE. Do not show or move Popp Bot.
+    [void][DeskUia]::SetWindowPos($popp, [IntPtr](-1), 0, 0, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010)
   } catch {
     Write-UiaLog "popp topmost $($_.Exception.Message)"
   }

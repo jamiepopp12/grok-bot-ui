@@ -1,3 +1,11 @@
+/** SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE. Z-order only, so Jamie can still move, resize, minimize, and close. */
+export const POPP_ZORDER_FLAGS = 0x0001 | 0x0002 | 0x0010;
+
+export function poppCoverLeavesControl(flags: number): boolean {
+  const showWindow = 0x0040;
+  return (flags & 0x0001) !== 0 && (flags & 0x0002) !== 0 && (flags & 0x0010) !== 0 && (flags & showWindow) === 0;
+}
+
 /** How long a transfer ignores a still-live poll while Grok Bot is restored and the next call starts. */
 export const HANDOFF_MS = 6_000;
 
