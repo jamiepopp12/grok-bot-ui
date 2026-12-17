@@ -362,6 +362,11 @@ export function useSecretary(settings: Settings): {
       noteSpeech();
       if (text) setHeardLine(text);
       bridge.deskLog(`partial-live ${phase} ${text}`.slice(0, 180));
+      const missedProbe = unresolvedTransfer(text);
+      if (missedProbe) {
+        setNote(missedProbe);
+        bridge.deskLog("transfer error not-on-roster");
+      }
       const mute = selfMuteCommand(text);
       if (mute) {
         pressMuteRef.current(mute);

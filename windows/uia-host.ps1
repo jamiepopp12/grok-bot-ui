@@ -854,8 +854,11 @@ function Get-WebControlCount($window) {
 }
 
 function Wait-GrokWebTree {
-  $ready = [SecretaryHost.Window]::MaximizeForTransfer()
-  if (-not $ready) { return $false }
+  $hwnd = [SecretaryHost.Window]::FindGrok()
+  if ($hwnd -eq [IntPtr]::Zero) { return $false }
+  $wasIconic = [SecretaryHost.Native]::IsIconic($hwnd)
+  [void][SecretaryHost.Window]::MaximizeForTransfer()
+  if (-not $wasIconic) { return $true }
   $deadline = (Get-Date).AddMilliseconds(1500)
   do {
     $root = Get-GrokRoot
