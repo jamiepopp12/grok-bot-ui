@@ -917,7 +917,7 @@ function Invoke-Click($id, $target, $queries) {
         }
       }
     }
-    if (-not $chosen) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" }
+    if (-not $chosen) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
   } elseif ($target -eq "sidebar") {
     $chosen = Find-Sidebar $buttons $queries
     if (-not $chosen) { return @{ id = $id; ok = $false; error = "sidebar-miss"; name = "" } }
