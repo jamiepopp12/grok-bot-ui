@@ -221,6 +221,16 @@ namespace SecretaryHost
         [PreserveSig] int SetDuckingPreference(int optOut);
     }
 
+
+    [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface ISimpleAudioVolume
+    {
+        [PreserveSig] int SetMasterVolume(float level, ref Guid eventContext);
+        [PreserveSig] int GetMasterVolume(out float level);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid eventContext);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    }
+
     [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     public interface IAudioMeterInformation
     {
@@ -464,6 +474,97 @@ namespace SecretaryHost
                 Native.Release(device);
                 Native.Release(enumerator);
             }
+        }
+    }
+
+
+    public class VolumeChange
+    {
+        public bool Ok;
+        public float Before;
+        public float After;
+    }
+
+    public static class Volume
+    {
+        public static VolumeChange RaiseGrok()
+        {
+            VolumeChange change = new VolumeChange();
+            change.Ok = false;
+            change.Before = -1f;
+            change.After = -1f;
+            Thread thread = new Thread(() =>
+            {
+                Native.CoInitializeEx(IntPtr.Zero, 0);
+                try { change = RaiseOnThread(); }
+                catch { change.Ok = false; }
+            });
+            thread.SetApartmentState(ApartmentState.MTA);
+            thread.Start();
+            thread.Join();
+            return change;
+        }
+
+        static VolumeChange RaiseOnThread()
+        {
+            VolumeChange change = new VolumeChange();
+            change.Before = -1f;
+            change.After = -1f;
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice device = null;
+            IAudioSessionManager2 manager = null;
+            IAudioSessionEnumerator sessions = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                if (enumerator.GetDefaultAudioEndpoint(Native.DataFlowRender, Native.RoleMultimedia, out device) < 0 || device == null) return change;
+                Guid iid = Native.IID_IAudioSessionManager2;
+                object instance;
+                if (device.Activate(ref iid, Native.ClsCtxAll, IntPtr.Zero, out instance) < 0 || instance == null) return change;
+                manager = (IAudioSessionManager2)instance;
+                if (manager.GetSessionEnumerator(out sessions) < 0 || sessions == null) return change;
+                int count;
+                if (sessions.GetCount(out count) < 0) return change;
+                for (int i = 0; i < count; i++)
+                {
+                    IAudioSessionControl control = null;
+                    try
+                    {
+                        if (sessions.GetSession(i, out control) < 0 || control == null) continue;
+                        IAudioSessionControl2 control2 = (IAudioSessionControl2)control;
+                        uint pid;
+                        if (control2.GetProcessId(out pid) < 0) continue;
+                        string name = "";
+                        try { name = Process.GetProcessById((int)pid).ProcessName ?? ""; } catch { name = ""; }
+                        if (!name.Equals("Grok Bot", StringComparison.OrdinalIgnoreCase) && !name.Equals("GrokBot", StringComparison.OrdinalIgnoreCase)) continue;
+                        ISimpleAudioVolume volume = (ISimpleAudioVolume)control;
+                        float before;
+                        if (volume.GetMasterVolume(out before) < 0) continue;
+                        change.Before = before;
+                        float after = before;
+                        if (before < 0.999f)
+                        {
+                            Guid context = Guid.Empty;
+                            if (volume.SetMasterVolume(1f, ref context) >= 0) volume.GetMasterVolume(out after);
+                        }
+                        change.After = after;
+                        change.Ok = true;
+                        return change;
+                    }
+                    finally
+                    {
+                        Native.Release(control);
+                    }
+                }
+            }
+            finally
+            {
+                Native.Release(sessions);
+                Native.Release(manager);
+                Native.Release(device);
+                Native.Release(enumerator);
+            }
+            return change;
         }
     }
 
@@ -1147,6 +1248,9 @@ while ($true) {
       if ($focused) { Write-Reply @{ id = $id; ok = $true } } else { Write-Reply @{ id = $id; ok = $false; error = "no_window" } }
     } elseif ($cmd -eq "snapshot") {
       Write-Reply (Get-Snapshot $id)
+    } elseif ($cmd -eq "volume") {
+      $raised = [SecretaryHost.Volume]::RaiseGrok()
+      Write-Reply @{ id = $id; ok = [bool]$raised.Ok; before = [double]$raised.Before; after = [double]$raised.After }
     } elseif ($cmd -eq "audio") {
       $audio = [SecretaryHost.Audio]::Read()
       $sessions = @()

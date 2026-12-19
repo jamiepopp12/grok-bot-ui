@@ -1000,6 +1000,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       ? settings.micDeviceId
       : "";
     bridge.deskLog(`mic capture start device=${micDevice || "system-default"}`);
+    mic.setGate(settings.micGate ?? 0.08);
     void mic
       .start(micDevice, {
         onLevel: (level) => {

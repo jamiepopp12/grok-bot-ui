@@ -2,7 +2,7 @@ import { redactSecrets } from "../core/errors";
 
 export interface HostCommand {
   id: number;
-  cmd: "ping" | "snapshot" | "audio" | "focus" | "click" | "prepare";
+  cmd: "ping" | "snapshot" | "audio" | "volume" | "focus" | "click" | "prepare";
   target?: "start-voice-chat" | "hang-up" | "return-to-call" | "sidebar";
   queries?: string[];
 }
@@ -24,6 +24,8 @@ export interface HostResponse {
   hangupName?: string;
   returnName?: string;
   endChat?: boolean;
+  before?: number;
+  after?: number;
   name?: string;
   windows?: number;
   signals?: string[];
@@ -70,6 +72,8 @@ export function parseHostLine(line: string): HostResponse | null {
       hangupName: typeof parsed.hangupName === "string" ? parsed.hangupName : undefined,
       returnName: typeof parsed.returnName === "string" ? parsed.returnName : undefined,
       endChat: parsed.endChat === true,
+      before: typeof parsed.before === "number" ? parsed.before : undefined,
+      after: typeof parsed.after === "number" ? parsed.after : undefined,
       name: typeof parsed.name === "string" ? parsed.name : undefined,
       windows: typeof parsed.windows === "number" ? parsed.windows : undefined,
       signals: Array.isArray(parsed.signals) ? parsed.signals.filter((item): item is string => typeof item === "string").slice(0, 16) : undefined,

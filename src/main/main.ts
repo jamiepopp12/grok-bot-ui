@@ -1421,10 +1421,23 @@ ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
   ipcMain.on("chat-cancel", (_event, id: string) => chatJobs.get(id)?.abort());
   ipcMain.on("speak-cancel", (_event, id: string) => speakJobs.get(id)?.abort());
 
+  let grokVolumeRaised = false;
   ipcMain.handle("secretary:poll", async () => {
     try {
       const snap = await uiaHost.request({ cmd: "snapshot" });
       const audio = await uiaHost.request({ cmd: "audio" });
+      const hangup = (snap.hangupName ?? "").trim().toLowerCase() === "hang up";
+      if (hangup && !grokVolumeRaised) {
+        grokVolumeRaised = true;
+        try {
+          const volume = await uiaHost.request({ cmd: "volume" });
+          log(`grok volume before=${volume.before ?? "?"} after=${volume.after ?? "?"}`);
+        } catch (error) {
+          grokVolumeRaised = false;
+          log(`grok volume ${messageOf(error)}`);
+        }
+      }
+      if (!hangup) grokVolumeRaised = false;
       return {
         ok: snap.ok || audio.ok,
         startName: snap.startName ?? "",

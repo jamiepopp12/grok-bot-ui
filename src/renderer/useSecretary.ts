@@ -412,6 +412,7 @@ export function useSecretary(settings: Settings): {
       bridge.deskLog(`transfer ui ${hangupDecisionMs(Date.now(), race.uiAt)}ms before grok`);
       applyRef.current({ type: "intent", intent });
     });
+    loop.setGate(settingsRef.current.micGate ?? 0.08);
     void loop
       .start(settingsRef.current.micDeviceId, {
         onStart() {

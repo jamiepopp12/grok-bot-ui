@@ -160,6 +160,8 @@ export interface Settings {
   dozeAfterSec: number;
   /** Seconds without Jamie's microphone speech during a live call before hang-up. 0 stays up. */
   callerQuietSec: number;
+  /** Microphone energy gate. Higher ignores more room noise. */
+  micGate: number;
   /** Speak "Sending to…" with local SAPI when no call is up. */
   speakConfirmations: boolean;
   /** Recorded when Jamie clicks the chat box once. */
