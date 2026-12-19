@@ -8,6 +8,7 @@ export interface UiaSnapshot {
   startName: string;
   hangupName: string;
   returnName?: string;
+  endChat?: boolean;
   connecting?: boolean;
   /** Present when the test or host already listed sidebar buttons. */
   buttons?: string[];
@@ -161,7 +162,7 @@ export async function driveCall(
         await port.wait(250);
         continue;
       }
-      const ready = await waitFor(port, (snap) => isStartVoiceChat(snap.startName));
+      const ready = await waitFor(port, (snap) => isStartVoiceChat(snap.startName) || snap.endChat === true);
       const hit = await port.clickStart();
       const name = hit.name || ready?.startName || "";
       if (!hit.ok || !isStartVoiceChat(name)) return { ok: false, clicks, error: "start-not-available" };

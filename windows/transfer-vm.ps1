@@ -391,8 +391,16 @@ try {
   }
   $modalOrder = [bool]($modalLine -and $endLine -and $startAfter -and (Stamp $endLine) -le (Stamp $startAfter))
   Add-Check "end and chat modal recovers" $modalOrder "modal=$modalLine end=$endLine start=$startAfter"
-  $liveAfter = @(Read-Lines $deskLog) | Select-Object -Skip $modalDesk | Where-Object { $_ -match "call \S+->live" } | Select-Object -First 1
-  Add-Check "live only after Hang up returns" ([bool]$liveAfter) $(if ($liveAfter) { $liveAfter } else { "call did not become live after the modal" })
+  $liveAfter = $null
+  $hangupSeen = $null
+  $liveDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $liveDeadline -and (-not $liveAfter -or -not $hangupSeen)) {
+    $afterModal = @(Read-Lines $deskLog) | Select-Object -Skip $modalDesk
+    if (-not $liveAfter) { $liveAfter = $afterModal | Where-Object { $_ -match "call \S+->live" } | Select-Object -First 1 }
+    if (-not $hangupSeen) { $hangupSeen = $afterModal | Where-Object { $_ -match "poll .*Hang up" } | Select-Object -First 1 }
+    if (-not $liveAfter -or -not $hangupSeen) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "live only after Hang up returns" ([bool]($liveAfter -and $hangupSeen)) $(if ($liveAfter -and $hangupSeen) { "$liveAfter | $hangupSeen" } else { "call did not become live after the modal live=$liveAfter hangup=$hangupSeen" })
   $phaseLog = @(Read-Lines $deskLog | Where-Object { $_ -match "phase \w+->\w+ reason=" })
   Add-Check "phase changes are logged" ($phaseLog.Count -ge 1) $(if ($phaseLog[0]) { $phaseLog[0] } else { "no phase log" })
 

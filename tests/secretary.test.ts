@@ -187,6 +187,35 @@ describe("secretary state machine", () => {
     expect(isSendMessage("Send message")).toBe(true);
     expect(isStartVoiceChat("Send message")).toBe(false);
 
+    const modalClicks: string[] = [];
+    let modalSnaps = 0;
+    const modalPort: UiaPort = {
+      async focus() {
+        return { ok: true };
+      },
+      async snapshot() {
+        modalSnaps += 1;
+        if (modalSnaps < 2) return { startName: "", hangupName: "", endChat: true, connecting: false };
+        return { startName: "", hangupName: "Hang up", connecting: false };
+      },
+      async clickStart() {
+        modalClicks.push("start");
+        return { ok: true, name: "Start voice chat" };
+      },
+      async clickHangup() {
+        return { ok: false };
+      },
+      async clickSidebar() {
+        return { ok: false, name: "" };
+      },
+      async wait() {
+        modalClicks.push("wait");
+      },
+    };
+    const recovered = await driveCall([{ type: "start-voice-chat" }], modalPort);
+    expect(recovered.ok).toBe(true);
+    expect(modalClicks).toEqual(["start"]);
+
     const live = calling();
     const ignored = reduceSecretary(live, { type: "wake" }, 10, { timeoutSec: TIMEOUT });
     expect(ignored.phase).toBe("calling");

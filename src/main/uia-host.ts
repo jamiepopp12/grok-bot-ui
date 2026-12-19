@@ -88,6 +88,7 @@ export function createHostPort(host: UiaHost): UiaPort {
         startName: response.startName ?? "",
         hangupName: response.hangupName ?? "",
         returnName: response.returnName ?? "",
+        endChat: response.endChat === true,
         connecting: response.connecting === true,
       };
     },
