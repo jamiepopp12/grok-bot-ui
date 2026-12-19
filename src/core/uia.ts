@@ -54,9 +54,15 @@ export function parseUiaPayload(raw: string): Record<string, unknown> | null {
   }
 }
 
+function reportedMethod(value: unknown): "invoke" | "click" | "fallback" {
+  if (value === "invoke" || value === "uia-invoke" || value === "uia-toggle" || value === "uia-default") return "invoke";
+  if (value === "click" || value === "uia-rect-click" || value === "uia-click") return "click";
+  return "fallback";
+}
+
 export function invokeResult(raw: string): UiaInvokeResult {
   const parsed = parseUiaPayload(raw);
-  const method = parsed?.method === "invoke" || parsed?.method === "click" ? parsed.method : "fallback";
+  const method = reportedMethod(parsed?.method);
   return {
     ok: parsed?.ok === true && method !== "fallback",
     method,

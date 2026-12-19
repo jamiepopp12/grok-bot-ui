@@ -973,6 +973,24 @@ html[data-overlay="float"] #root {
     linear-gradient(180deg, #123049 0%, #0a1c2e 42%, #031223 100%);
 }
 
+body:has(.popbot-shell[data-sleep="side"]),
+.popbot-shell[data-sleep="side"],
+.popbot-shell[data-sleep="side"] .popbot-titlebar,
+.popbot-shell[data-sleep="side"] .popbot-stage,
+.popbot-shell[data-sleep="side"] .popbot-side-sleep,
+.popbot-shell[data-sleep="side"] .popbot-side-sleep video {
+  background: #000;
+}
+
+.popbot-shell[data-sleep="side"]::before {
+  opacity: 0;
+}
+
+.popbot-shell[data-sleep="side"] .popbot-titlebar {
+  border-bottom-color: transparent;
+  backdrop-filter: none;
+}
+
 .popbot-shell::before {
   content: "";
   position: absolute;
@@ -1054,15 +1072,15 @@ html[data-overlay="float"] #root {
 .popbot-status {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 26px;
+  gap: 13px;
+  height: 52px;
   margin: 0;
-  padding: 0 12px 0 10px;
+  padding: 0 24px 0 20px;
   border-radius: 999px;
   background: rgba(8, 12, 20, 0.62);
   color: rgba(244, 247, 251, 0.9);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1;
   pointer-events: none;
@@ -1071,9 +1089,9 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-status-dot {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
   border-radius: 50%;
   background: #ff5d6c;
 }
@@ -1114,19 +1132,12 @@ html[data-overlay="float"] #root {
   transition: none;
 }
 
-.popbot-mouth {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-  opacity: 0;
-}
-
-.popbot-avatar-wrap[data-talking="true"] .popbot-mouth {
-  opacity: 1;
+.popbot-window-controls,
+.popbot-mic-control,
+.popbot-menu-btn {
+  position: relative;
+  z-index: 6;
+  pointer-events: auto;
 }
 
 .popbot-error-pill {
@@ -1150,6 +1161,13 @@ html[data-overlay="float"] #root {
 .popbot-shell[data-roam="on"] .popbot-titlebar,
 .popbot-shell[data-roam="on"] .popbot-stage {
   background: transparent;
+}
+
+.popbot-shell[data-sleep="side"],
+.popbot-shell[data-roam="on"][data-sleep="side"],
+.popbot-shell[data-roam="on"][data-sleep="side"] .popbot-titlebar,
+.popbot-shell[data-roam="on"][data-sleep="side"] .popbot-stage {
+  background: #000;
 }
 
 .popbot-avatar-wrap[data-presence="sleeping"] {
@@ -1231,7 +1249,13 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-mic-control .mic-bars {
-  height: 18px;
+  align-items: center;
+  height: 28px;
+  padding: 3px 8px;
+  border: 2px solid #7fe7ff;
+  border-radius: 8px;
+  background: rgba(4, 16, 24, 0.72);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 10px rgba(127, 231, 255, 0.35);
 }
 
 .popbot-mic-control .mic-bars span {
@@ -1239,30 +1263,82 @@ html[data-overlay="float"] #root {
   background: #7fe7ff;
 }
 
+.popbot-mic-control[data-muted="true"] .mic-bars {
+  border-color: #7fe7ff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 10px rgba(127, 231, 255, 0.28);
+}
+
 .popbot-mic-control[data-muted="true"] .mic-bars span {
   background: rgba(255, 255, 255, 0.35);
 }
 
 .popbot-mute {
-  width: auto;
-  min-width: 76px;
+  width: 36px;
+  min-width: 36px;
   height: 32px;
-  padding: 0 12px;
-  border: 1px solid rgba(127, 231, 255, 0.55);
-  border-radius: 999px;
-  background: transparent;
-  color: #f4f7fb;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  padding: 0;
+  border: 2px solid #7fe7ff;
+  border-radius: 8px;
+  background: rgba(4, 16, 24, 0.72);
+  color: #3ddc84;
+  display: grid;
+  place-items: center;
   cursor: pointer;
   -webkit-app-region: no-drag;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 10px rgba(127, 231, 255, 0.28);
+}
+
+.popbot-mute svg {
+  width: 26px;
+  height: 26px;
+  display: block;
 }
 
 .popbot-mute.is-muted {
-  border-color: transparent;
-  background: #8a2a2a;
-  color: #fff;
+  background: rgba(4, 16, 24, 0.72);
+  border-color: #7fe7ff;
+  color: #ff4d5a;
+}
+
+.popbot-mute:hover {
+  background: rgba(127, 231, 255, 0.1);
+}
+
+.popbot-native-emote {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  z-index: 2;
+  width: 480px;
+  height: 640px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.popbot-native-emote.is-sleep {
+  width: 570px;
+  height: 310px;
+  bottom: 63px;
+}
+
+.popbot-native-emote .emote-stage,
+.popbot-native-emote .emote-video,
+.popbot-native-emote .emote-still {
+  width: 480px;
+  height: 640px;
+  max-width: 480px;
+  max-height: 640px;
+  object-fit: contain;
+  background: transparent;
+}
+
+.popbot-native-emote.is-sleep .emote-stage,
+.popbot-native-emote.is-sleep .emote-video,
+.popbot-native-emote.is-sleep .emote-still {
+  width: 570px;
+  height: 310px;
+  max-width: 570px;
+  max-height: 310px;
 }
 
 .popbot-window-controls .is-close:hover {
@@ -1383,6 +1459,30 @@ html[data-overlay="float"] #root {
   align-items: center;
   justify-content: center;
   padding: 24px 24px 48px;
+}
+
+.popbot-gif-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 32px 36px;
+  pointer-events: none;
+}
+
+.popbot-gif-stage .secretary-portrait {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  width: auto;
+  height: auto;
+  max-width: min(72vw, 760px);
+  max-height: min(68vh, 620px);
+  object-fit: contain;
+  object-position: center center;
+  pointer-events: auto;
 }
 
 .popbot-shell .secretary-stage {

@@ -16,6 +16,8 @@ describe("call buttons", () => {
       name: "Hang up",
       error: undefined,
     });
+    expect(invokeResult('{"ok":true,"method":"uia-invoke","via":"name","name":"Start voice chat"}').ok).toBe(true);
+    expect(invokeResult('{"ok":true,"method":"uia-toggle","via":"name","name":"Mute"}')).toMatchObject({ ok: true, method: "invoke" });
     expect(invokeResult('{"ok":false,"method":"fallback","error":"not_found"}').ok).toBe(false);
     expect(defaultSettings().callButtonNames).toMatch(/Start voice chat/);
     expect(defaultSettings().learnedCall).toBeNull();

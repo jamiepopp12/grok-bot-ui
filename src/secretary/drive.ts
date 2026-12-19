@@ -1,4 +1,5 @@
 import { isHangupButton, isStartVoiceChat } from "./buttons";
+import { isReturnToCall } from "./call-signals";
 import type { SecretaryAction } from "./machine";
 import { splitTransferDrive, markTransferStep, type TransferRace } from "./race";
 import { bestSidebarButton } from "./sidebar";
@@ -6,6 +7,8 @@ import { bestSidebarButton } from "./sidebar";
 export interface UiaSnapshot {
   startName: string;
   hangupName: string;
+  returnName?: string;
+  endChat?: boolean;
   connecting?: boolean;
   /** Present when the test or host already listed sidebar buttons. */
   buttons?: string[];
@@ -15,7 +18,11 @@ export interface UiaPort {
   focus(): Promise<{ ok: boolean }>;
   snapshot(): Promise<UiaSnapshot>;
   clickStart(): Promise<{ ok: boolean; name?: string }>;
-  clickHangup(): Promise<{ ok: boolean; name?: string }>;
+  clickHangup(): Promise<{ ok: boolean; name?: string; error?: string }>;
+  /** Return to the live call when Hang up is not mounted because another chat is showing. */
+  clickReturn?(): Promise<{ ok: boolean; name?: string }>;
+  /** Restore a minimized Grok Bot so its web tree exists, then put Popp Bot back on top. */
+  ensureGrokReady?(): Promise<{ ok: boolean }>;
   clickSidebar(queries: string[]): Promise<{ ok: boolean; name?: string }>;
   wait(ms: number): Promise<void>;
 }
@@ -67,11 +74,50 @@ async function waitFor(port: UiaPort, ready: (snap: UiaSnapshot) => boolean, tri
  * Run one batch of secretary actions. Clicks are only Start voice chat, Hang up,
  * and a sidebar bot chosen by prefix. Send message is refused.
  */
+/** A bot opened by grokbot:// does not need a sidebar click. Offscreen buttons cannot cause sidebar-miss. */
+export function withoutSidebar(actions: SecretaryAction[], deepLink: boolean): SecretaryAction[] {
+  if (!deepLink) return actions;
+  return actions.filter((action) => action.type !== "select-sidebar");
+}
+
+export interface DeepLinkOpen {
+  ok: boolean;
+  started: boolean;
+}
+
+/** The grokbot:// handler is registered for this user or for the machine. An unregistered protocol must not be opened. */
+export function grokbotProtocolReady(present: { hkcu: boolean; hkcr: boolean }): boolean {
+  return present.hkcu || present.hkcr;
+}
+
+/**
+ * The chat link is opened when grokbot:// is registered, including while the probe is active.
+ * The sidebar click stays when that open does not run. Start voice chat is dropped when summon already pressed Call.
+ * Grok Bot's top-level window title stays "Grok Bot", so a title change is not the signal.
+ */
+export function planTransferDrive(actions: SecretaryAction[], opened: DeepLinkOpen | null): SecretaryAction[] {
+  if (!opened?.ok) return actions;
+  const next = withoutSidebar(actions, true);
+  if (!opened.started) return next;
+  return next.filter((action) => action.type !== "start-voice-chat");
+}
+
+/** Offscreen sidebar buttons still have Invoke. Scroll them into view when the pattern exists. */
+export function offscreenSidebarPlan(offscreen: boolean, canScroll: boolean): "invoke" | "scroll-then-invoke" {
+  if (offscreen && canScroll) return "scroll-then-invoke";
+  return "invoke";
+}
+
+function callControlsGone(snap: UiaSnapshot): boolean {
+  return !isHangupButton(snap.hangupName) && !isReturnToCall(snap.returnName ?? "") && !isReturnToCall(snap.hangupName);
+}
+
 export async function driveCall(
   actions: SecretaryAction[],
   port: UiaPort,
   race: TransferRace | null = null,
   now: () => number = Date.now,
+  options: { skipSidebar?: boolean } = {},
 ): Promise<DriveReport> {
   const split = splitTransferDrive(actions);
   const batches = split.first.length ? [split.first, split.later] : [actions];
@@ -87,18 +133,28 @@ export async function driveCall(
         continue;
       }
       if (action.type === "hang-up") {
-        const hit = await port.clickHangup();
+        let hit = await port.clickHangup();
+        if (hit.error === "call-still-live") return { ok: false, clicks, error: "call-still-live" };
         if (!hit.ok) {
           clicks.push("hang-up-absent");
-          continue;
+          if (port.ensureGrokReady) await port.ensureGrokReady();
+          hit = await port.clickHangup();
+          if (hit.error === "call-still-live") return { ok: false, clicks, error: "call-still-live" };
+          if (!hit.ok) {
+            const snap = await port.snapshot();
+            if (isHangupButton(snap.hangupName) || isReturnToCall(snap.hangupName)) return { ok: false, clicks, error: "hang-up-absent" };
+            continue;
+          }
         }
         if (!isHangupButton(hit.name ?? "")) return { ok: false, clicks, error: "hang-up-failed" };
         clicks.push("hang-up");
         if (race) Object.assign(race, markTransferStep(race, "hang-up", now()));
-        await waitFor(port, (next) => !isHangupButton(next.hangupName) || isStartVoiceChat(next.startName), 4);
+        const ended = await waitFor(port, callControlsGone, 15);
+        if (!ended) return { ok: false, clicks, error: "call-still-live" };
         continue;
       }
       if (action.type === "select-sidebar") {
+        if (options.skipSidebar) continue;
         const hit = await port.clickSidebar(action.queries);
         if (!hit.ok || !hit.name) return { ok: false, clicks, error: "sidebar-miss" };
         if (!bestSidebarButton([hit.name], action.queries)) return { ok: false, clicks, error: "sidebar-miss" };
@@ -106,10 +162,9 @@ export async function driveCall(
         await port.wait(250);
         continue;
       }
-      const ready = await waitFor(port, (snap) => isStartVoiceChat(snap.startName));
-      if (!ready) return { ok: false, clicks, error: "start-not-available" };
+      const ready = await waitFor(port, (snap) => isStartVoiceChat(snap.startName) || snap.endChat === true);
       const hit = await port.clickStart();
-      const name = hit.name || ready.startName;
+      const name = hit.name || ready?.startName || "";
       if (!hit.ok || !isStartVoiceChat(name)) return { ok: false, clicks, error: "start-not-available" };
       clicks.push("start-voice-chat");
       if (race) Object.assign(race, markTransferStep(race, "start-voice-chat", now()));

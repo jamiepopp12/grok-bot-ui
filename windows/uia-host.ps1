@@ -66,7 +66,48 @@ namespace SecretaryHost
         public static extern bool ShowWindow(IntPtr hWnd, int cmd);
 
         [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+
+        [DllImport("user32.dll")]
+        public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
+
+        public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        [DllImport("user32.dll")]
         public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT point);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+        public static bool OwnedBy(IntPtr owner, int x, int y)
+        {
+            if (owner == IntPtr.Zero) return false;
+            POINT point = new POINT();
+            point.X = x;
+            point.Y = y;
+            IntPtr under = WindowFromPoint(point);
+            if (under == IntPtr.Zero) return false;
+            uint ownerPid;
+            uint underPid;
+            GetWindowThreadProcessId(owner, out ownerPid);
+            GetWindowThreadProcessId(under, out underPid);
+            return ownerPid != 0 && ownerPid == underPid;
+        }
 
         [DllImport("user32.dll")]
         public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
@@ -178,6 +219,16 @@ namespace SecretaryHost
         [PreserveSig] int GetProcessId(out uint pid);
         [PreserveSig] int IsSystemSoundsSession();
         [PreserveSig] int SetDuckingPreference(int optOut);
+    }
+
+
+    [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface ISimpleAudioVolume
+    {
+        [PreserveSig] int SetMasterVolume(float level, ref Guid eventContext);
+        [PreserveSig] int GetMasterVolume(out float level);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid eventContext);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
     }
 
     [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -426,6 +477,97 @@ namespace SecretaryHost
         }
     }
 
+
+    public class VolumeChange
+    {
+        public bool Ok;
+        public float Before;
+        public float After;
+    }
+
+    public static class Volume
+    {
+        public static VolumeChange RaiseGrok()
+        {
+            VolumeChange change = new VolumeChange();
+            change.Ok = false;
+            change.Before = -1f;
+            change.After = -1f;
+            Thread thread = new Thread(() =>
+            {
+                Native.CoInitializeEx(IntPtr.Zero, 0);
+                try { change = RaiseOnThread(); }
+                catch { change.Ok = false; }
+            });
+            thread.SetApartmentState(ApartmentState.MTA);
+            thread.Start();
+            thread.Join();
+            return change;
+        }
+
+        static VolumeChange RaiseOnThread()
+        {
+            VolumeChange change = new VolumeChange();
+            change.Before = -1f;
+            change.After = -1f;
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice device = null;
+            IAudioSessionManager2 manager = null;
+            IAudioSessionEnumerator sessions = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                if (enumerator.GetDefaultAudioEndpoint(Native.DataFlowRender, Native.RoleMultimedia, out device) < 0 || device == null) return change;
+                Guid iid = Native.IID_IAudioSessionManager2;
+                object instance;
+                if (device.Activate(ref iid, Native.ClsCtxAll, IntPtr.Zero, out instance) < 0 || instance == null) return change;
+                manager = (IAudioSessionManager2)instance;
+                if (manager.GetSessionEnumerator(out sessions) < 0 || sessions == null) return change;
+                int count;
+                if (sessions.GetCount(out count) < 0) return change;
+                for (int i = 0; i < count; i++)
+                {
+                    IAudioSessionControl control = null;
+                    try
+                    {
+                        if (sessions.GetSession(i, out control) < 0 || control == null) continue;
+                        IAudioSessionControl2 control2 = (IAudioSessionControl2)control;
+                        uint pid;
+                        if (control2.GetProcessId(out pid) < 0) continue;
+                        string name = "";
+                        try { name = Process.GetProcessById((int)pid).ProcessName ?? ""; } catch { name = ""; }
+                        if (!name.Equals("Grok Bot", StringComparison.OrdinalIgnoreCase) && !name.Equals("GrokBot", StringComparison.OrdinalIgnoreCase)) continue;
+                        ISimpleAudioVolume volume = (ISimpleAudioVolume)control;
+                        float before;
+                        if (volume.GetMasterVolume(out before) < 0) continue;
+                        change.Before = before;
+                        float after = before;
+                        if (before < 0.999f)
+                        {
+                            Guid context = Guid.Empty;
+                            if (volume.SetMasterVolume(1f, ref context) >= 0) volume.GetMasterVolume(out after);
+                        }
+                        change.After = after;
+                        change.Ok = true;
+                        return change;
+                    }
+                    finally
+                    {
+                        Native.Release(control);
+                    }
+                }
+            }
+            finally
+            {
+                Native.Release(sessions);
+                Native.Release(manager);
+                Native.Release(device);
+                Native.Release(enumerator);
+            }
+            return change;
+        }
+    }
+
     public static class Window
     {
         public static IntPtr FindGrok()
@@ -434,7 +576,7 @@ namespace SecretaryHost
             int best = 0;
             Native.EnumWindows((hwnd, lparam) =>
             {
-                if (!Native.IsWindowVisible(hwnd)) return true;
+                if (!Native.IsWindowVisible(hwnd) && !Native.IsIconic(hwnd)) return true;
                 StringBuilder title = new StringBuilder(512);
                 Native.GetWindowText(hwnd, title, title.Capacity);
                 string text = title.ToString();
@@ -460,10 +602,84 @@ namespace SecretaryHost
         {
             IntPtr hwnd = FindGrok();
             if (hwnd == IntPtr.Zero) return false;
-            Native.ShowWindow(hwnd, 9);
-            Native.keybd_event(0x12, 0, 0, UIntPtr.Zero);
-            Native.keybd_event(0x12, 0, 2, UIntPtr.Zero);
-            return Native.SetForegroundWindow(hwnd);
+            // SW_SHOWNOACTIVATE. The click runs on Grok Bot while Popp Bot stays the front window.
+            Native.ShowWindow(hwnd, 4);
+            return true;
+        }
+
+        public static IntPtr FindPopp()
+        {
+            int wanted = 0;
+            string raw = Environment.GetEnvironmentVariable("POPP_PID");
+            if (!string.IsNullOrEmpty(raw)) int.TryParse(raw, out wanted);
+            if (wanted <= 0) return IntPtr.Zero;
+            IntPtr found = IntPtr.Zero;
+            int bestArea = -1;
+            Native.EnumWindows((hwnd, lparam) =>
+            {
+                uint pid;
+                Native.GetWindowThreadProcessId(hwnd, out pid);
+                if ((int)pid != wanted) return true;
+                if (!Native.IsWindowVisible(hwnd) && !Native.IsIconic(hwnd)) return true;
+                StringBuilder title = new StringBuilder(512);
+                Native.GetWindowText(hwnd, title, title.Capacity);
+                if (title.Length == 0) return true;
+                Native.RECT rect;
+                int area = 0;
+                if (Native.GetWindowRect(hwnd, out rect))
+                {
+                    area = Math.Max(0, rect.Right - rect.Left) * Math.Max(0, rect.Bottom - rect.Top);
+                }
+                if (found == IntPtr.Zero || area > bestArea)
+                {
+                    found = hwnd;
+                    bestArea = area;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        public static void CoverPopp()
+        {
+            IntPtr popp = FindPopp();
+            if (popp == IntPtr.Zero) return;
+            if (Native.IsIconic(popp) || !Native.IsWindowVisible(popp)) return;
+            // Z-order only. Do not move, resize, activate, or pull a minimized window back.
+            Native.SetWindowPos(popp, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        }
+
+        public static bool MaximizeForTransfer()
+        {
+            IntPtr hwnd = FindGrok();
+            if (hwnd == IntPtr.Zero) return false;
+            if (Native.IsIconic(hwnd) || !Native.IsZoomed(hwnd)) Native.ShowWindow(hwnd, 3);
+            CoverPopp();
+            return true;
+        }
+
+        public static bool TryStartPoint(out int x, out int y)
+        {
+            x = 0;
+            y = 0;
+            IntPtr hwnd = FindGrok();
+            if (hwnd == IntPtr.Zero) return false;
+            Native.RECT rect;
+            if (!Native.GetClientRect(hwnd, out rect)) return false;
+            Native.POINT point = new Native.POINT();
+            point.X = rect.Right;
+            point.Y = rect.Bottom;
+            if (!Native.ClientToScreen(hwnd, ref point)) return false;
+            uint dpi = Native.GetDpiForWindow(hwnd);
+            if (dpi == 0) dpi = 120;
+            x = point.X - (int)Math.Round(333.0 * dpi / 120.0);
+            y = point.Y - (int)Math.Round(48.0 * dpi / 120.0);
+            return true;
+        }
+
+        public static bool CallFallbackClick()
+        {
+            return false;
         }
     }
 }
@@ -487,6 +703,7 @@ if (Test-Path $signalFile) {
   if ($loaded.returnToCall) { $script:ReturnToCall = @($loaded.returnToCall) }
   if ($loaded.start) { $script:StartButtons = @($loaded.start) }
 }
+$script:StartButtons = @($script:StartButtons | Where-Object { $_ -and $_ -ne "Voice chat" -and $_ -ne "Call" })
 
 Add-Type -TypeDefinition @'
 using System;
@@ -616,16 +833,45 @@ function Test-Listed([string]$text, $list) {
   return $false
 }
 
+function Test-ExactName([string]$name, $list) {
+  if (-not $name) { return $false }
+  $label = $name.Trim().ToLowerInvariant()
+  foreach ($item in @($list)) {
+    $want = ([string]$item).Trim().ToLowerInvariant()
+    if ($want -and $label -eq $want) { return $true }
+  }
+  return $false
+}
+
+function Test-ReturnName([string]$name) {
+  if (-not $name) { return $false }
+  $label = $name.Trim().ToLowerInvariant()
+  return ($label -eq "return to the voice chat") -or $label.StartsWith("return to the voice chat ")
+}
+
+function Test-InTranscript($element) {
+  $cursor = $element
+  $guard = 0
+  while ($cursor -and $guard -lt 24) {
+    $name = ""
+    try { $name = [string]$cursor.Current.Name } catch { $name = "" }
+    if ($name.Trim().Equals("Conversation transcript", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    try { $cursor = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cursor) } catch { break }
+    $guard++
+  }
+  return $false
+}
+
 function Test-Button($element) {
   try { return [string]$element.Current.ControlType.ProgrammaticName -eq "ControlType.Button" } catch { return $false }
 }
 
 function Test-HangupName([string]$name) {
-  return Test-Listed $name $script:HangupButtons
+  return Test-ExactName $name $script:HangupButtons
 }
 
 function Test-StartName([string]$name) {
-  return Test-Listed $name $script:StartButtons
+  return Test-ExactName $name $script:StartButtons
 }
 
 function Get-ControlTexts($element) {
@@ -688,13 +934,28 @@ function Invoke-Allowed($element) {
   try { $ok = $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
   if ($ok -and $pattern) {
     $pattern.Invoke()
+    $script:LastMethod = "uia-invoke"
     return $true
+  }
+  $legacy = $null
+  $hasLegacy = $false
+  try { $hasLegacy = $element.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$legacy) } catch { $hasLegacy = $false }
+  if ($hasLegacy -and $legacy) {
+    try {
+      $legacy.DoDefaultAction()
+      $script:LastMethod = "uia-default"
+      return $true
+    } catch {}
   }
   $rect = $element.Current.BoundingRectangle
   if ($rect.Width -lt 2 -or $rect.Height -lt 2) { return $false }
   $x = [int]($rect.X + ($rect.Width / 2))
   $y = [int]($rect.Y + ($rect.Height / 2))
+  $owner = [SecretaryHost.Window]::FindGrok()
+  if (-not [SecretaryHost.Native]::OwnedBy($owner, $x, $y)) { return $false }
   [SecretaryHost.Native]::Click($x, $y)
+  [void][SecretaryHost.Window]::MaximizeForTransfer()
+  $script:LastMethod = "uia-rect-click"
   return $true
 }
 
@@ -707,6 +968,9 @@ function Get-Snapshot($id) {
   }
   $startName = ""
   $hangupName = ""
+  $returnName = ""
+  $sawEndChat = $false
+  $sawCancel = $false
   $signals = @()
   $candidates = @()
   $titles = @()
@@ -718,56 +982,175 @@ function Get-Snapshot($id) {
     } catch {}
     if (-not $connecting) { $connecting = Test-Connecting $window }
     foreach ($element in @(Get-WindowElements $window)) {
-      foreach ($text in @(Get-ControlTexts $element)) {
-        if ($candidates.Count -lt 16 -and $text.Length -le 80 -and -not ($candidates -contains $text)) { $candidates += $text }
-        if ((Test-Listed $text $script:LiveSignals) -and -not ($signals -contains $text)) { $signals += $text }
-        if ((Test-StartName $text) -and -not $startName) { $startName = "Start voice chat" }
-        if ((Test-HangupName $text) -and (Test-Button $element) -and -not $hangupName) {
-          $hangupName = $text
-          $script:CachedHangup = $element
-        }
-      }
+      if (Test-InTranscript $element) { continue }
+      $type = ""
+      try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { continue }
+      $button = $type -eq "ControlType.Button"
+      $link = $type -eq "ControlType.Hyperlink"
+      if (-not $button -and -not $link) { continue }
+      $text = ""
+      try { $text = [string]$element.Current.Name } catch { continue }
+      if (-not $text) { continue }
+      $isReturn = Test-ReturnName $text
+      if (-not $button -and -not $isReturn) { continue }
+      if ($candidates.Count -lt 16 -and $text.Length -le 80 -and -not ($candidates -contains $text)) { $candidates += $text }
+      $isLive = $button -and (Test-ExactName $text $script:LiveSignals)
+      if (($isLive -or $isReturn) -and -not ($signals -contains $text)) { $signals += $text }
+      if ($button -and (Test-StartName $text) -and -not $startName) { $startName = "Start voice chat" }
+      if ($button -and (Test-HangupName $text) -and -not $hangupName) { $hangupName = $text }
+      if ($button -and $text.Trim().ToLowerInvariant() -eq "end and chat") { $sawEndChat = $true }
+      if ($button -and $text.Trim().ToLowerInvariant() -eq "cancel") { $sawCancel = $true }
+      if ($isReturn -and -not $returnName) { $returnName = $text }
     }
   }
   $call = "unknown"
-  if ($signals.Count -gt 0 -or $hangupName) { $call = "live" }
+  if ($hangupName) { $call = "live" }
   elseif ($connecting) { $call = "connecting" }
   elseif ($startName) { $call = "idle" }
-  if (-not $hangupName -and $signals.Count -gt 0) { $hangupName = [string]$signals[0] }
-  return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName; windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles) }
+  $endChat = [bool]($sawEndChat -and $sawCancel -and -not $hangupName)
+  return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName; returnName = $returnName; endChat = $endChat; windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles) }
 }
 
-$script:CachedHangup = $null
-
-function Find-AcrossGrok([scriptblock]$match, [switch]$buttonsOnly) {
+function Find-AcrossGrok([scriptblock]$match, [switch]$buttonsOnly, [switch]$allowLink) {
   foreach ($window in @(Get-GrokWindows)) {
     foreach ($element in @(Get-WindowElements $window)) {
-      if ($buttonsOnly -and -not (Test-Button $element)) { continue }
-      foreach ($text in @(Get-ControlTexts $element)) {
-        if (& $match $text) { return @{ element = $element; text = $text } }
-      }
+      if (Test-InTranscript $element) { continue }
+      $type = ""
+      try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { continue }
+      $button = $type -eq "ControlType.Button"
+      $link = $type -eq "ControlType.Hyperlink"
+      if ($buttonsOnly -and -not $button -and -not ($allowLink -and $link)) { continue }
+      if (-not $buttonsOnly -and -not $button -and -not $link) { continue }
+      $text = ""
+      try { $text = [string]$element.Current.Name } catch { continue }
+      if (-not $text) { continue }
+      if (& $match $text) { return @{ element = $element; text = $text } }
     }
   }
   return $null
 }
 
-function Get-CachedHangup($window) {
-  if ($script:CachedHangup) {
-    try {
-      $name = (Get-ControlTexts $script:CachedHangup | Select-Object -First 1)
-      if (Test-HangupName $name) { return $script:CachedHangup }
-    } catch {}
-    $script:CachedHangup = $null
-  }
-  $hit = Find-AcrossGrok { param($text) Test-HangupName $text } -buttonsOnly
-  if ($hit) {
-    $script:CachedHangup = $hit.element
-    return $hit.element
+function Find-HangupLive {
+  return Find-AcrossGrok { param($text) Test-HangupName $text } -buttonsOnly
+}
+
+function Find-ReturnLive {
+  return Find-AcrossGrok { param($text) Test-ReturnName $text } -buttonsOnly -allowLink
+}
+
+function Wait-CallEnded {
+  $deadline = (Get-Date).AddSeconds(3)
+  do {
+    if (-not (Find-HangupLive) -and -not (Find-ReturnLive)) { return $true }
+    Start-Sleep -Milliseconds 200
+  } while ((Get-Date) -lt $deadline)
+  return $false
+}
+
+function Get-WebControlCount($window) {
+  if (-not $window) { return 0 }
+  $count = 0
+  try {
+    $all = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($element in @($all)) {
+      $type = ""
+      try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { continue }
+      if ($type -match "Button|ListItem|Custom|Group|Hyperlink") { $count += 1 }
+      if ($count -gt 0) { return $count }
+    }
+  } catch { return 0 }
+  return $count
+}
+
+function Wait-GrokWebTree {
+  $hwnd = [SecretaryHost.Window]::FindGrok()
+  if ($hwnd -eq [IntPtr]::Zero) { return $false }
+  $wasIconic = [SecretaryHost.Native]::IsIconic($hwnd)
+  [void][SecretaryHost.Window]::MaximizeForTransfer()
+  if (-not $wasIconic) { return $true }
+  $deadline = (Get-Date).AddMilliseconds(1500)
+  do {
+    $root = Get-GrokRoot
+    if ((Get-WebControlCount $root) -gt 0) { return $true }
+    Start-Sleep -Milliseconds 100
+  } while ((Get-Date) -lt $deadline)
+  return $false
+}
+
+function Find-NamedButton([string]$want) {
+  foreach ($window in @(Get-GrokWindows)) {
+    foreach ($element in @(Get-Buttons $window)) {
+      if (Test-InTranscript $element) { continue }
+      if (-not (Test-Button $element)) { continue }
+      $label = Get-ButtonName $element
+      if ($label.Trim().ToLowerInvariant() -eq $want) { return $element }
+    }
   }
   return $null
 }
 
+function Invoke-NamedButton($element) {
+  if (-not $element -or -not (Test-Button $element)) { return $false }
+  if (Test-InTranscript $element) { return $false }
+  $pattern = $null
+  $ok = $false
+  try { $ok = $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
+  if (-not $ok -or -not $pattern) { return $false }
+  $pattern.Invoke()
+  $script:LastMethod = "uia-invoke"
+  return $true
+}
+
+function Find-StartButton {
+  foreach ($window in @(Get-GrokWindows)) {
+    foreach ($element in @(Get-Buttons $window)) {
+      if (Test-InTranscript $element) { continue }
+      if (Test-StartName (Get-ButtonName $element)) { return $element }
+    }
+  }
+  return $null
+}
+
+function Dismiss-EndChat {
+  $end = Find-NamedButton "end and chat"
+  $cancel = Find-NamedButton "cancel"
+  if (-not $end -or -not $cancel) { return $false }
+  if (-not (Invoke-NamedButton $end)) { return $false }
+  $deadline = (Get-Date).AddSeconds(4)
+  do {
+    if (Find-StartButton) { return $true }
+    Start-Sleep -Milliseconds 200
+  } while ((Get-Date) -lt $deadline)
+  return $false
+}
+
+function Invoke-VerifiedStartPoint {
+  $x = 0
+  $y = 0
+  if (-not [SecretaryHost.Window]::TryStartPoint([ref]$x, [ref]$y)) { return $false }
+  $point = New-Object System.Windows.Point([double]$x, [double]$y)
+  $element = $null
+  try { $element = [System.Windows.Automation.AutomationElement]::FromPoint($point) } catch { return $false }
+  if (-not $element) { return $false }
+  if (Test-InTranscript $element) { return $false }
+  $type = ""
+  try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { return $false }
+  if ($type -ne "ControlType.Button") { return $false }
+  $label = ""
+  try { $label = [string]$element.Current.Name } catch { return $false }
+  if (-not (Test-StartName $label)) { return $false }
+  $owner = [SecretaryHost.Window]::FindGrok()
+  if (-not [SecretaryHost.Native]::OwnedBy($owner, $x, $y)) { return $false }
+  return Invoke-Allowed $element
+}
+
 function Invoke-Click($id, $target, $queries) {
+  if ($target -eq "hang-up") {
+    $hwnd = [SecretaryHost.Window]::FindGrok()
+    if ($hwnd -ne [IntPtr]::Zero -and [SecretaryHost.Native]::IsIconic($hwnd)) { [void](Wait-GrokWebTree) }
+  } elseif ($target -eq "sidebar" -or $target -eq "start-voice-chat") {
+    [void](Wait-GrokWebTree)
+  }
   $windows = @(Get-GrokWindows)
   if ($windows.Count -eq 0) { return @{ id = $id; ok = $false; error = "no_window" } }
   $window = Get-GrokRoot
@@ -780,15 +1163,38 @@ function Invoke-Click($id, $target, $queries) {
       if ($label.Trim().ToLowerInvariant() -eq "send message") { continue }
       if (Test-StartName $label) { $chosen = $element; break }
     }
-    if (-not $chosen) { return @{ id = $id; ok = $false; error = "start-not-available"; name = "" } }
-  } elseif ($target -eq "hang-up") {
-    $chosen = Get-CachedHangup $window
     if (-not $chosen) {
-      $back = Find-AcrossGrok { param($text) Test-Listed $text $script:ReturnToCall } -buttonsOnly
+      $hit = Find-AcrossGrok { param($text) Test-StartName $text } -buttonsOnly
+      if ($hit) { $chosen = $hit.element }
+    }
+    if (-not $chosen) {
+      if (Dismiss-EndChat) { $chosen = Find-StartButton }
+
+    }
+    if (-not $chosen) {
+      if (Invoke-VerifiedStartPoint) {
+        return @{ id = $id; ok = $true; name = "Start voice chat"; method = "verified-point" }
+      }
+      return @{ id = $id; ok = $false; error = "start-not-available"; name = "" }
+    }
+  } elseif ($target -eq "return-to-call") {
+    $back = Find-ReturnLive
+    if (-not $back) { return @{ id = $id; ok = $false; error = "return-absent"; name = "" } }
+    $chosen = $back.element
+  } elseif ($target -eq "hang-up") {
+    foreach ($element in $buttons) {
+      $label = Get-ButtonName $element
+      if (Test-HangupName $label) { $chosen = $element; break }
+    }
+    if (-not $chosen) {
+      $back = Find-ReturnLive
       if ($back) {
         [void](Invoke-Allowed $back.element)
         Start-Sleep -Milliseconds 400
-        $chosen = Get-CachedHangup $window
+        foreach ($element in @(Get-Buttons (Get-GrokRoot))) {
+          $label = Get-ButtonName $element
+          if (Test-HangupName $label) { $chosen = $element; break }
+        }
       }
     }
     if (-not $chosen) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
@@ -801,9 +1207,23 @@ function Invoke-Click($id, $target, $queries) {
   $name = Get-ButtonName $chosen
   if ($target -eq "start-voice-chat" -and -not (Test-StartName $name)) { return @{ id = $id; ok = $false; error = "refused"; name = "" } }
   if ($target -eq "hang-up" -and -not (Test-HangupName $name)) { return @{ id = $id; ok = $false; error = "refused"; name = "" } }
+  if ($target -eq "sidebar") {
+    try {
+      if ($chosen.Current.IsOffscreen) {
+        $scroll = $null
+        $canScroll = $false
+        try { $canScroll = $chosen.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll) } catch { $canScroll = $false }
+        if ($canScroll -and $scroll) { $scroll.ScrollIntoView() }
+      }
+    } catch {}
+  }
   $invoked = Invoke-Allowed $chosen
   if (-not $invoked) { return @{ id = $id; ok = $false; error = "click-failed"; name = $name } }
-  return @{ id = $id; ok = $true; name = $name }
+  if ($target -eq "hang-up" -and -not (Wait-CallEnded)) {
+    return @{ id = $id; ok = $false; error = "call-still-live"; name = $name }
+  }
+  $method = if ($script:LastMethod) { $script:LastMethod } else { "uia-invoke" }
+  return @{ id = $id; ok = $true; name = $name; method = $method }
 }
 
 Write-Reply @{ id = 0; ok = $true; ready = $true }
@@ -820,11 +1240,17 @@ while ($true) {
     $cmd = [string]$command.cmd
     if ($cmd -eq "ping") {
       Write-Reply @{ id = $id; ok = $true }
+    } elseif ($cmd -eq "prepare") {
+      $ready = Wait-GrokWebTree
+      if ($ready) { Write-Reply @{ id = $id; ok = $true } } else { Write-Reply @{ id = $id; ok = $false; error = "no_window" } }
     } elseif ($cmd -eq "focus") {
       $focused = [SecretaryHost.Window]::Focus()
       if ($focused) { Write-Reply @{ id = $id; ok = $true } } else { Write-Reply @{ id = $id; ok = $false; error = "no_window" } }
     } elseif ($cmd -eq "snapshot") {
       Write-Reply (Get-Snapshot $id)
+    } elseif ($cmd -eq "volume") {
+      $raised = [SecretaryHost.Volume]::RaiseGrok()
+      Write-Reply @{ id = $id; ok = [bool]$raised.Ok; before = [double]$raised.Before; after = [double]$raised.After }
     } elseif ($cmd -eq "audio") {
       $audio = [SecretaryHost.Audio]::Read()
       $sessions = @()

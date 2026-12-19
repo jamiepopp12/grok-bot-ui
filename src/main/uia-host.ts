@@ -18,7 +18,7 @@ export class UiaHost {
     const child = spawn(
       "powershell.exe",
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", this.scriptPath()],
-      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, POPP_PID: String(process.pid) } },
     );
     this.child = child;
     child.stdout.setEncoding("utf8");
@@ -87,6 +87,8 @@ export function createHostPort(host: UiaHost): UiaPort {
       return {
         startName: response.startName ?? "",
         hangupName: response.hangupName ?? "",
+        returnName: response.returnName ?? "",
+        endChat: response.endChat === true,
         connecting: response.connecting === true,
       };
     },
@@ -96,7 +98,15 @@ export function createHostPort(host: UiaHost): UiaPort {
     },
     async clickHangup() {
       const response = await host.request({ cmd: "click", target: "hang-up" });
+      return { ok: response.ok, name: response.name ?? "", error: response.error };
+    },
+    async clickReturn() {
+      const response = await host.request({ cmd: "click", target: "return-to-call" });
       return { ok: response.ok, name: response.name ?? "" };
+    },
+    async ensureGrokReady() {
+      const response = await host.request({ cmd: "prepare" });
+      return { ok: response.ok };
     },
     async clickSidebar(queries) {
       const response = await host.request({ cmd: "click", target: "sidebar", queries });

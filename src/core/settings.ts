@@ -74,6 +74,8 @@ const settingsSchema = z.object({
   roamPinned: z.boolean().default(false),
   dozeAfterSec: z.number().int().min(0).max(900).default(DOZE_AFTER_SEC_DEFAULT),
   callerQuietSec: z.number().int().min(0).max(300).default(30),
+  /** Microphone energy gate. Higher ignores more room noise. */
+  micGate: z.number().min(0.01).max(0.3).default(0.08),
   speakConfirmations: z.boolean().default(true),
   learnedComposer: z
     .object({

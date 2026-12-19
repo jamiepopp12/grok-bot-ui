@@ -43,6 +43,8 @@ export function matchRosterBot(label: string): DeskBot | null {
 }
 
 const CLEAR_TRANSFER_PHRASES = [
+  "transfer me back to",
+  "transfer back to",
   "transfer me to",
   "transfer to",
   "let me talk to",
@@ -61,6 +63,24 @@ export function hasClearTransferPhrase(transcript: string): boolean {
 }
 
 /** A transfer phrase plus a roster name, or a whole-line hang-up. Anything else waits for the model. */
+/** A transfer phrase that does not name a roster bot. The caller shows this instead of guessing. */
+export function unresolvedTransfer(transcript: string, phrases: PhraseLists = defaultPhraseLists()): string | null {
+  if (!hasClearTransferPhrase(transcript)) return null;
+  if (findTransfer(transcript, phrases.transfer)) return null;
+  return "I couldn't find that bot";
+}
+
+export const TRANSFER_SETTLE_MS = 1200;
+
+/**
+ * A partial line never decides that the bot is missing. "transfer me to..." can still become Homer.
+ * A final line, or 1.2s with no new speech, can.
+ */
+export function transferMissReady(kind: "partial" | "final", quietMs: number): boolean {
+  if (kind === "final") return true;
+  return quietMs >= TRANSFER_SETTLE_MS;
+}
+
 export function localIntent(transcript: string, phrases: PhraseLists = defaultPhraseLists()): Intent {
   if (isStandaloneHangup(transcript, phrases.hangup)) return { type: "hangup" };
   const bot = findTransfer(transcript, phrases.transfer);
@@ -74,7 +94,7 @@ export function intentMessages(transcript: string): IntentMessage[] {
     {
       role: "system",
       content:
-        'You classify one spoken line for a call secretary. Reply with JSON only: {"intent":"transfer"|"hangup"|"none","bot":""}. Transfer only for a clear hand-off: transfer me to, let me talk to, put me through to, switch to, get me, send me to. "message X", "tell X", "ask X", or talking about X is none. Use hangup when they want this call ended. bot is the roster name, or empty.',
+        'You classify one spoken line for a call secretary. Reply with JSON only: {"intent":"transfer"|"hangup"|"none","bot":""}. Transfer only for a clear hand-off: transfer me to, transfer me back to, let me talk to, put me through to, switch to, get me, send me to. "message X", "tell X", "ask X", or talking about X is none. Use hangup when they want this call ended. bot is the roster name, or empty.',
     },
     {
       role: "user",

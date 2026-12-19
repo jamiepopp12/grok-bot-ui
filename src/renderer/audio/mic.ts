@@ -6,7 +6,12 @@ export class MicLoop {
   private context: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private paused = false;
-  private readonly vad = new EnergyVad({ sampleRate: 16000, partialEveryMs: 280 });
+  private vad = new EnergyVad({ sampleRate: 16000, partialEveryMs: 280, absoluteStart: 0.08 });
+
+  setGate(level: number): void {
+    const gate = Math.max(0.01, Math.min(0.3, level));
+    this.vad = new EnergyVad({ sampleRate: 16000, partialEveryMs: 280, absoluteStart: gate });
+  }
 
   setPaused(paused: boolean): void {
     this.paused = paused;

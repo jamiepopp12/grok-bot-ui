@@ -25,20 +25,86 @@ export function matchSignal(text: string, list: readonly string[]): string | nul
   return null;
 }
 
+export function exactListed(text: string, list: readonly string[]): boolean {
+  const label = norm(text);
+  if (!label) return false;
+  return list.some((item) => norm(item) === label);
+}
+
+/** "Return to the voice chat" or that phrase plus the bot name. A sentence that only mentions it does not count. */
+export function isReturnPrefix(text: string): boolean {
+  const label = norm(text);
+  return label === "return to the voice chat" || label.startsWith("return to the voice chat ");
+}
+
+export interface UiaControl {
+  controlType: string;
+  name: string;
+  inTranscript?: boolean;
+}
+
+function controlKind(controlType: string): "button" | "hyperlink" | "other" {
+  const type = controlType.trim().toLowerCase();
+  if (type === "button" || type.endsWith(".button")) return "button";
+  if (type === "hyperlink" || type.endsWith(".hyperlink")) return "hyperlink";
+  return "other";
+}
+
+/**
+ * A live call control is a Button, or a Hyperlink whose name is the return-to-call prefix.
+ * Text inside the Conversation transcript is never a control, even when it quotes one.
+ */
+export function acceptedCallControl(input: UiaControl): "hangup" | "return" | "start" | "live" | null {
+  if (input.inTranscript) return null;
+  const kind = controlKind(input.controlType);
+  if (kind === "other") return null;
+  if (kind === "button" && exactListed(input.name, HANGUP_BUTTONS)) return "hangup";
+  if (isReturnPrefix(input.name)) return "return";
+  if (kind === "button" && exactListed(input.name, START_BUTTONS)) return "start";
+  if (kind === "button" && exactListed(input.name, LIVE_SIGNALS)) return "live";
+  return null;
+}
+
+/** Snapshot fields from real controls. A live phrase in the transcript does not fill hangupName. */
+export function snapshotFromControls(controls: UiaControl[]): {
+  call: CallVerdict;
+  startName: string;
+  hangupName: string;
+  signals: string[];
+} {
+  let startName = "";
+  let hangupName = "";
+  const signals: string[] = [];
+  for (const control of controls) {
+    const hit = acceptedCallControl(control);
+    if (!hit) continue;
+    if (hit === "start") {
+      if (!startName) startName = control.name;
+      continue;
+    }
+    if ((hit === "hangup" || hit === "return") && !hangupName) hangupName = control.name;
+    if (!signals.includes(control.name)) signals.push(control.name);
+  }
+  let call: CallVerdict = "unknown";
+  if (hangupName && exactListed(hangupName, HANGUP_BUTTONS)) call = "live";
+  else if (startName) call = "idle";
+  return { call, startName, hangupName, signals };
+}
+
 export function isLiveSignal(text: string): boolean {
   return matchSignal(text, LIVE_SIGNALS) !== null;
 }
 
 export function isHangupControl(text: string): boolean {
-  return matchSignal(text, HANGUP_BUTTONS) !== null;
+  return exactListed(text, HANGUP_BUTTONS);
 }
 
 export function isStartControl(text: string): boolean {
-  return matchSignal(text, START_BUTTONS) !== null;
+  return exactListed(text, START_BUTTONS);
 }
 
 export function isReturnToCall(text: string): boolean {
-  return matchSignal(text, RETURN_TO_CALL) !== null;
+  return isReturnPrefix(text);
 }
 
 export function hangupPlan(labels: string[]): "hangup" | "return-then-hangup" | "absent" {
@@ -73,7 +139,7 @@ export function deskPresence(input: {
   if (input.heard) return { id: "heard", label: `Heard: ${input.heard}` };
   if (input.phase === "transferring") return { id: "transferring", label: `Transferring to ${input.botName || "bot"}` };
   const asleep = input.resting && input.phase !== "calling" && input.phase !== "waking" && input.phase !== "transferring";
-  if (asleep) return { id: "sleeping", label: "Zzz" };
+  if (asleep) return { id: "sleeping", label: "Idle..." };
   if (input.call === "live") return { id: "live", label: "Live" };
   const connecting = input.phase === "waking" || input.phase === "hanging-up" || input.phase === "calling" || input.call === "connecting";
   if (connecting) return { id: "connecting", label: `Connecting ${Math.max(0, input.connectingForSec)}s` };
@@ -87,30 +153,11 @@ export function statusLamp(call: CallVerdict, phase: string, resting: boolean): 
   return "idle";
 }
 
-export const UNKNOWN_IS_LIVE_MS = 1500;
+export type StallRetry = "wait" | "press-start" | "give-up";
 
 /**
- * After Start voice chat disappears, a waking or calling poll that still reads unknown
- * is the call. Grok Bot 1.10.1 often hides the hang-up control for a moment.
- */
-export function promoteUnknownCall(input: {
-  phase: string;
-  call: CallVerdict;
-  startPresent: boolean;
-  unknownSince: number;
-  now: number;
-}): CallVerdict {
-  const watching = input.phase === "waking" || input.phase === "calling" || input.phase === "transferring";
-  if (!watching || input.call !== "unknown" || input.startPresent || input.unknownSince <= 0) return input.call;
-  if (input.now - input.unknownSince < UNKNOWN_IS_LIVE_MS) return input.call;
-  return "live";
-}
-
-export type StallRetry = "wait" | "assume-live" | "press-start";
-
-/**
- * Re-poll is the poll that reaches 10s. Unknown or live means the call is up, so do not click Start.
- * Press Start only when that button is actually on screen. Never give up to idle.
+ * Re-poll is the poll that reaches 10s. Live means Hang up is on screen.
+ * Press Start only when that button is actually on screen. A second miss is an error, not a live call.
  */
 export function stallRetry(input: {
   phase: string;
@@ -123,14 +170,14 @@ export function stallRetry(input: {
 }): StallRetry {
   const stall = wakeStall(input);
   if (!stall.stalled) return "wait";
-  if (input.call === "live" || input.call === "unknown" || !input.startPresent) return "assume-live";
-  if (!input.retried) return "press-start";
-  return "assume-live";
+  if (input.call === "live") return "wait";
+  if (input.startPresent && !input.retried) return "press-start";
+  return "give-up";
 }
 
-/** A missing Start button is not proof the call failed. */
-export function keepCallAfterMiss(error: string, phase: string): boolean {
-  return error === "start-not-available" && (phase === "waking" || phase === "calling" || phase === "transferring");
+/** A missing Start button is a failed start. It is not a live call. */
+export function keepCallAfterMiss(_error: string, _phase: string): boolean {
+  return false;
 }
 
 export function shouldHoldCommand(phase: string): boolean {

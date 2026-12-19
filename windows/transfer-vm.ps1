@@ -36,6 +36,21 @@ function Wait-Line($path, $pattern, $seconds) {
   return $null
 }
 
+function Wait-TitleBeforeStart($label, $mockAt) {
+  $title = $null
+  $start = $null
+  $deadline = (Get-Date).AddSeconds(8)
+  do {
+    $events = @(Read-Lines $mockLog) | Select-Object -Skip $mockAt
+    if (-not $title) { $title = $events | Where-Object { $_ -match " TITLE $label" } | Select-Object -First 1 }
+    $start = $events | Where-Object { $_ -match " START$" } | Select-Object -Last 1
+    if ($title -and $start -and (Stamp $title) -le (Stamp $start)) { break }
+    Start-Sleep -Milliseconds 200
+  } while ((Get-Date) -lt $deadline)
+  $order = [bool]($title -and $start -and (Stamp $title) -le (Stamp $start))
+  Add-Check "$label title before start" $order "title=$title start=$start"
+}
+
 function Stamp($line) {
   $text = "$line"
   if ($text -match "^(\d{4}-\d{2}-\d{2}\S+)") {
@@ -102,7 +117,16 @@ try {
 
   $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
   if (-not (Test-Path $csc)) { throw "missing $csc" }
-  & $csc /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$work\Grok Bot.exe" (Join-Path $PSScriptRoot "mock-grok\StandIn.cs")
+  $refRoot = Join-Path ${env:ProgramFiles(x86)} "Reference Assemblies\Microsoft\Framework\.NETFramework"
+  $uiaProvider = $null
+  $uiaTypes = $null
+  foreach ($ver in @("v4.8", "v4.7.2", "v4.7.1", "v4.6.2", "v4.0")) {
+    $dir = Join-Path $refRoot $ver
+    if (-not $uiaProvider -and (Test-Path (Join-Path $dir "UIAutomationProvider.dll"))) { $uiaProvider = Join-Path $dir "UIAutomationProvider.dll" }
+    if (-not $uiaTypes -and (Test-Path (Join-Path $dir "UIAutomationTypes.dll"))) { $uiaTypes = Join-Path $dir "UIAutomationTypes.dll" }
+  }
+  if (-not $uiaProvider -or -not $uiaTypes) { throw "missing UIAutomation reference assemblies" }
+  & $csc /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$uiaProvider" "/r:$uiaTypes" "/out:$work\Grok Bot.exe" (Join-Path $PSScriptRoot "mock-grok\StandIn.cs")
   if ($LASTEXITCODE -ne 0) { throw "stand-in compile failed" }
   & $csc /nologo /target:exe "/out:$($script:sampleExe)" (Join-Path $PSScriptRoot "mock-grok\Sample.cs")
   if ($LASTEXITCODE -ne 0) { throw "sampler compile failed" }
@@ -252,7 +276,7 @@ try {
   $emote = @(Read-Lines $deskLog | Where-Object { $_ -match "emote (listening|talking|thinking)" })
   Add-Check "avatar swaps to Homer" ($avatar.Count -ge 1) $(if ($avatar[0]) { $avatar[0] } else { "no avatar homer log" })
   Add-Check "emote follows the call" ($emote.Count -ge 1) $(if ($emote[0]) { $emote[0] } else { "no call emote log" })
-  $livePoll = @(Read-Lines $deskLog | Where-Object { $_ -match "poll windows=\d+ call=live" -and $_ -match "End call|Mute|Voice chat in progress" })
+  $livePoll = @(Read-Lines $deskLog | Where-Object { $_ -match "poll windows=\d+ call=live" -and $_ -match "End call|Hang up|Mute|Voice chat in progress" })
   Add-Check "live signal from the 1.10.1 popup" ($livePoll.Count -ge 1) $(if ($livePoll[0]) { $livePoll[0] } else { "no live poll" })
   $callLive = Read-Lines $deskLog | Where-Object { $_ -match "call \S+->live reason=" } | Select-Object -First 1
   $callAt = Stamp $callLive
@@ -265,6 +289,7 @@ try {
   $statusAt = Stamp $statusLive
   $liveDelta = if ($callAt -and $statusAt) { ($statusAt - $callAt).TotalSeconds } else { 99 }
   Add-Check "live within 2s of the call" ($liveDelta -ge -0.05 -and $liveDelta -le 2) "call=$callAt status=$statusAt delta=$liveDelta"
+  $margeMock = @(Read-Lines $mockLog).Count
   $margeMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 80; kind = "partial"; text = "transfer to Marge" }
   $margeLine = $null
@@ -274,9 +299,10 @@ try {
     if (-not $margeLine) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "transfer to Marge" ([bool]$margeLine) $(if ($margeLine) { $margeLine } else { "no Marge avatar or sidebar click" })
+  Wait-TitleBeforeStart "Marge" $margeMock
   Shot "07-marge.png"
   $failMark = @(Read-Lines $deskLog).Count
-  Send-Probe @{ id = 81; kind = "partial"; text = "transfer to Apu" }
+  Send-Probe @{ id = 81; kind = "partial"; text = "transfer me to Ziggy" }
   $failLine = $null
   $failDeadline = (Get-Date).AddSeconds(8)
   while ((Get-Date) -lt $failDeadline -and -not $failLine) {
@@ -285,6 +311,7 @@ try {
   }
   Add-Check "failed transfer shows an error" ([bool]$failLine) $(if ($failLine) { $failLine } else { "no transfer error log" })
   Shot "08-transfer-error.png"
+  $cbgMock = @(Read-Lines $mockLog).Count
   $cbgMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 82; kind = "partial"; text = "switch to Comic Book Guy" }
   $cbgLine = $null
@@ -294,6 +321,7 @@ try {
     if (-not $cbgLine) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "transfer to Comic Book Guy" ([bool]$cbgLine) $(if ($cbgLine) { $cbgLine } else { "no Comic Book Guy avatar" })
+  Wait-TitleBeforeStart "Comic Book Guy" $cbgMock
   Shot "09-comic.png"
   $negMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 83; kind = "partial"; text = "We need to message Comic Book Guy and tell him" }
@@ -318,6 +346,22 @@ try {
     if (-not $settled) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "Popp transfer finished before the title change" ([bool]$settled) $(if ($settled) { $settled } else { "drive still running" })
+  $muteMock = @(Read-Lines $mockLog).Count
+  $muteMark = @(Read-Lines $deskLog).Count
+  Send-Probe @{ id = 85; kind = "partial"; text = "mute yourself" }
+  $muteUi = $null
+  $muteGrok = $null
+  $muteDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $muteDeadline -and (-not $muteUi -or -not $muteGrok)) {
+    if (-not $muteUi) {
+      $muteUi = @(Read-Lines $deskLog) | Select-Object -Skip $muteMark | Where-Object { $_ -match "mute button muted" } | Select-Object -First 1
+    }
+    if (-not $muteGrok) {
+      $muteGrok = @(Read-Lines $mockLog) | Select-Object -Skip $muteMock | Where-Object { $_ -match " MUTE$" } | Select-Object -First 1
+    }
+    if (-not $muteUi -or -not $muteGrok) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "spoken mute hits popp and grok" ([bool]($muteUi -and $muteGrok)) "ui=$muteUi grok=$muteGrok"
   $titleMark = @(Read-Lines $deskLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "chat-title"), "Homer")
   $titleLine = $null
@@ -329,17 +373,34 @@ try {
   Add-Check "live chat title sets the avatar" ([bool]$titleLine) $(if ($titleLine) { $titleLine } else { "title Homer did not change the avatar" })
   $logged = @(Read-Lines $deskLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "blank-ui"), "1")
-  $promoted = $null
-  $blankDeadline = (Get-Date).AddSeconds(6)
-  while ((Get-Date) -lt $blankDeadline -and -not $promoted) {
-    $promoted = @(Read-Lines $deskLog) | Select-Object -Skip $logged | Where-Object { $_ -match "call \S+->live reason=unknown-no-start" } | Select-Object -First 1
-    if (-not $promoted) { Start-Sleep -Milliseconds 200 }
+  Start-Sleep -Seconds 3
+  $falseLive = @(Read-Lines $deskLog) | Select-Object -Skip $logged | Where-Object { $_ -match "call \S+->live" -or $_ -match "status live" -or $_ -match "unknown-no-start|assume-live" } | Select-Object -First 1
+  Add-Check "never live without Hang up" (-not $falseLive) $(if ($falseLive) { $falseLive } else { "no live status without Hang up" })
+  $modalMark = @(Read-Lines $mockLog).Count
+  $modalDesk = @(Read-Lines $deskLog).Count
+  [System.IO.File]::WriteAllText((Join-Path $control "end-chat"), "1")
+  $modalLine = Wait-Line $mockLog " MODAL" 5
+  $endLine = $null
+  $startAfter = $null
+  $modalDeadline = (Get-Date).AddSeconds(12)
+  while ((Get-Date) -lt $modalDeadline -and (-not $endLine -or -not $startAfter)) {
+    $events = @(Read-Lines $mockLog) | Select-Object -Skip $modalMark
+    if (-not $endLine) { $endLine = $events | Where-Object { $_ -match " ENDCHAT$" } | Select-Object -First 1 }
+    if (-not $startAfter) { $startAfter = $events | Where-Object { $_ -match " START$" } | Select-Object -Last 1 }
+    if (-not $endLine -or -not $startAfter) { Start-Sleep -Milliseconds 200 }
   }
-  $unknownLine = @(Read-Lines $deskLog) | Select-Object -Skip $logged | Where-Object { $_ -match "call \S+->unknown reason=" } | Select-Object -First 1
-  $promoteAt = Stamp $promoted
-  $unknownAt = Stamp $unknownLine
-  $blankDelta = if ($unknownAt -and $promoteAt) { ($promoteAt - $unknownAt).TotalSeconds } else { 99 }
-  Add-Check "unknown without start becomes live within 2s" ($blankDelta -ge 0 -and $blankDelta -le 2) "unknown=$unknownAt live=$promoteAt delta=$blankDelta"
+  $modalOrder = [bool]($modalLine -and $endLine -and $startAfter -and (Stamp $endLine) -le (Stamp $startAfter))
+  Add-Check "end and chat modal recovers" $modalOrder "modal=$modalLine end=$endLine start=$startAfter"
+  $liveAfter = $null
+  $hangupSeen = $null
+  $liveDeadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $liveDeadline -and (-not $liveAfter -or -not $hangupSeen)) {
+    $afterModal = @(Read-Lines $deskLog) | Select-Object -Skip $modalDesk
+    if (-not $liveAfter) { $liveAfter = $afterModal | Where-Object { $_ -match "call \S+->live" } | Select-Object -First 1 }
+    if (-not $hangupSeen) { $hangupSeen = $afterModal | Where-Object { $_ -match "poll .*Hang up" } | Select-Object -First 1 }
+    if (-not $liveAfter -or -not $hangupSeen) { Start-Sleep -Milliseconds 200 }
+  }
+  Add-Check "live only after Hang up returns" ([bool]($liveAfter -and $hangupSeen)) $(if ($liveAfter -and $hangupSeen) { "$liveAfter | $hangupSeen" } else { "call did not become live after the modal live=$liveAfter hangup=$hangupSeen" })
   $phaseLog = @(Read-Lines $deskLog | Where-Object { $_ -match "phase \w+->\w+ reason=" })
   Add-Check "phase changes are logged" ($phaseLog.Count -ge 1) $(if ($phaseLog[0]) { $phaseLog[0] } else { "no phase log" })
 
@@ -390,6 +451,10 @@ try {
   }
   if ($failed.Count -gt 0) {
     $failed | ForEach-Object { Write-Output ("FAIL " + $_.name + " " + $_.detail) }
+    Write-Output "----- desk.log (tail) -----"
+    @(Read-Lines $deskLog) | Select-Object -Last 40 | ForEach-Object { Write-Output $_ }
+    Write-Output "----- mock.log (tail) -----"
+    @(Read-Lines $mockLog) | Select-Object -Last 40 | ForEach-Object { Write-Output $_ }
     throw "transfer vm failed"
   }
   Write-Output "transfer vm passed"

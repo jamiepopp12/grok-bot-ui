@@ -1,6 +1,8 @@
 import { speechWords } from "../core/fuzzy";
 
 export const DEFAULT_TRANSFER_PHRASES = [
+  "transfer me back to",
+  "transfer back to",
   "transfer me to",
   "transfer to",
   "transfer",

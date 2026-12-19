@@ -27,7 +27,7 @@ export function App() {
           : id === "heard"
             ? "Heard: transfer to Homer"
             : id === "sleeping"
-              ? "Zzz"
+              ? "Idle..."
               : id === "live"
                 ? "Live"
                 : "Idle";

@@ -19,6 +19,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Transfer flow
+        run: npx vitest run tests/transfer-flow.test.ts tests/transfer-race.test.ts
       - name: Live public scans
         run: npx vitest run tests/live-public.test.ts
         env:
@@ -32,8 +34,8 @@ jobs:
           $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
           npm run installer:win
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          if ($version -ne "2.4.1") { throw "installer artifact is pinned to 2.4.1, package.json is $version" }
-          $setup = "release\GrokBotUI-Setup-2.4.1.exe"
+          if ($version -ne "2.4.3") { throw "installer artifact is pinned to 2.4.3, package.json is $version" }
+          $setup = "release\GrokBotUI-Setup-2.4.3.exe"
           if (-not (Test-Path $setup)) { throw "missing $setup" }
           $item = Get-Item $setup
           $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
@@ -57,12 +59,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GrokBotUI-Setup-2.4.1
-          path: release/GrokBotUI-Setup-2.4.1.exe
+          name: GrokBotUI-Setup-2.4.3
+          path: release/GrokBotUI-Setup-2.4.3.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GrokBotUI-Setup-2.4.1-sha256
-          path: release/GrokBotUI-Setup-2.4.1.exe.sha256
+          name: GrokBotUI-Setup-2.4.3-sha256
+          path: release/GrokBotUI-Setup-2.4.3.exe.sha256
           if-no-files-found: warn
