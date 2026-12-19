@@ -119,7 +119,7 @@ function VideoEmote({
       reveal();
     };
     video.loop = clip.loop;
-    video.muted = false;
+    video.muted = true;
     video.volume = emoteElementVolume(volume);
     video.preload = "auto";
     video.onended = () => {
