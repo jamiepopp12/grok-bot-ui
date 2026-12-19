@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { promoteUnknownCall } from "../src/secretary/call-signals";
+import { interpretCall } from "../src/secretary/buttons";
 import { hangupPlan } from "../src/secretary/call-signals";
 import { driveCall, grokbotProtocolReady, offscreenSidebarPlan, planTransferDrive, withoutSidebar, type UiaPort } from "../src/secretary/drive";
 import { grokNeedsMaximize, HANDOFF_MS, maximizedCallPoint, POPP_ZORDER_FLAGS, poppCoverLeavesControl } from "../src/secretary/grok-window";
@@ -29,20 +29,8 @@ describe("transfer restore", () => {
   });
 
   it("does not turn an unknown poll into a live call during a transfer", () => {
-    expect(promoteUnknownCall({
-      phase: "transferring",
-      call: "unknown",
-      startPresent: false,
-      unknownSince: 1_000,
-      now: 8_000,
-    })).toBe("unknown");
-    expect(promoteUnknownCall({
-      phase: "waking",
-      call: "unknown",
-      startPresent: false,
-      unknownSince: 1_000,
-      now: 2_600,
-    })).toBe("live");
+    expect(interpretCall({ startName: "", hangupName: "", connecting: false, signals: ["End and chat", "Cancel"] })).toBe("unknown");
+    expect(interpretCall({ startName: "", hangupName: "Hang up", connecting: false })).toBe("live");
   });
 
   it("keeps the transfer going past 1.6 seconds", () => {
@@ -103,7 +91,9 @@ describe("transfer restore", () => {
     expect(hangup.indexOf("Test-HangupName")).toBeLessThan(hangup.indexOf("Find-ReturnLive"));
     const probe = readFileSync(new URL("../src/renderer/useSecretary.ts", import.meta.url), "utf8");
     const handler = probe.slice(probe.indexOf("onTransferProbe"));
-    expect(handler).toContain('bridge.deskLog("transfer error not-on-roster")');
+    expect(handler).toContain("armMiss(text)");
+    expect(probe).toContain('bridge.deskLog("transfer error not-on-roster")');
+    expect(probe).toContain("1200");
   });
 
   it("does not click the sidebar when the bot already has a chat link", async () => {

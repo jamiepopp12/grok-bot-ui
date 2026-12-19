@@ -70,6 +70,17 @@ export function unresolvedTransfer(transcript: string, phrases: PhraseLists = de
   return "I couldn't find that bot";
 }
 
+export const TRANSFER_SETTLE_MS = 1200;
+
+/**
+ * A partial line never decides that the bot is missing. "transfer me to..." can still become Homer.
+ * A final line, or 1.2s with no new speech, can.
+ */
+export function transferMissReady(kind: "partial" | "final", quietMs: number): boolean {
+  if (kind === "final") return true;
+  return quietMs >= TRANSFER_SETTLE_MS;
+}
+
 export function localIntent(transcript: string, phrases: PhraseLists = defaultPhraseLists()): Intent {
   if (isStandaloneHangup(transcript, phrases.hangup)) return { type: "hangup" };
   const bot = findTransfer(transcript, phrases.transfer);

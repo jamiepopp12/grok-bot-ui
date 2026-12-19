@@ -25,6 +25,8 @@ namespace MockGrok
         readonly Button comic;
         readonly Button popp;
         readonly Button start;
+        readonly Button cancel;
+        readonly Button endChat;
         readonly Button back;
         readonly Label progress;
         readonly Label speaking;
@@ -82,6 +84,18 @@ namespace MockGrok
             start.AccessibleName = "Start voice chat";
             start.Bounds = new System.Drawing.Rectangle(24, 180, 220, 48);
             start.Click += delegate { OnStart(); };
+
+            cancel = new Button();
+            cancel.Text = "Cancel";
+            cancel.AccessibleName = "Cancel";
+            cancel.Bounds = new System.Drawing.Rectangle(260, 180, 120, 48);
+            cancel.Click += delegate { Log("CANCEL"); };
+
+            endChat = new Button();
+            endChat.Text = "End and chat";
+            endChat.AccessibleName = "End and chat";
+            endChat.Bounds = new System.Drawing.Rectangle(390, 180, 160, 48);
+            endChat.Click += delegate { OnEndChat(); };
 
             speaking = new Label();
             speaking.Text = "";
@@ -181,6 +195,25 @@ namespace MockGrok
             Log("START");
         }
 
+        void ShowEndChat()
+        {
+            popup.Hide();
+            progress.Visible = false;
+            back.Visible = false;
+            if (Controls.Contains(start)) Controls.Remove(start);
+            if (!Controls.Contains(cancel)) Controls.Add(cancel);
+            if (!Controls.Contains(endChat)) Controls.Add(endChat);
+            Log("MODAL");
+        }
+
+        void OnEndChat()
+        {
+            if (Controls.Contains(cancel)) Controls.Remove(cancel);
+            if (Controls.Contains(endChat)) Controls.Remove(endChat);
+            if (!Controls.Contains(start)) Controls.Add(start);
+            Log("ENDCHAT");
+        }
+
         void Blank()
         {
             popup.Hide();
@@ -198,6 +231,12 @@ namespace MockGrok
                 string wanted = "";
                 try { wanted = File.ReadAllText(titled).Trim(); File.Delete(titled); } catch { }
                 if (wanted.Length > 0) NameChat(wanted);
+            }
+            string modal = Path.Combine(controlDir, "end-chat");
+            if (File.Exists(modal))
+            {
+                try { File.Delete(modal); } catch { }
+                ShowEndChat();
             }
             string blank = Path.Combine(controlDir, "blank-ui");
             if (File.Exists(blank))

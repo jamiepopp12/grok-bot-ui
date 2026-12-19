@@ -373,17 +373,26 @@ try {
   Add-Check "live chat title sets the avatar" ([bool]$titleLine) $(if ($titleLine) { $titleLine } else { "title Homer did not change the avatar" })
   $logged = @(Read-Lines $deskLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "blank-ui"), "1")
-  $promoted = $null
-  $blankDeadline = (Get-Date).AddSeconds(6)
-  while ((Get-Date) -lt $blankDeadline -and -not $promoted) {
-    $promoted = @(Read-Lines $deskLog) | Select-Object -Skip $logged | Where-Object { $_ -match "call \S+->live reason=unknown-no-start" } | Select-Object -First 1
-    if (-not $promoted) { Start-Sleep -Milliseconds 200 }
+  Start-Sleep -Seconds 3
+  $falseLive = @(Read-Lines $deskLog) | Select-Object -Skip $logged | Where-Object { $_ -match "call \S+->live" -or $_ -match "status live" -or $_ -match "unknown-no-start|assume-live" } | Select-Object -First 1
+  Add-Check "never live without Hang up" (-not $falseLive) $(if ($falseLive) { $falseLive } else { "no live status without Hang up" })
+  $modalMark = @(Read-Lines $mockLog).Count
+  $modalDesk = @(Read-Lines $deskLog).Count
+  [System.IO.File]::WriteAllText((Join-Path $control "end-chat"), "1")
+  $modalLine = Wait-Line $mockLog " MODAL" 5
+  $endLine = $null
+  $startAfter = $null
+  $modalDeadline = (Get-Date).AddSeconds(12)
+  while ((Get-Date) -lt $modalDeadline -and (-not $endLine -or -not $startAfter)) {
+    $events = @(Read-Lines $mockLog) | Select-Object -Skip $modalMark
+    if (-not $endLine) { $endLine = $events | Where-Object { $_ -match " ENDCHAT$" } | Select-Object -First 1 }
+    if (-not $startAfter) { $startAfter = $events | Where-Object { $_ -match " START$" } | Select-Object -Last 1 }
+    if (-not $endLine -or -not $startAfter) { Start-Sleep -Milliseconds 200 }
   }
-  $unknownLine = @(Read-Lines $deskLog) | Select-Object -Skip $logged | Where-Object { $_ -match "call \S+->unknown reason=" } | Select-Object -First 1
-  $promoteAt = Stamp $promoted
-  $unknownAt = Stamp $unknownLine
-  $blankDelta = if ($unknownAt -and $promoteAt) { ($promoteAt - $unknownAt).TotalSeconds } else { 99 }
-  Add-Check "unknown without start becomes live within 2s" ($blankDelta -ge 0 -and $blankDelta -le 2) "unknown=$unknownAt live=$promoteAt delta=$blankDelta"
+  $modalOrder = [bool]($modalLine -and $endLine -and $startAfter -and (Stamp $endLine) -le (Stamp $startAfter))
+  Add-Check "end and chat modal recovers" $modalOrder "modal=$modalLine end=$endLine start=$startAfter"
+  $liveAfter = @(Read-Lines $deskLog) | Select-Object -Skip $modalDesk | Where-Object { $_ -match "call \S+->live" } | Select-Object -First 1
+  Add-Check "live only after Hang up returns" ([bool]$liveAfter) $(if ($liveAfter) { $liveAfter } else { "call did not become live after the modal" })
   $phaseLog = @(Read-Lines $deskLog | Where-Object { $_ -match "phase \w+->\w+ reason=" })
   Add-Check "phase changes are logged" ($phaseLog.Count -ge 1) $(if ($phaseLog[0]) { $phaseLog[0] } else { "no phase log" })
 

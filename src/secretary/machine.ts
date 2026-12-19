@@ -136,7 +136,8 @@ export function reduceSecretary(state: SecretaryState, event: SecretaryEvent, no
   if (state.phase === "waking" || state.phase === "transferring") {
     if (event.call === "live") {
       if (state.phase === "transferring" && state.handoffUntil != null && now < state.handoffUntil) return cleared(state, { actions: [] });
-      return enterCalling({ ...state, quietSince: null, handoffUntil: null, idleSince: null, botId: event.liveBotId || state.botId }, event, now, timeoutSec);
+      const botId = state.phase === "waking" ? POPP_BOT_ID : event.liveBotId || state.botId;
+      return enterCalling({ ...state, quietSince: null, handoffUntil: null, idleSince: null, botId }, event, now, timeoutSec);
     }
     if (event.call === "connecting") return cleared(state, { pose: "connecting" });
     return cleared(state, { actions: [] });

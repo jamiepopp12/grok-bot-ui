@@ -1,14 +1,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { localIntent } from "../src/secretary/intent";
 import { interpretCall } from "../src/secretary/buttons";
+import { localIntent, transferMissReady, unresolvedTransfer } from "../src/secretary/intent";
 import {
   callerQuietDue,
   deskPresence,
   hangupPlan,
   isStartControl,
   keepCallAfterMiss,
-  promoteUnknownCall,
   shouldHoldCommand,
   snapshotFromControls,
   stallRetry,
@@ -45,10 +44,9 @@ describe("Grok Bot 1.10.1 call signals", () => {
     expect(isStartControl("Voice chat")).toBe(false);
     expect(isStartControl("Call")).toBe(false);
     expect(isStartControl("Start voice chat")).toBe(true);
-    expect(verdictFromSignals({ labels: ["Mute"], connecting: false, start: true })).toBe("live");
-    expect(verdictFromSignals({ labels: ["Voice chat in progress"], connecting: false, start: false })).toBe("live");
-    expect(verdictFromSignals({ labels: ["Return to the voice chat"], connecting: false, start: false })).toBe("live");
-    expect(interpretCall({ startName: "Start voice chat", hangupName: "", connecting: false, signals: ["Mute"] })).toBe("live");
+    expect(interpretCall({ startName: "", hangupName: "Hang up", connecting: false, signals: ["Mute"] })).toBe("live");
+    expect(interpretCall({ startName: "", hangupName: "", connecting: false, signals: ["Mute", "Voice chat in progress"] })).toBe("unknown");
+    expect(interpretCall({ startName: "Start voice chat", hangupName: "", connecting: false, signals: ["Mute"] })).toBe("idle");
     expect(verdictFromSignals({ labels: [], connecting: true, start: false })).toBe("connecting");
     expect(verdictFromSignals({ labels: [], connecting: false, start: true })).toBe("idle");
   });
@@ -73,7 +71,7 @@ describe("Grok Bot 1.10.1 call signals", () => {
       { controlType: "ControlType.Hyperlink", name: "Return to the voice chat with PoppBot" },
     ]);
     expect(back.hangupName).toBe("Return to the voice chat with PoppBot");
-    expect(back.call).toBe("live");
+    expect(back.call).toBe("unknown");
     const host = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
     expect(host).toContain('Test-InTranscript');
     expect(host).not.toContain("$hangupName = [string]$signals[0]");
@@ -121,15 +119,14 @@ describe("Grok Bot 1.10.1 call signals", () => {
     expect(localIntent("go idle")).toEqual({ type: "hangup" });
   });
 
-  it("treats a missing Start button as live and does not drop the call", () => {
-    expect(promoteUnknownCall({ phase: "waking", call: "unknown", startPresent: false, unknownSince: 1_000, now: 2_000 })).toBe("unknown");
-    expect(promoteUnknownCall({ phase: "waking", call: "unknown", startPresent: false, unknownSince: 1_000, now: 2_600 })).toBe("live");
-    expect(promoteUnknownCall({ phase: "calling", call: "unknown", startPresent: true, unknownSince: 1_000, now: 4_000 })).toBe("unknown");
-    expect(promoteUnknownCall({ phase: "idle", call: "unknown", startPresent: false, unknownSince: 1_000, now: 4_000 })).toBe("unknown");
-    expect(stallRetry({ phase: "waking", pose: "connecting", call: "unknown", startPresent: false, since: 1_000, now: 12_000, retried: false })).toBe("assume-live");
+  it("is live only when Hang up is present, and a missing Start button is not a call", () => {
+    expect(interpretCall({ startName: "", hangupName: "Hang up", connecting: false, signals: ["Mute"] })).toBe("live");
+    expect(interpretCall({ startName: "", hangupName: "", connecting: false, signals: ["Cancel", "End and chat"] })).toBe("unknown");
+    expect(interpretCall({ startName: "", hangupName: "Return to the voice chat", connecting: false })).toBe("unknown");
+    expect(stallRetry({ phase: "waking", pose: "connecting", call: "unknown", startPresent: false, since: 1_000, now: 12_000, retried: false })).toBe("give-up");
     expect(stallRetry({ phase: "waking", pose: "connecting", call: "idle", startPresent: true, since: 1_000, now: 12_000, retried: false })).toBe("press-start");
-    expect(stallRetry({ phase: "waking", pose: "connecting", call: "idle", startPresent: true, since: 1_000, now: 12_000, retried: true })).toBe("assume-live");
-    expect(keepCallAfterMiss("start-not-available", "waking")).toBe(true);
+    expect(stallRetry({ phase: "waking", pose: "connecting", call: "idle", startPresent: true, since: 1_000, now: 12_000, retried: true })).toBe("give-up");
+    expect(keepCallAfterMiss("start-not-available", "waking")).toBe(false);
     expect(keepCallAfterMiss("start-not-available", "idle")).toBe(false);
     expect(shouldHoldCommand("waking")).toBe(true);
     expect(shouldHoldCommand("calling")).toBe(false);
@@ -148,6 +145,23 @@ describe("Grok Bot 1.10.1 call signals", () => {
     expect(deskPresence({ ...base, phase: "transferring", call: "live" }).label).toBe("Transferring to Homer");
     expect(deskPresence({ ...base, heard: "hang up" }).label).toBe("Heard: hang up");
     expect(localIntent("switch to Homer").type).toBe("transfer");
+    expect(unresolvedTransfer("transfer me to")).toBe("I couldn't find that bot");
+    expect(transferMissReady("partial", 1000)).toBe(false);
+    expect(transferMissReady("partial", 1200)).toBe(true);
+    expect(transferMissReady("final", 0)).toBe(true);
+    expect(localIntent("transfer me to").type).toBe("none");
+    expect(transferMissReady("partial", 1000)).toBe(false);
+    expect(localIntent("transfer me to Homer")).toEqual({ type: "transfer", botId: "homer", botName: "Homer" });
+    const host = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
+    expect(host).toContain('Find-NamedButton "end and chat"');
+    expect(host).toContain("Invoke-NamedButton $end");
+    expect(host).toContain("if ($hangupName) { $call = \"live\" }");
+    const secretary = readFileSync(new URL("../src/renderer/useSecretary.ts", import.meta.url), "utf8");
+    const partial = secretary.slice(secretary.indexOf("const onPartial"), secretary.indexOf("const onSegment"));
+    expect(partial).not.toContain("not-on-roster");
+    expect(secretary).toContain("Couldn't start call");
+    expect(secretary).not.toContain("assume-live");
+    expect(secretary).not.toContain("unknown-no-start");
     expect(intentLog("final", "send me to Homer please", { type: "transfer", botId: "homer", botName: "Homer" }, "matcher")).toContain("result=transfer:Homer");
     expect(intentLog("final", "x".repeat(200), { type: "none" }, "model").length).toBeLessThan(180);
   });

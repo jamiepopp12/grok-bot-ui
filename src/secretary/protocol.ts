@@ -22,6 +22,8 @@ export interface HostResponse {
   connecting?: boolean;
   startName?: string;
   hangupName?: string;
+  returnName?: string;
+  endChat?: boolean;
   name?: string;
   windows?: number;
   signals?: string[];
@@ -66,6 +68,8 @@ export function parseHostLine(line: string): HostResponse | null {
       connecting: parsed.connecting === true,
       startName: typeof parsed.startName === "string" ? parsed.startName : undefined,
       hangupName: typeof parsed.hangupName === "string" ? parsed.hangupName : undefined,
+      returnName: typeof parsed.returnName === "string" ? parsed.returnName : undefined,
+      endChat: parsed.endChat === true,
       name: typeof parsed.name === "string" ? parsed.name : undefined,
       windows: typeof parsed.windows === "number" ? parsed.windows : undefined,
       signals: Array.isArray(parsed.signals) ? parsed.signals.filter((item): item is string => typeof item === "string").slice(0, 16) : undefined,

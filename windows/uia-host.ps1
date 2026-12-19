@@ -867,6 +867,9 @@ function Get-Snapshot($id) {
   }
   $startName = ""
   $hangupName = ""
+  $returnName = ""
+  $sawEndChat = $false
+  $sawCancel = $false
   $signals = @()
   $candidates = @()
   $titles = @()
@@ -894,14 +897,17 @@ function Get-Snapshot($id) {
       if (($isLive -or $isReturn) -and -not ($signals -contains $text)) { $signals += $text }
       if ($button -and (Test-StartName $text) -and -not $startName) { $startName = "Start voice chat" }
       if ($button -and (Test-HangupName $text) -and -not $hangupName) { $hangupName = $text }
-      if ($isReturn -and -not $hangupName) { $hangupName = $text }
+      if ($button -and $text.Trim().ToLowerInvariant() -eq "end and chat") { $sawEndChat = $true }
+      if ($button -and $text.Trim().ToLowerInvariant() -eq "cancel") { $sawCancel = $true }
+      if ($isReturn -and -not $returnName) { $returnName = $text }
     }
   }
   $call = "unknown"
-  if ($signals.Count -gt 0 -or $hangupName) { $call = "live" }
+  if ($hangupName) { $call = "live" }
   elseif ($connecting) { $call = "connecting" }
   elseif ($startName) { $call = "idle" }
-  return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName; windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles) }
+  $endChat = [bool]($sawEndChat -and $sawCancel -and -not $hangupName)
+  return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName; returnName = $returnName; endChat = $endChat; windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles) }
 }
 
 function Find-AcrossGrok([scriptblock]$match, [switch]$buttonsOnly, [switch]$allowLink) {
@@ -970,6 +976,53 @@ function Wait-GrokWebTree {
   return $false
 }
 
+function Find-NamedButton([string]$want) {
+  foreach ($window in @(Get-GrokWindows)) {
+    foreach ($element in @(Get-Buttons $window)) {
+      if (Test-InTranscript $element) { continue }
+      if (-not (Test-Button $element)) { continue }
+      $label = Get-ButtonName $element
+      if ($label.Trim().ToLowerInvariant() -eq $want) { return $element }
+    }
+  }
+  return $null
+}
+
+function Invoke-NamedButton($element) {
+  if (-not $element -or -not (Test-Button $element)) { return $false }
+  if (Test-InTranscript $element) { return $false }
+  $pattern = $null
+  $ok = $false
+  try { $ok = $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
+  if (-not $ok -or -not $pattern) { return $false }
+  $pattern.Invoke()
+  $script:LastMethod = "uia-invoke"
+  return $true
+}
+
+function Find-StartButton {
+  foreach ($window in @(Get-GrokWindows)) {
+    foreach ($element in @(Get-Buttons $window)) {
+      if (Test-InTranscript $element) { continue }
+      if (Test-StartName (Get-ButtonName $element)) { return $element }
+    }
+  }
+  return $null
+}
+
+function Dismiss-EndChat {
+  $end = Find-NamedButton "end and chat"
+  $cancel = Find-NamedButton "cancel"
+  if (-not $end -or -not $cancel) { return $false }
+  if (-not (Invoke-NamedButton $end)) { return $false }
+  $deadline = (Get-Date).AddSeconds(4)
+  do {
+    if (Find-StartButton) { return $true }
+    Start-Sleep -Milliseconds 200
+  } while ((Get-Date) -lt $deadline)
+  return $false
+}
+
 function Invoke-VerifiedStartPoint {
   $x = 0
   $y = 0
@@ -1012,6 +1065,10 @@ function Invoke-Click($id, $target, $queries) {
     if (-not $chosen) {
       $hit = Find-AcrossGrok { param($text) Test-StartName $text } -buttonsOnly
       if ($hit) { $chosen = $hit.element }
+    }
+    if (-not $chosen) {
+      if (Dismiss-EndChat) { $chosen = Find-StartButton }
+
     }
     if (-not $chosen) {
       if (Invoke-VerifiedStartPoint) {

@@ -86,7 +86,7 @@ export function snapshotFromControls(controls: UiaControl[]): {
     if (!signals.includes(control.name)) signals.push(control.name);
   }
   let call: CallVerdict = "unknown";
-  if (hangupName || signals.length > 0) call = "live";
+  if (hangupName && exactListed(hangupName, HANGUP_BUTTONS)) call = "live";
   else if (startName) call = "idle";
   return { call, startName, hangupName, signals };
 }
@@ -153,30 +153,11 @@ export function statusLamp(call: CallVerdict, phase: string, resting: boolean): 
   return "idle";
 }
 
-export const UNKNOWN_IS_LIVE_MS = 1500;
+export type StallRetry = "wait" | "press-start" | "give-up";
 
 /**
- * After Start voice chat disappears, a waking or calling poll that still reads unknown
- * is the call. Grok Bot 1.10.1 often hides the hang-up control for a moment.
- */
-export function promoteUnknownCall(input: {
-  phase: string;
-  call: CallVerdict;
-  startPresent: boolean;
-  unknownSince: number;
-  now: number;
-}): CallVerdict {
-  const watching = input.phase === "waking" || input.phase === "calling";
-  if (!watching || input.call !== "unknown" || input.startPresent || input.unknownSince <= 0) return input.call;
-  if (input.now - input.unknownSince < UNKNOWN_IS_LIVE_MS) return input.call;
-  return "live";
-}
-
-export type StallRetry = "wait" | "assume-live" | "press-start";
-
-/**
- * Re-poll is the poll that reaches 10s. Unknown or live means the call is up, so do not click Start.
- * Press Start only when that button is actually on screen. Never give up to idle.
+ * Re-poll is the poll that reaches 10s. Live means Hang up is on screen.
+ * Press Start only when that button is actually on screen. A second miss is an error, not a live call.
  */
 export function stallRetry(input: {
   phase: string;
@@ -189,14 +170,14 @@ export function stallRetry(input: {
 }): StallRetry {
   const stall = wakeStall(input);
   if (!stall.stalled) return "wait";
-  if (input.call === "live" || input.call === "unknown" || !input.startPresent) return "assume-live";
-  if (!input.retried) return "press-start";
-  return "assume-live";
+  if (input.call === "live") return "wait";
+  if (input.startPresent && !input.retried) return "press-start";
+  return "give-up";
 }
 
-/** A missing Start button is not proof the call failed. */
-export function keepCallAfterMiss(error: string, phase: string): boolean {
-  return error === "start-not-available" && (phase === "waking" || phase === "calling" || phase === "transferring");
+/** A missing Start button is a failed start. It is not a live call. */
+export function keepCallAfterMiss(_error: string, _phase: string): boolean {
+  return false;
 }
 
 export function shouldHoldCommand(phase: string): boolean {

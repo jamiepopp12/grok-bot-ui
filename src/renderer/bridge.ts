@@ -111,6 +111,7 @@ export interface SecretaryPoll {
   ok: boolean;
   startName: string;
   hangupName: string;
+  endChat?: boolean;
   connecting: boolean;
   windows?: number;
   signals?: string[];

@@ -7,6 +7,7 @@ import { bestSidebarButton } from "./sidebar";
 export interface UiaSnapshot {
   startName: string;
   hangupName: string;
+  returnName?: string;
   connecting?: boolean;
   /** Present when the test or host already listed sidebar buttons. */
   buttons?: string[];
@@ -107,7 +108,7 @@ export function offscreenSidebarPlan(offscreen: boolean, canScroll: boolean): "i
 }
 
 function callControlsGone(snap: UiaSnapshot): boolean {
-  return !isHangupButton(snap.hangupName) && !isReturnToCall(snap.hangupName);
+  return !isHangupButton(snap.hangupName) && !isReturnToCall(snap.returnName ?? "") && !isReturnToCall(snap.hangupName);
 }
 
 export async function driveCall(
@@ -161,9 +162,8 @@ export async function driveCall(
         continue;
       }
       const ready = await waitFor(port, (snap) => isStartVoiceChat(snap.startName));
-      if (!ready) return { ok: false, clicks, error: "start-not-available" };
       const hit = await port.clickStart();
-      const name = hit.name || ready.startName;
+      const name = hit.name || ready?.startName || "";
       if (!hit.ok || !isStartVoiceChat(name)) return { ok: false, clicks, error: "start-not-available" };
       clicks.push("start-voice-chat");
       if (race) Object.assign(race, markTransferStep(race, "start-voice-chat", now()));

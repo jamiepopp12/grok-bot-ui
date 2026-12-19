@@ -8,7 +8,7 @@ import { BOTS } from "../bots/map";
 import { classifyIntent, hangupDecisionMs, intentLog, localIntent, unresolvedTransfer } from "../secretary/intent";
 import { muteSessionLevel } from "../core/window-chrome";
 import { nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
-import { callerQuietDue, keepCallAfterMiss, promoteUnknownCall, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
+import { callerQuietDue, keepCallAfterMiss, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
 import { planTransferDrive } from "../secretary/drive";
 import { listeningStaysActive, markTransferUi, partialDuringTransfer, partialShouldTranscribe, splitTransferDrive } from "../secretary/race";
 import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
@@ -71,8 +71,32 @@ export function useSecretary(settings: Settings): {
   const unknownSince = useRef(0);
   const callRef = useRef<"live" | "connecting" | "idle" | "unknown">("unknown");
   const heldLines = useRef<string[]>([]);
+  const modalBusy = useRef(false);
+  const modalTries = useRef(0);
   const probeSeen = useRef(false);
   const flushHeld = useRef<(lines: string[]) => void>(() => undefined);
+  const missTimer = useRef<number | null>(null);
+  const missText = useRef("");
+  const clearMiss = () => {
+    if (missTimer.current != null) window.clearTimeout(missTimer.current);
+    missTimer.current = null;
+    missText.current = "";
+  };
+  const armMiss = (text: string) => {
+    if (!unresolvedTransfer(text)) {
+      clearMiss();
+      return;
+    }
+    missText.current = text;
+    if (missTimer.current != null) window.clearTimeout(missTimer.current);
+    missTimer.current = window.setTimeout(() => {
+      missTimer.current = null;
+      const missed = unresolvedTransfer(missText.current);
+      if (!missed) return;
+      setNote(missed);
+      bridge.deskLog("transfer error not-on-roster");
+    }, 1200);
+  };
 
   const apply = (event: SecretaryEvent, now = Date.now()) => {
     const previous = stateRef.current.phase;
@@ -121,8 +145,8 @@ export function useSecretary(settings: Settings): {
             const error = report.error ?? "failed";
             bridge.deskLog(`transfer error ${error}`);
             if (keepCallAfterMiss(error, stateRef.current.phase)) return;
-            const name = stateRef.current.botId || "that bot";
-            setNote(`Transfer to ${name} failed`);
+            setNote(error === "start-not-available" ? "Couldn't start call" : `Transfer to ${stateRef.current.botId || "that bot"} failed`);
+            if (error === "start-not-available") bridge.deskLog("start failed start-not-available");
             fastFiredRef.current = false;
             apply({ type: "failed" });
             apply({ type: "probe-call" });
@@ -217,20 +241,12 @@ export function useSecretary(settings: Settings): {
           bridge.deskLog("mute held");
         } else if (policy === "keep" || shouldHoldCommand(stateRef.current.phase)) {
           heldLines.current.push(text);
-          const missed = unresolvedTransfer(text);
-          if (missed) {
-            setNote(missed);
-            bridge.deskLog("transfer error not-on-roster");
-          }
           bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
         } else {
           const intent = localIntent(text);
           bridge.deskLog(intentLog("partial", text, intent, "matcher"));
-          const missed = unresolvedTransfer(text);
-          if (missed) {
-            setNote(missed);
-            bridge.deskLog("transfer error not-on-roster");
-          }
+          if (intent.type === "none") armMiss(text);
+          else clearMiss();
           if (intent.type !== "none") {
             fastFiredRef.current = true;
             lastIntentTextRef.current = text;
@@ -279,7 +295,10 @@ export function useSecretary(settings: Settings): {
       const local = localIntent(text);
       bridge.deskLog(intentLog("final", text, local, "matcher"));
       const missed = unresolvedTransfer(text);
-      if (missed) setNote(missed);
+      if (missed) {
+        setNote(missed);
+        bridge.deskLog("transfer error not-on-roster");
+      }
       if (local.type !== "none") {
         fastFiredRef.current = true;
         bridge.deskLog(`transfer fast ${local.type} ${hangupDecisionMs(Date.now(), Date.now())}ms`);
@@ -315,8 +334,11 @@ export function useSecretary(settings: Settings): {
       if (mutedRef.current) return;
       const local = localIntent(text);
       bridge.deskLog(intentLog(kind, text, local, "matcher"));
-      const missed = unresolvedTransfer(text);
-      if (missed) setNote(missed);
+      const missed = kind === "final" ? unresolvedTransfer(text) : null;
+      if (missed) {
+        setNote(missed);
+        bridge.deskLog("transfer error not-on-roster");
+      }
       if (local.type !== "none") {
         fastFiredRef.current = true;
         lastIntentTextRef.current = text;
@@ -374,22 +396,16 @@ export function useSecretary(settings: Settings): {
       if (policy === "drop" || mutedRef.current) return;
       if (shouldHoldCommand(phase) && text) {
         heldLines.current.push(text);
-        const missedHeld = unresolvedTransfer(text);
-        if (missedHeld) {
-          setNote(missedHeld);
-          bridge.deskLog("transfer error not-on-roster");
-        }
         bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
         return;
       }
       if (!text || (fastFiredRef.current && text === lastIntentTextRef.current) || policy !== "classify") return;
       const intent = localIntent(text);
-      const missed = unresolvedTransfer(text);
-      if (missed) {
-        setNote(missed);
-        bridge.deskLog("transfer error not-on-roster");
+      if (intent.type === "none") {
+        armMiss(text);
+        return;
       }
-      if (intent.type === "none") return;
+      clearMiss();
       fastFiredRef.current = true;
       lastIntentTextRef.current = text;
       const race = markTransferUi(Date.now());
@@ -424,30 +440,10 @@ export function useSecretary(settings: Settings): {
     const noteCall = (next: "live" | "connecting" | "idle" | "unknown", reason: string) => {
       if (callRef.current === next) return;
       bridge.deskLog(`call ${callRef.current}->${next} reason=${reason}`);
-      if (reason === "unknown-no-start") bridge.deskLog("poll unknown without start treated as live");
       callRef.current = next;
       setCallState(next);
     };
     let polling = false;
-    const promoteTimer = setInterval(() => {
-      if (stopped) return;
-      const phase = stateRef.current.phase;
-      const promoted = promoteUnknownCall({
-        phase,
-        call: callRef.current,
-        startPresent: false,
-        unknownSince: unknownSince.current,
-        now: Date.now(),
-      });
-      if (promoted === callRef.current) return;
-      noteCall(promoted, "unknown-no-start");
-      applyRef.current({
-        type: "observe",
-        call: promoted,
-        micSpeech: speakingRef.current || Date.now() < micUntilRef.current,
-        callAudio: callAudioRef.current,
-      });
-    }, 200);
     const timer = setInterval(() => {
       if (polling || stopped) return;
       polling = true;
@@ -473,14 +469,28 @@ export function useSecretary(settings: Settings): {
           } else {
             unknownSince.current = 0;
           }
-          const call = promoteUnknownCall({
-            phase,
-            call: raw,
-            startPresent,
-            unknownSince: unknownSince.current,
-            now: Date.now(),
-          });
-          noteCall(call, call === raw ? "poll" : "unknown-no-start");
+          const call = raw;
+          noteCall(call, "poll");
+          const seen = (poll.candidates ?? []).map((name) => name.trim().toLowerCase());
+          const modal = poll.endChat === true || (seen.includes("end and chat") && seen.includes("cancel"));
+          if (!modal) {
+            modalTries.current = 0;
+            modalBusy.current = false;
+          }
+          if (modal && call !== "live" && !modalBusy.current && modalTries.current < 3) {
+            modalBusy.current = true;
+            modalTries.current += 1;
+            bridge.deskLog("end and chat modal");
+            void bridge.secretaryDrive([{ type: "start-voice-chat" }]).then((report) => {
+              if (!report.ok) bridge.deskLog(`end and chat recovery failed ${report.error || "start-not-available"}`);
+            }).finally(() => {
+              modalBusy.current = false;
+            });
+          } else if (modal && call !== "live" && modalTries.current >= 3 && !modalBusy.current) {
+            modalBusy.current = true;
+            setNote("Couldn't start call");
+            bridge.deskLog("start failed end-and-chat");
+          }
           const liveBotId = liveBotFromLabels(poll.titles ?? [], [...(poll.candidates ?? []), ...(poll.signals ?? [])]);
           if (phase === "waking" || phase === "calling" || phase === "transferring" || (poll.windows ?? 0) === 0) {
             const key = `${poll.windows ?? 0}|${call}|${(poll.signals ?? []).join(",")}|${poll.note ?? ""}`;
@@ -519,10 +529,11 @@ export function useSecretary(settings: Settings): {
           } else if (!stallSince.current) {
             stallSince.current = Date.now();
           }
-          if (retry === "assume-live") {
-            bridge.deskLog(`wake stalled 10s call=${call} assume-live`);
+          if (retry === "give-up") {
+            bridge.deskLog(`wake stalled 10s call=${call} start-failed`);
             stallSince.current = 0;
-            applyRef.current({ type: "observe", call: "live", micSpeech: false, callAudio: callAudioRef.current });
+            setNote("Couldn't start call");
+            applyRef.current({ type: "failed" });
           } else if (retry === "press-start") {
             bridge.deskLog(`wake stalled 10s call=${call} retry=press-start`);
             stallSince.current = 0;
@@ -546,8 +557,8 @@ export function useSecretary(settings: Settings): {
     return () => {
       stopped = true;
       stopProbe();
-      clearInterval(promoteTimer);
       clearInterval(timer);
+      clearMiss();
       void loop.stop();
     };
   }, [bridge]);

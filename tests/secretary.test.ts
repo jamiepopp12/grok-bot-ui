@@ -68,6 +68,7 @@ describe("secretary state machine", () => {
     expect(secretaryChrome().skipTaskbar).toBe(false);
 
     state = reduceSecretary(state, { type: "wake" }, 1_000, { timeoutSec: TIMEOUT });
+    expect(state.botId).toBe("popp-bot");
     expect(state.phase).toBe("waking");
     expect(state.pose).toBe("connecting");
     expect(state.actions.map((action) => action.type)).toEqual(["focus", "select-sidebar", "start-voice-chat"]);
@@ -76,6 +77,8 @@ describe("secretary state machine", () => {
     if (select?.type === "select-sidebar") expect(select.queries).toContain("PoppBot");
     expect(state.actions.some((action) => action.type === "hang-up" && action.type === "focus")).toBe(false);
 
+    const stale = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: false, liveBotId: "comic-book-guy" }, 1_400, { timeoutSec: TIMEOUT });
+    expect(stale.botId).toBe("popp-bot");
     const opened = await driveCall(state.actions, port);
     expect(opened.ok).toBe(true);
     expect(opened.clicks).toEqual(["focus", "sidebar:PoppBot", "start-voice-chat"]);
@@ -180,7 +183,7 @@ describe("secretary state machine", () => {
     );
     expect(report.ok).toBe(false);
     expect(report.error).toBe("start-not-available");
-    expect(clicks).toEqual([]);
+    expect(clicks).toEqual(["start"]);
     expect(isSendMessage("Send message")).toBe(true);
     expect(isStartVoiceChat("Send message")).toBe(false);
 

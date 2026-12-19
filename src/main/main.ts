@@ -1429,6 +1429,7 @@ ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
         ok: snap.ok || audio.ok,
         startName: snap.startName ?? "",
         hangupName: snap.hangupName ?? "",
+        endChat: snap.endChat === true,
         connecting: snap.connecting === true,
         windows: snap.windows ?? 0,
         signals: snap.signals ?? [],
