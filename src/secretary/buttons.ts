@@ -1,8 +1,8 @@
-import { isHangupControl, isStartControl } from "./call-signals";
+import { acceptedCallControl } from "./call-signals";
 
 /** The composer shows this only while it is empty. "Send message" must never be clicked. */
 export function isStartVoiceChat(name: string): boolean {
-  return isStartControl(name);
+  return acceptedCallControl({ controlType: "Button", name }) === "start";
 }
 
 export function isSendMessage(name: string): boolean {
@@ -10,7 +10,7 @@ export function isSendMessage(name: string): boolean {
 }
 
 export function isHangupButton(name: string): boolean {
-  return isHangupControl(name);
+  return acceptedCallControl({ controlType: "Button", name }) === "hangup";
 }
 
 export type CallVisual = "live" | "connecting" | "idle" | "unknown";

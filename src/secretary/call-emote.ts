@@ -1,3 +1,5 @@
+import type { GrokCallStatus } from "./call-signals";
+
 /**
  * What Popp Bot can see during a Grok Bot call:
  * - UI Automation: Hang up / End call means the call is live, Start voice chat means it is idle,
@@ -166,10 +168,39 @@ export function gateReaction(input: {
   return { reaction, lastAt: input.now, blocked: null };
 }
 
-/** Play after the call is actually up, including the call that follows a transfer. */
-export function landingClip(prevPhase: string, phase: string): "hero-landing" | null {
-  if (phase === "calling" && (prevPhase === "waking" || prevPhase === "transferring")) return "hero-landing";
+/**
+ * Play the landing only when a transfer/wake job has just verified and the call is not idle.
+ * The previous status is accepted for callers but does not widen the rule.
+ */
+export function landingClip(
+  _prevStatus: GrokCallStatus,
+  nextStatus: GrokCallStatus,
+  jobJustVerified: boolean,
+): CallFace | null {
+  if (jobJustVerified && nextStatus !== "idle") return "hero-landing";
   return null;
+}
+
+/**
+ * The base face for the desk when no reaction or picked emote is playing.
+ * Same rules as deriveDeskView in presence.ts: a job or a connecting call is "thinking",
+ * dozing is "sleep", a live call shows who is talking, and an idle desk shows the mic.
+ * Reactions come from gateReaction, so the `line` field is accepted but not used here.
+ */
+export function faceForCall(input: {
+  phase: string;
+  connecting: boolean;
+  grokTalking: boolean;
+  micTalking: boolean;
+  line?: string;
+  dozing: boolean;
+}): CallFace {
+  const { phase } = input;
+  if (phase === "waking" || phase === "transferring" || phase === "hanging-up") return "thinking";
+  if (input.connecting) return "thinking";
+  if (input.dozing) return "sleep";
+  if (phase === "calling") return input.grokTalking ? "talking" : "listening";
+  return input.micTalking ? "listening" : "idle";
 }
 
 export interface MicHypeState {
@@ -199,24 +230,4 @@ export function settledHandoff(pose: { x: number; y: number; scale: number }): {
 export function bodyEmote(face: string): string {
   if (face === "listening") return "idle";
   return face;
-}
-
-export function faceForCall(input: {
-  phase: string;
-  connecting: boolean;
-  grokTalking: boolean;
-  micTalking: boolean;
-  line: string;
-  dozing: boolean;
-}): CallFace {
-  if (input.dozing && input.phase === "idle") return "sleep";
-  const reaction = reactionFromLine(input.line);
-  if (reaction && (input.phase === "calling" || input.phase === "idle")) return reaction.clips[0] as CallFace;
-  if (input.phase === "waking" || input.phase === "transferring" || input.connecting) return "thinking";
-  if (input.phase === "calling" || input.phase === "hanging-up") {
-    if (input.grokTalking) return "talking";
-    return "listening";
-  }
-  if (input.micTalking) return "listening";
-  return "idle";
 }

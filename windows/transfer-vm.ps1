@@ -1,4 +1,5 @@
 # Launches the built Popp Bot against a stand-in Grok Bot window and records the transfer.
+# 2.5.0: after the original flow, restarts the stand-in with the new StandIn.cs flags and checks each one.
 param(
   [string]$App = "release\win-unpacked\GrokBotUI.exe",
   [string]$Evidence = "release\transfer-evidence"
@@ -15,6 +16,7 @@ $deskLog = Join-Path $env:APPDATA "Grok UI\logs\desk.log"
 $probe = Join-Path $env:APPDATA "Grok UI\probe\in"
 $checks = New-Object System.Collections.Generic.List[object]
 $samples = New-Object System.Collections.Generic.List[string]
+$notes = New-Object System.Collections.Generic.List[string]
 $ffmpeg = $null
 
 function Add-Check($name, $pass, $detail) {
@@ -30,6 +32,17 @@ function Wait-Line($path, $pattern, $seconds) {
   $deadline = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $deadline) {
     $hit = Read-Lines $path | Where-Object { $_ -match $pattern } | Select-Object -First 1
+    if ($hit) { return $hit }
+    Start-Sleep -Milliseconds 200
+  }
+  return $null
+}
+
+# Like Wait-Line but only looks at lines after the first $skip lines.
+function Wait-After($path, $pattern, $skip, $seconds) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $deadline) {
+    $hit = @(Read-Lines $path) | Select-Object -Skip $skip | Where-Object { $_ -match $pattern } | Select-Object -First 1
     if ($hit) { return $hit }
     Start-Sleep -Milliseconds 200
   }
@@ -57,6 +70,14 @@ function Stamp($line) {
     try { return [datetimeoffset]::Parse($Matches[1]).UtcDateTime } catch { return $null }
   }
   return $null
+}
+
+# Seconds from line $a to line $b, or -99 when either has no timestamp.
+function Delta($a, $b) {
+  $x = Stamp $a
+  $y = Stamp $b
+  if ($x -and $y) { return ($y - $x).TotalSeconds }
+  return -99
 }
 
 function Shot($name) {
@@ -102,6 +123,78 @@ function Stop-Actors {
   foreach ($name in @("GrokBotUI", "Grok Bot", "notepad", "ffmpeg")) {
     Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   }
+}
+
+# ---- 2.5.0 helpers ----
+
+# Restarts the stand-in with a fresh mock.log and control dir plus the given test flags.
+function Start-Mock($flags) {
+  Get-Process -Name "Grok Bot" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 600
+  Remove-Item -Force $script:mockLog -ErrorAction SilentlyContinue
+  Get-ChildItem $script:control -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  $mockArgs = @($script:mockLog, $script:control) + @($flags)
+  Start-Process -FilePath (Join-Path $script:work "Grok Bot.exe") -ArgumentList $mockArgs -PassThru | Out-Null
+  return [bool](Wait-Line $script:mockLog "READY" 20)
+}
+
+# Arms a call in Popp, then speaks a transfer phrase (the stand-in answers with Hang up / Start voice chat clicks).
+function Start-Transfer($id, $who) {
+  $mark = @(Read-Lines $script:deskLog).Count
+  $calling = $null
+  $deadline = (Get-Date).AddSeconds(25)
+  while ((Get-Date) -lt $deadline -and -not $calling) {
+    Send-Probe @{ id = 1; kind = "arm" }
+    $calling = Wait-After $script:deskLog "probe arm phase=calling" $mark 2
+  }
+  if (-not $calling) { return $false }
+  [System.IO.File]::WriteAllText((Join-Path $script:control "arm-reply"), "1")
+  Send-Probe @{ id = $id; kind = "partial"; text = "transfer to $who" }
+  return $true
+}
+
+function Invoke-Scenario($name, [scriptblock]$body) {
+  try { & $body } catch { Add-Check $name $false "scenario error: $($_.Exception.Message)" }
+}
+
+# UIA client: finds the Mute/Unmute button (the Button in "Voice chat" that supports TogglePattern).
+function Get-MuteButton {
+  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+  $deadline = (Get-Date).AddSeconds(6)
+  while ((Get-Date) -lt $deadline) {
+    $win = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+      [System.Windows.Automation.TreeScope]::Children,
+      (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "Voice chat")))
+    if ($win) {
+      $buttons = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+      foreach ($b in $buttons) {
+        $pat = $null
+        if ($b.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pat)) {
+          return [ordered]@{ el = $b; pat = $pat }
+        }
+      }
+    }
+    Start-Sleep -Milliseconds 300
+  }
+  return $null
+}
+
+# click-mute-toggle: Toggle() through UIA.
+function Click-MuteToggle {
+  $m = Get-MuteButton
+  if (-not $m) { return $false }
+  $m.pat.Toggle()
+  return $true
+}
+
+# mute="on" means ToggleState.On and label "Unmute"; mute="off" means ToggleState.Off and label "Mute".
+function Read-Mute {
+  $m = Get-MuteButton
+  if (-not $m) { return "missing" }
+  $state = [string]$m.pat.Current.ToggleState
+  $label = [string]$m.el.Current.Name
+  return "mute=" + $(if ($state -eq "On") { "on" } elseif ($state -eq "Off") { "off" } else { $state }) + " name=$label"
 }
 
 $script:probeSeq = 0
@@ -404,6 +497,97 @@ try {
   $phaseLog = @(Read-Lines $deskLog | Where-Object { $_ -match "phase \w+->\w+ reason=" })
   Add-Check "phase changes are logged" ($phaseLog.Count -ge 1) $(if ($phaseLog[0]) { $phaseLog[0] } else { "no phase log" })
 
+  # ===== 2.5.0 scenarios (fresh stand-in per scenario; mock.log of the main flow is kept first) =====
+  Copy-Item $mockLog (Join-Path $Evidence "mock.log") -Force -ErrorAction SilentlyContinue
+
+  # 1. --start-delay 600 and --hangup-lag 500
+  Invoke-Scenario "2.5.0 start-delay and hangup-lag" {
+    if (-not (Start-Mock @("--start-delay", "600", "--hangup-lag", "500"))) { Add-Check "2.5.0 delay/lag stand-in" $false "mock never READY"; return }
+    $deskMark = @(Read-Lines $deskLog).Count
+    if (-not (Start-Transfer 100 "Homer")) { Add-Check "2.5.0 delay/lag call armed" $false "probe arm did not reach calling"; return }
+    $visible = Wait-Line $mockLog "HANGUP_VISIBLE" 20
+    $hang = Read-Lines $mockLog | Where-Object { $_ -match " HANGUP$" } | Select-Object -First 1
+    $gone = Read-Lines $mockLog | Where-Object { $_ -match "HANGUP_REMOVED" } | Select-Object -First 1
+    $st = Read-Lines $mockLog | Where-Object { $_ -match " START$" } | Select-Object -First 1
+    $liveL = Wait-After $deskLog "call \S+->live" $deskMark 8
+    Shot "11-250-delay-lag.png"
+    $lag = Delta $hang $gone
+    Add-Check "hangup-lag 500: Hang up outlives the click" ($lag -ge 0.4) "hangup=$hang removed=$gone lag=$lag"
+    Add-Check "Popp starts the new call only after Hang up is gone" ((Delta $gone $st) -ge -0.05) "removed=$gone start=$st"
+    $delay = Delta $st $visible
+    Add-Check "start-delay 600: Hang up appears late" ($delay -ge 0.5) "start=$st visible=$visible delay=$delay"
+    Add-Check "Popp not live before the delayed Hang up" ([bool]$liveL -and (Delta $visible $liveL) -ge -0.05) "visible=$visible live=$liveL"
+  }
+
+  # 2. --modal-first-click-ignored
+  Invoke-Scenario "2.5.0 modal first click ignored" {
+    if (-not (Start-Mock @("--modal-first-click-ignored"))) { Add-Check "2.5.0 first-click stand-in" $false "mock never READY"; return }
+    [System.IO.File]::WriteAllText((Join-Path $control "end-chat"), "1")
+    $modal = Wait-Line $mockLog " MODAL" 5
+    $ign = Wait-Line $mockLog "ENDCHAT_IGNORED" 12
+    $end = Wait-Line $mockLog " ENDCHAT$" 12
+    $st = Wait-Line $mockLog " START$" 12
+    Shot "12-250-modal-ignored.png"
+    Add-Check "modal first click ignored then retried" ([bool]($modal -and $ign -and $end) -and (Delta $ign $end) -ge 0) "modal=$modal ignored=$ign end=$end"
+    Add-Check "new call started after the retried click" ([bool]($end -and $st) -and (Delta $end $st) -ge 0) "end=$end start=$st"
+  }
+
+  # 3. --modal-never-closes
+  Invoke-Scenario "2.5.0 modal never closes" {
+    if (-not (Start-Mock @("--modal-never-closes"))) { Add-Check "2.5.0 never-closes stand-in" $false "mock never READY"; return }
+    $deskMark = @(Read-Lines $deskLog).Count
+    [System.IO.File]::WriteAllText((Join-Path $control "end-chat"), "1")
+    $modal = Wait-Line $mockLog " MODAL" 5
+    Start-Sleep -Seconds 12
+    $lines = @(Read-Lines $mockLog)
+    $stuck = @($lines | Where-Object { $_ -match "ENDCHAT_STUCK" })
+    $closed = $lines | Where-Object { $_ -match " ENDCHAT$" } | Select-Object -First 1
+    $st = $lines | Where-Object { $_ -match " START$" } | Select-Object -First 1
+    $liveL = @(Read-Lines $deskLog) | Select-Object -Skip $deskMark | Where-Object { $_ -match "call \S+->live" } | Select-Object -First 1
+    Shot "13-250-modal-stuck.png"
+    Add-Check "Popp clicks End and chat while the modal is stuck" ([bool]$modal -and $stuck.Count -ge 1) "modal=$modal stuckClicks=$($stuck.Count)"
+    Add-Check "stuck modal never closes or restarts a call" (-not $closed -and -not $st) "end=$closed start=$st"
+    Add-Check "Popp never goes live behind a stuck modal" (-not $liveL) $(if ($liveL) { $liveL } else { "no live status" })
+    Add-Check "Popp still running after stuck modal" ([bool](Get-Process -Name "GrokBotUI" -ErrorAction SilentlyContinue)) "GrokBotUI process"
+  }
+
+  # 4. --hangup-stuck
+  Invoke-Scenario "2.5.0 hangup stuck" {
+    if (-not (Start-Mock @("--hangup-stuck"))) { Add-Check "2.5.0 hangup-stuck stand-in" $false "mock never READY"; return }
+    if (-not (Start-Transfer 101 "Homer")) { Add-Check "2.5.0 hangup-stuck call armed" $false "probe arm did not reach calling"; return }
+    $stuckL = Wait-Line $mockLog "HANGUP_STUCK" 15
+    Start-Sleep -Seconds 5
+    $lines = @(Read-Lines $mockLog)
+    $gone = $lines | Where-Object { $_ -match "HANGUP_REMOVED" } | Select-Object -First 1
+    $st = $lines | Where-Object { $_ -match " START$" } | Select-Object -First 1
+    Shot "14-250-hangup-stuck.png"
+    Add-Check "Popp clicks a Hang up that stays mounted" ([bool]$stuckL) $(if ($stuckL) { $stuckL } else { "mock never logged HANGUP_STUCK" })
+    Add-Check "stuck Hang up never starts a new call" (-not $gone -and -not $st) "removed=$gone start=$st"
+    Add-Check "Popp still running after stuck Hang up" ([bool](Get-Process -Name "GrokBotUI" -ErrorAction SilentlyContinue)) "GrokBotUI process"
+  }
+
+  # 5. Mute/Unmute TogglePattern sync: mute="off"/"on" via UIA click-mute-toggle
+  Invoke-Scenario "2.5.0 mute toggle sync" {
+    if (-not (Start-Mock @())) { Add-Check "2.5.0 mute stand-in" $false "mock never READY"; return }
+    Start-Sleep -Seconds 1
+    $deskMark = @(Read-Lines $deskLog).Count
+    $initial = Read-Mute
+    Add-Check "mute=off starts as Mute" ($initial -eq "mute=off name=Mute") $initial
+    $clickedOn = Click-MuteToggle
+    $muteL = Wait-Line $mockLog " MUTE$" 5
+    Start-Sleep -Milliseconds 400
+    $onState = Read-Mute
+    Add-Check "click-mute-toggle sets mute=on" ([bool]($clickedOn -and $muteL) -and $onState -eq "mute=on name=Unmute") "mock=$muteL uia=$onState"
+    Shot "15-250-mute-on.png"
+    $clickedOff = Click-MuteToggle
+    $unmuteL = Wait-Line $mockLog " UNMUTE$" 5
+    Start-Sleep -Milliseconds 400
+    $offState = Read-Mute
+    Add-Check "click-mute-toggle sets mute=off" ([bool]($clickedOff -and $unmuteL) -and $offState -eq "mute=off name=Mute") "mock=$unmuteL uia=$offState"
+    $seen = @(Read-Lines $deskLog) | Select-Object -Skip $deskMark | Where-Object { $_ -match "mute" }
+    $script:notes.Add("mute-desk " + ($seen -join " | ")) | Out-Null
+  }
+
   $recording = "skipped"
   if ($ff) {
     if (-not $ff.HasExited) {
@@ -437,6 +621,7 @@ try {
   $timing += "reply $reply"
   $timing += "quiet-focus $($quietFocus -join ',')"
   $timing += "fight-focus $($fightFocus -join ',')"
+  $timing += @($notes)
   $samples | Set-Content -Path (Join-Path $Evidence "z-order.jsonl") -Encoding utf8
   $timing | Set-Content -Path (Join-Path $Evidence "timing.log") -Encoding utf8
   $offload = Join-Path $env:LOCALAPPDATA "Grok UI\offload"
@@ -459,7 +644,9 @@ try {
   }
   Write-Output "transfer vm passed"
 } finally {
-  Copy-Item $mockLog (Join-Path $Evidence "mock.log") -Force -ErrorAction SilentlyContinue
+  # mock.log (main flow) is saved before the 2.5.0 scenarios; this is the last scenario's log.
+  Copy-Item $mockLog (Join-Path $Evidence "mock-last.log") -Force -ErrorAction SilentlyContinue
+  if (-not (Test-Path (Join-Path $Evidence "mock.log"))) { Copy-Item $mockLog (Join-Path $Evidence "mock.log") -Force -ErrorAction SilentlyContinue }
   Copy-Item $deskLog (Join-Path $Evidence "desk.log") -Force -ErrorAction SilentlyContinue
   Stop-Actors
 }

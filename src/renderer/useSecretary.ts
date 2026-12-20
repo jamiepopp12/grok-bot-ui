@@ -1,17 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { int16Bytes } from "../core/pcm";
 import { callAudioActive, callAudioFromHost } from "../secretary/audio";
-import { interpretCall } from "../secretary/buttons";
 import { poppAddress } from "../bots/handoff";
-import { liveBotFromLabels } from "../secretary/avatar";
 import { BOTS } from "../bots/map";
-import { classifyIntent, hangupDecisionMs, intentLog, localIntent, unresolvedTransfer } from "../secretary/intent";
+import { classifyIntent, intentLog, localIntent } from "../secretary/intent";
 import { muteSessionLevel } from "../core/window-chrome";
-import { nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
-import { callerQuietDue, keepCallAfterMiss, shouldHoldCommand, stallRetry } from "../secretary/call-signals";
-import { planTransferDrive } from "../secretary/drive";
-import { listeningStaysActive, markTransferUi, partialDuringTransfer, partialShouldTranscribe, splitTransferDrive } from "../secretary/race";
-import { createSecretary, reduceSecretary, type SecretaryEvent, type SecretaryState } from "../secretary/machine";
+import { createMuteLogGate, nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
+import {
+  deriveCallStatus,
+  snapshotFromControls,
+  type GrokCallStatus,
+  type GrokMuteState,
+  type GrokUiState,
+  type UiaControl,
+} from "../secretary/call-signals";
+import { deepLinkUrl } from "../secretary/drive";
+import { createTransferRunner, type TransferOutcome, type TransferRunner, type UiaPort } from "../secretary/transfer";
+import { createUtteranceDebouncer, type UtteranceCommit, type UtteranceDebouncer } from "../secretary/utterance";
+import { initialAvatarBinding, nextAvatarBinding, type AvatarBinding, type AvatarEvent } from "../secretary/avatar";
+import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../secretary/notices";
+import { deriveDeskView, type DeskView, type TransferJobView as DeskJob } from "../secretary/presence";
+import { initialSilenceState, stepSilenceBookkeeping, type SilenceBookkeepingState } from "../secretary/machine";
 import type { Settings } from "../core/types";
 import { MicLoop } from "./audio/mic";
 import { getBridge } from "./bridge";
@@ -19,9 +28,112 @@ import { WhisperClient } from "./stt/whisperClient";
 
 const INTENT_GUARD_MS = 3000;
 const MIC_TAIL_MS = 800;
+const POLL_MS = 700;
+const TICK_MS = 250;
+const MAX_NOTICES = 4;
+
+type Bridge = ReturnType<typeof getBridge>;
+type PollResult = Awaited<ReturnType<Bridge["secretaryPoll"]>>;
+
+/** Derived view of the old machine state. Everything here comes from real UIA status plus the runner job. */
+export interface SecretaryViewState {
+  phase: "idle" | "waking" | "calling" | "transferring";
+  botId: string;
+  pose: "idle" | "connecting" | "calling";
+  actions: never[];
+}
+
+const MESSAGE_LINE =
+  /^(?:(?:hey|ok|okay|please|now|then|and|can you|could you|would you|will you)\s+)*(?:message|tell|ask|text|email|dm|notify|ping|remind|send a message|say)\b/;
+
+function isMessageLine(text: string): boolean {
+  return MESSAGE_LINE.test(text.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").trim());
+}
+
+function cleanName(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+/**
+ * Build the UI state from real host data only. No label guessing, no assumed live.
+ * Uses the explicit 2.5.0 fields when the host sends them and falls back to
+ * hangupName / startName / candidates / endChat for older hosts.
+ * `!hangup` always yields status "idle" (via deriveCallStatus).
+ */
+export function pollToGrokUiState(poll: PollResult, seq: number): GrokUiState {
+  const stateSeq = typeof poll.seq === "number" && Number.isFinite(poll.seq) ? poll.seq : seq;
+
+  // The host has no UIA tree yet: nothing is trustworthy, so report idle.
+  if (poll.treeReady === false) {
+    return {
+      hangup: false,
+      mute: "unknown",
+      start: false,
+      returnToCall: false,
+      endChatModal: false,
+      treeReady: false,
+      seq: stateSeq,
+      hangupName: null,
+      startName: null,
+      muteName: null,
+      modalNames: [],
+    };
+  }
+
+  // Legacy path: rebuild controls from the older name fields.
+  const controls: UiaControl[] = [];
+  if (poll.hangupName) controls.push({ controlType: "Button", name: poll.hangupName });
+  if (poll.startName) controls.push({ controlType: "Button", name: poll.startName });
+  const names = poll.candidates ?? [];
+  for (const name of names) controls.push({ controlType: "Button", name });
+  const derived = snapshotFromControls(controls, stateSeq);
+
+  const seen = names.map((name) => name.trim().toLowerCase());
+  const legacyModal = poll.endChat === true || (seen.includes("end and chat") && seen.includes("cancel"));
+
+  const modalNames = Array.isArray(poll.modalNames) ? poll.modalNames : [];
+
+  const hangup = typeof poll.hangup === "boolean" ? poll.hangup : derived.hangup;
+
+  let mute: GrokMuteState = derived.mute;
+  if (poll.mute === "on" || poll.mute === "off" || poll.mute === "unknown") {
+    mute = poll.mute;
+  } else if (typeof poll.muted === "boolean") {
+    mute = poll.muted ? "on" : "off";
+  }
+  if (!hangup) mute = "unknown";
+
+  const hangupName = hangup ? (cleanName(poll.hangupName) ?? derived.hangupName ?? null) : null;
+  const startName = cleanName(poll.startName) ?? derived.startName ?? null;
+  const muteName = hangup ? (cleanName(poll.muteName) ?? derived.muteName ?? null) : null;
+
+  const returnToCall =
+    typeof poll.returnToCall === "boolean"
+      ? poll.returnToCall
+      : cleanName(poll.returnName) !== null || derived.returnToCall;
+
+  const endChatModal =
+    typeof poll.endChatModal === "boolean" ? poll.endChatModal : modalNames.length > 0 || legacyModal;
+
+  return {
+    hangup,
+    mute,
+    start: startName !== null,
+    returnToCall,
+    endChatModal,
+    treeReady: typeof poll.treeReady === "boolean" ? poll.treeReady : derived.treeReady,
+    seq: stateSeq,
+    hangupName,
+    startName,
+    muteName,
+    modalNames,
+  };
+}
 
 export function useSecretary(settings: Settings): {
-  state: SecretaryState;
+  state: SecretaryViewState;
   levelRef: { current: number };
   micReady: boolean;
   note: string | null;
@@ -35,160 +147,388 @@ export function useSecretary(settings: Settings): {
   muted: boolean;
   pressMute: (press: MutePress) => void;
   callLevelRef: { current: number };
+  status: GrokCallStatus;
+  desk: DeskView;
+  notices: DeskNotice[];
+  confirmedBotId: string;
 } {
   const bridge = getBridge();
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const fastFiredRef = useRef(false);
-  const lastIntentTextRef = useRef("");
-  const stateRef = useRef<SecretaryState>(createSecretary());
-  const [state, setState] = useState<SecretaryState>(stateRef.current);
+
+  const [status, setStatus] = useState<GrokCallStatus>("idle");
+  const [polled, setPolled] = useState(false);
+  const [job, setJobState] = useState<DeskJob | null>(null);
+  const [binding, setBinding] = useState<AvatarBinding>(() => initialAvatarBinding());
+  const [notices, setNotices] = useState<DeskNotice[]>([]);
   const [micReady, setMicReady] = useState(true);
-  const [note, setNote] = useState<string | null>(null);
   const [heard, setHeard] = useState(0);
   const [callTalking, setCallTalking] = useState(false);
   const [micLive, setMicLive] = useState(false);
   const [heardLine, setHeardLine] = useState("");
-  const [callState, setCallState] = useState<"live" | "connecting" | "idle" | "unknown">("unknown");
   const [resting, setResting] = useState(false);
   const [command, setCommand] = useState<{ id: number; text: string } | null>(null);
-  const [muted, setMuted] = useState(false);
+
   const levelRef = useRef(0);
   const callLevelRef = useRef(0);
-  const mutedRef = useRef(false);
-  const muteReady = useRef(false);
+  const statusRef = useRef<GrokCallStatus>("idle");
+  const polledRef = useRef(false);
+  const jobRef = useRef<DeskJob | null>(null);
+  const jobSeqRef = useRef(0);
+  const pendingRef = useRef(0);
+  const avatarRef = useRef<AvatarBinding>(binding);
+  const noticesRef = useRef<DeskNotice[]>([]);
+  const seqRef = useRef(0);
   const callAudioRef = useRef(false);
   const speakingRef = useRef(false);
   const micUntilRef = useRef(0);
   const connectedAtRef = useRef(0);
-  const chainRef = useRef(Promise.resolve());
-  const stallSince = useRef(0);
-  const stallRetried = useRef(false);
-  const lastSpeech = useRef(Date.now());
-  const quietFired = useRef(false);
+  const utteranceSeqRef = useRef(0);
+  const utteranceRef = useRef("u0");
+  const muteKeyRef = useRef("");
+  const silenceRef = useRef<SilenceBookkeepingState>(initialSilenceState());
   const pollLogAt = useRef(0);
   const pollLogKey = useRef("");
-  const unknownSince = useRef(0);
-  const callRef = useRef<"live" | "connecting" | "idle" | "unknown">("unknown");
-  const heldLines = useRef<string[]>([]);
-  const modalBusy = useRef(false);
-  const modalTries = useRef(0);
-  const probeSeen = useRef(false);
-  const flushHeld = useRef<(lines: string[]) => void>(() => undefined);
-  const missTimer = useRef<number | null>(null);
-  const missText = useRef("");
-  const clearMiss = () => {
-    if (missTimer.current != null) window.clearTimeout(missTimer.current);
-    missTimer.current = null;
-    missText.current = "";
-  };
-  const armMiss = (text: string) => {
-    if (!unresolvedTransfer(text)) {
-      clearMiss();
-      return;
-    }
-    missText.current = text;
-    if (missTimer.current != null) window.clearTimeout(missTimer.current);
-    missTimer.current = window.setTimeout(() => {
-      missTimer.current = null;
-      const missed = unresolvedTransfer(missText.current);
-      if (!missed) return;
-      setNote(missed);
-      bridge.deskLog("transfer error not-on-roster");
-    }, 1200);
+  const muteReady = useRef(false);
+  const muteGateRef = useRef(createMuteLogGate());
+  const runnerRef = useRef<TransferRunner | null>(null);
+  const prevPhaseRef = useRef<SecretaryViewState["phase"]>("idle");
+
+  const setJob = (next: DeskJob | null) => {
+    jobRef.current = next;
+    setJobState(next);
   };
 
-  const apply = (event: SecretaryEvent, now = Date.now()) => {
-    const previous = stateRef.current.phase;
-    const next = reduceSecretary(stateRef.current, event, now, { timeoutSec: settingsRef.current.silenceSeconds });
-    if (next.phase !== previous) {
-      const reason = event.type === "observe" ? `observe:${event.call}` : event.type === "intent" ? `intent:${event.intent.type}` : event.type;
-      bridge.deskLog(`phase ${previous}->${next.phase} reason=${reason}`);
-      bridge.scansVoicePhase(next.phase);
-    }
-    if (event.type === "intent" && (event.intent.type === "transfer" || event.intent.type === "hangup")) {
-      const text = event.intent.type === "transfer" ? `transfer to ${event.intent.botName}` : "hang up";
-      setCommand({ id: Date.now(), text: text.slice(0, 42) });
-    }
-    if (next.phase === "calling" && previous !== "calling") {
-      connectedAtRef.current = now;
-      const lines = heldLines.current.splice(0);
-      if (lines.length) queueMicrotask(() => flushHeld.current(lines));
-    }
-    if (event.type === "wake") setResting(false);
-    if (event.type === "intent" && event.intent.type === "hangup") setResting(true);
-    if (next.phase === "calling") setResting(false);
-    stateRef.current = { ...next, actions: [] };
-    setState(next);
-    if (!listeningStaysActive(next.phase)) return;
-    if (!next.actions.length) return;
-    const actions = next.actions;
-    const batches = (() => {
-      const split = splitTransferDrive(actions);
-      return split.first.length ? [split.first, split.later.filter((action) => action.type !== "set-avatar")] : [actions];
-    })();
-    chainRef.current = chainRef.current.then(async () => {
-      for (const batch of batches) {
-        if (!batch.length) continue;
-        try {
-          const target = BOTS.find((item) => item.id === stateRef.current.botId);
-          const deepLink = Boolean(target?.chatUrl);
-          let opened: { ok: boolean; started: boolean } | null = null;
-          if (batch.some((action) => action.type === "start-voice-chat") && deepLink && target) {
-            const result = await bridge.summonBot(target.chatUrl, target.name);
-            opened = { ok: result.ok, started: result.started };
-            bridge.deskLog(`transfer chat ${opened.started ? "started" : result.message || "not-started"}`);
-            await new Promise((resolve) => setTimeout(resolve, 500));
-          }
-          const report = await bridge.secretaryDrive(planTransferDrive(batch, opened));
-          if (!report.ok) {
-            const error = report.error ?? "failed";
-            bridge.deskLog(`transfer error ${error}`);
-            if (keepCallAfterMiss(error, stateRef.current.phase)) return;
-            setNote(error === "start-not-available" ? "Couldn't start call" : `Transfer to ${stateRef.current.botId || "that bot"} failed`);
-            if (error === "start-not-available") bridge.deskLog("start failed start-not-available");
-            fastFiredRef.current = false;
-            apply({ type: "failed" });
-            apply({ type: "probe-call" });
-            return;
-          }
-          setNote(null);
-          fastFiredRef.current = false;
-          bridge.deskLog(`secretary ${batch.map((action) => action.type).join(" ")}`);
-        } catch (error) {
-          bridge.deskLog(`secretary drive ${error instanceof Error ? error.message : "failed"}`);
-          apply({ type: "failed" });
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-    });
+  const commitNotices = (next: DeskNotice[]) => {
+    noticesRef.current = next;
+    setNotices(next);
   };
-  const applyRef = useRef(apply);
-  applyRef.current = apply;
+
+  const addNotice = (text: string, tone: "error" | "info" = "error") => {
+    const notice = createNotice(text, tone, Date.now());
+    commitNotices([...noticesRef.current, notice].slice(-MAX_NOTICES));
+  };
+
+  const setAvatar = (event: AvatarEvent) => {
+    const next = nextAvatarBinding(avatarRef.current, event);
+    if (next === avatarRef.current) return;
+    avatarRef.current = next;
+    setBinding(next);
+  };
+
+  /** Back to Popp Bot only when idle and nothing is in flight. A transfer's brief idle must not flicker the avatar. */
+  const syncIdleAvatar = () => {
+    if (statusRef.current === "idle" && !jobRef.current && pendingRef.current === 0) setAvatar({ type: "status-idle" });
+  };
+
+  const ingest = (snap: GrokUiState, poll: PollResult) => {
+    const now = Date.now();
+    const next = deriveCallStatus(snap);
+    const prev = statusRef.current;
+
+    if (!polledRef.current) {
+      polledRef.current = true;
+      setPolled(true);
+    }
+
+    const audio = callAudioFromHost(poll);
+    const peak = next === "muted" ? 0 : Math.max(0, Math.min(1, audio.peak));
+    callLevelRef.current = peak;
+    callAudioRef.current = next !== "muted" && callAudioActive(peak);
+    setCallTalking((was) => (was === callAudioRef.current ? was : callAudioRef.current));
+
+    if (next !== prev) {
+      statusRef.current = next;
+      setStatus(next);
+      bridge.deskLog(`call ${prev}->${next} seq=${snap.seq} hangup=${snap.hangup} mute=${snap.mute}`);
+      const kept = clearErrorsOnStatusChange(noticesRef.current, prev, next);
+      if (kept !== noticesRef.current) commitNotices(kept);
+      if (next !== "muted") muteGateRef.current.reset();
+      if (next === "muted") {
+        speakingRef.current = false;
+        setMicLive(false);
+        levelRef.current = 0;
+      }
+      if (next !== "idle") {
+        setResting(false);
+        if (prev === "idle") connectedAtRef.current = now;
+      }
+    }
+
+    const busy = jobRef.current !== null || (poll.windows ?? 0) === 0;
+    if (busy) {
+      const key = `${poll.windows ?? 0}|${next}|${snap.hangup}|${snap.mute}|${snap.start}|${snap.endChatModal}|${poll.note ?? ""}`;
+      if (key !== pollLogKey.current || now - pollLogAt.current > 2000) {
+        pollLogKey.current = key;
+        pollLogAt.current = now;
+        const reason = (poll.windows ?? 0) === 0 ? ` reason=${poll.note || "unspecified"}` : "";
+        bridge.deskLog(
+          `poll windows=${poll.windows ?? 0} status=${next} hangup=${snap.hangupName ?? ""} mute=${snap.mute} start=${snap.startName ?? ""} modal=${snap.endChatModal}${reason}`,
+        );
+      }
+    }
+
+    syncIdleAvatar();
+  };
+
+  /** One read of the real Grok Bot UI. Used by both the poll loop and the transfer runner. */
+  const refresh = async (): Promise<GrokUiState> => {
+    const poll = await bridge.secretaryPoll();
+    seqRef.current += 1;
+    const snap = pollToGrokUiState(poll, seqRef.current);
+    ingest(snap, poll);
+    return snap;
+  };
+
+  const makePort = (): UiaPort => {
+    const drive = async (actions: Parameters<Bridge["secretaryDrive"]>[0]) => {
+      const report = await bridge.secretaryDrive(actions);
+      return { ok: report.ok, reason: report.error };
+    };
+    return {
+      snapshot: refresh,
+      clickHangup: () => drive([{ type: "hang-up" }]),
+      openDeepLink: async (url) => {
+        const bot = BOTS.find((item) => deepLinkUrl(item) === url);
+        const result = await bridge.summonBot(url, bot?.name ?? "");
+        return { ok: result.ok, reason: result.message };
+      },
+      clickSidebarBot: (name) => drive([{ type: "select-sidebar", queries: [name] }]),
+      clickEndAndChat: () => drive([{ type: "start-voice-chat" }]),
+      clickStartVoiceChat: () => drive([{ type: "start-voice-chat" }]),
+      clickMuteToggle: async () => {
+        // muteGrok(true) mutes, muteGrok(false) opens the mic. Flip whatever the last real read said.
+        try {
+          await bridge.muteGrok(statusRef.current !== "muted");
+          return { ok: true };
+        } catch (error) {
+          return { ok: false, reason: error instanceof Error ? error.message : "mute-click-failed" };
+        }
+      },
+      boostVolume: async () => {
+        const level = muteSessionLevel(false, settingsRef.current.callVolume ?? 1);
+        try {
+          await bridge.applyCallVolume(level);
+          return { ok: true, before: -1, after: level };
+        } catch {
+          return { ok: false, before: -1, after: -1 };
+        }
+      },
+      sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+      now: () => Date.now(),
+      log: (line) => bridge.deskLog(line),
+    };
+  };
+
+  if (!runnerRef.current) runnerRef.current = createTransferRunner(makePort());
+
+  const startJob = async (kind: "wake" | "transfer", botId: string) => {
+    const runner = runnerRef.current;
+    const bot = BOTS.find((item) => item.id === botId);
+    if (!runner || !bot) {
+      addNotice(`Couldn't find ${botId}`);
+      return;
+    }
+    const id = (jobSeqRef.current += 1);
+    setJob({ kind, targetBotId: bot.id, targetName: bot.name, step: "queued" });
+    if (kind === "wake") setResting(false);
+    const currentBotId = statusRef.current === "idle" ? null : avatarRef.current.confirmedBotId;
+    pendingRef.current += 1;
+    const outcome: TransferOutcome = await runner
+      .startCall({ botId: bot.id, name: bot.name, chatUrl: deepLinkUrl(bot) }, currentBotId)
+      .catch(
+        (error): TransferOutcome => ({
+          ok: false,
+          botId: bot.id,
+          reason: "error",
+          stage: "queued",
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    pendingRef.current -= 1;
+    if (jobSeqRef.current === id) setJob(null);
+
+    if (outcome.ok) {
+      setAvatar({ type: "job-verified", botId: outcome.botId });
+      bridge.deskLog(`${kind} verified ${outcome.botId}${outcome.noop ? " noop" : ""}`);
+    } else if (outcome.reason === "superseded" || outcome.reason === "cancelled") {
+      bridge.deskLog(`${kind} ${outcome.reason} at ${outcome.stage}`);
+    } else {
+      bridge.deskLog(`transfer error ${outcome.reason} at ${outcome.stage}${outcome.detail ? ` ${outcome.detail}` : ""}`);
+      const startFailed = outcome.reason === "start-not-available" || outcome.reason === "no-hangup";
+      addNotice(kind === "wake" || startFailed ? "Couldn't start call" : `Transfer to ${bot.name} failed`);
+    }
+    syncIdleAvatar();
+  };
+
+  const runHangup = async (why: string) => {
+    const runner = runnerRef.current;
+    if (!runner || jobRef.current?.kind === "hangup") return;
+    const id = (jobSeqRef.current += 1);
+    bridge.deskLog(`hangup request ${why}`);
+    setCommand({ id: Date.now(), text: "hang up" });
+    setJob({ kind: "hangup", step: "hanging-up" });
+    pendingRef.current += 1;
+    const result = await runner.hangup().catch((error) => ({
+      ok: false,
+      reason: error instanceof Error ? error.message : String(error),
+    }));
+    pendingRef.current -= 1;
+    if (jobSeqRef.current === id) setJob(null);
+    if (result.ok) {
+      setResting(true);
+    } else if (result.reason !== "cancelled" && result.reason !== "superseded") {
+      bridge.deskLog(`hangup error ${result.reason ?? "failed"}`);
+      addNotice("Couldn't hang up");
+    }
+    syncIdleAvatar();
+  };
+
+  const runMute = async (wanted: "on" | "off") => {
+    const runner = runnerRef.current;
+    if (!runner) return;
+    pendingRef.current += 1;
+    const result = await runner.setMute(wanted).catch((error) => ({
+      ok: false,
+      toggled: false,
+      mute: "unknown" as const,
+      reason: error instanceof Error ? error.message : String(error),
+    }));
+    pendingRef.current -= 1;
+    if (!result.ok) {
+      bridge.deskLog(`mute error ${result.reason ?? "failed"}`);
+      addNotice("Couldn't change mute");
+    }
+  };
+
   const pressMute = (press: MutePress) => {
-    const next = nextMute(mutedRef.current, press);
-    mutedRef.current = next;
-    setMuted(next);
-    void bridge.muteGrok(next);
+    if (statusRef.current === "idle") {
+      bridge.deskLog("mute ignored no call");
+      return;
+    }
+    const wanted = nextMute(statusRef.current === "muted", press) ? "on" : "off";
+    void runMute(wanted);
   };
   const pressMuteRef = useRef(pressMute);
   pressMuteRef.current = pressMute;
 
-  useEffect(() => {
-    mutedRef.current = muted;
-    if (muted) {
-      setMicLive(false);
-      levelRef.current = 0;
+  const requestSelfMute = (utteranceId: string, press: "mute" | "unmute") => {
+    const key = `${utteranceId}:${press}`;
+    if (muteKeyRef.current === key) return;
+    muteKeyRef.current = key;
+    pressMuteRef.current(press);
+  };
+
+  const gateLog = (now: number) => {
+    if (muteGateRef.current.shouldLog(now, true)) bridge.deskLog("mute gate");
+  };
+
+  const debouncerRef = useRef<UtteranceDebouncer | null>(null);
+
+  const onCommit = (commit: UtteranceCommit) => {
+    const now = Date.now();
+    const current = statusRef.current;
+    if (current === "muted") {
+      gateLog(now);
+      return;
     }
+    const inTransfer = jobRef.current?.kind === "transfer";
+    if (current === "idle" && !inTransfer) {
+      bridge.deskLog(`transfer ignored no call ${commit.botId}`);
+      return;
+    }
+    bridge.deskLog(`transfer commit ${commit.botId} utt=${commit.utteranceId}`);
+    setCommand({ id: now, text: `transfer to ${commit.botName}`.slice(0, 42) });
+    void startJob("transfer", commit.botId);
+  };
+
+  const onUnresolved = (message: string) => {
+    bridge.deskLog("transfer error not-on-roster");
+    addNotice(message);
+  };
+
+  /** Partial speech (mic partial or probe partial). Only the debouncer may start a transfer. */
+  const handlePartialText = (utteranceId: string, text: string) => {
+    const now = Date.now();
+    const press = selfMuteCommand(text);
+    if (press) {
+      requestSelfMute(utteranceId, press);
+      return;
+    }
+    if (statusRef.current === "muted") {
+      gateLog(now);
+      return;
+    }
+    muteGateRef.current.shouldLog(now, false);
+    if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") return;
+    debouncerRef.current?.onPartial(utteranceId, text, now);
+  };
+
+  const handleFinalText = async (utteranceId: string, text: string) => {
+    const now = Date.now();
+    const press = selfMuteCommand(text);
+    if (press) {
+      requestSelfMute(utteranceId, press);
+      return;
+    }
+    const current = statusRef.current;
+    if (current === "muted") {
+      gateLog(now);
+      return;
+    }
+    muteGateRef.current.shouldLog(now, false);
+
+    if (current === "idle") {
+      if (!jobRef.current && poppAddress(text).matched) {
+        bridge.deskLog("wake phrase heard");
+        void startJob("wake", "popp-bot");
+      } else if (jobRef.current?.kind === "transfer") {
+        debouncerRef.current?.onFinal(utteranceId, text, now);
+      } else {
+        bridge.deskLog(intentLog("final", text, { type: "none" }, "matcher"));
+      }
+      return;
+    }
+
+    const result = debouncerRef.current?.onFinal(utteranceId, text, now) ?? "none";
+    if (result !== "none") return; // fired or duplicate: this line was a transfer
+    if (isMessageLine(text)) return;
+
+    const local = localIntent(text);
+    bridge.deskLog(intentLog("final", text, local, "matcher"));
+    if (local.type === "hangup") {
+      void runHangup("spoken");
+      return;
+    }
+    if (callAudioRef.current || now - connectedAtRef.current < INTENT_GUARD_MS) return;
+    try {
+      const intent = await classifyIntent(text, async (messages) => {
+        let body = "";
+        await bridge.streamChat(
+          { messages, model: settingsRef.current.model, reasoningEffort: "low" },
+          (token) => {
+            body += token;
+          },
+        );
+        return body;
+      });
+      bridge.deskLog(intentLog("final", text, intent, "model"));
+      // The model may only hang up. Transfers come from the utterance debouncer alone.
+      if (intent.type === "hangup" && statusRef.current !== "idle") void runHangup("model");
+    } catch {
+      bridge.deskLog(intentLog("final", text, { type: "none" }, "model"));
+    }
+  };
+
+  useEffect(() => {
     if (!muteReady.current) {
       muteReady.current = true;
       return;
     }
-    const level = muteSessionLevel(muted, settingsRef.current.callVolume ?? 1);
+    const level = muteSessionLevel(status === "muted", settingsRef.current.callVolume ?? 1);
     void bridge.applyCallVolume(level);
-    bridge.deskLog(`mute button ${muted ? "muted" : "open"} session=${level}`);
-  }, [bridge, muted]);
+    bridge.deskLog(`mute button ${status === "muted" ? "muted" : "open"} session=${level}`);
+  }, [bridge, status]);
 
   useEffect(() => {
     const whisper = new WhisperClient(() => undefined);
@@ -201,26 +541,30 @@ export function useSecretary(settings: Settings): {
       }
       return whisper.transcribe(pcm, 16000);
     };
-    let partialAt = 0;
+
+    debouncerRef.current = createUtteranceDebouncer({
+      silenceMs: 1200,
+      roster: BOTS,
+      onCommit,
+      onUnresolved,
+    });
+
     let partialBusy = false;
     let queuedPartial: Float32Array | null = null;
     const noteSpeech = () => {
-      lastSpeech.current = Date.now();
-      quietFired.current = false;
+      // Speech activity is tracked through speakingRef / micUntilRef / callAudioRef for the silence clock.
     };
+
     const onPartial = async (pcm: Float32Array) => {
       if (stopped) return;
       noteSpeech();
-      const phase = stateRef.current.phase;
-      const policy = partialDuringTransfer(phase);
-      if (!partialShouldTranscribe(policy, fastFiredRef.current)) return;
-      bridge.deskLog(`partial-live ${phase}`);
+      if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") return; // wake is final-only
       if (partialBusy) {
         queuedPartial = pcm;
         return;
       }
       partialBusy = true;
-      partialAt = Date.now();
+      const utteranceId = utteranceRef.current;
       let text = "";
       try {
         text = (await transcribe(pcm)).trim();
@@ -231,40 +575,16 @@ export function useSecretary(settings: Settings): {
       partialBusy = false;
       const next = queuedPartial;
       queuedPartial = null;
-      if (!stopped && text && (!fastFiredRef.current || text !== lastIntentTextRef.current)) {
-        const mute = selfMuteCommand(text);
-        if (mute) {
-          pressMuteRef.current(mute);
-          fastFiredRef.current = true;
-          lastIntentTextRef.current = text;
-        } else if (mutedRef.current) {
-          bridge.deskLog("mute held");
-        } else if (policy === "keep" || shouldHoldCommand(stateRef.current.phase)) {
-          heldLines.current.push(text);
-          bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
-        } else {
-          const intent = localIntent(text);
-          bridge.deskLog(intentLog("partial", text, intent, "matcher"));
-          if (intent.type === "none") armMiss(text);
-          else clearMiss();
-          if (intent.type !== "none") {
-            fastFiredRef.current = true;
-            lastIntentTextRef.current = text;
-            const race = markTransferUi(Date.now());
-            bridge.deskLog(`transfer ui ${hangupDecisionMs(partialAt, race.uiAt)}ms before grok`);
-            applyRef.current({ type: "intent", intent });
-          }
-        }
-      }
-      if (next && !stopped && !fastFiredRef.current) void onPartial(next);
+      if (!stopped && text) handlePartialText(utteranceId, text);
+      if (next && !stopped) void onPartial(next);
     };
+
     const onSegment = async (pcm: Float32Array) => {
-      noteSpeech();
+      const utteranceId = utteranceRef.current;
       speakingRef.current = false;
       setMicLive(false);
       setHeard((count) => count + 1);
       micUntilRef.current = Date.now() + MIC_TAIL_MS;
-      if (fastFiredRef.current) return;
       let text = "";
       try {
         text = (await transcribe(pcm)).trim();
@@ -272,153 +592,33 @@ export function useSecretary(settings: Settings): {
         return;
       }
       if (stopped || !text) return;
-      const mute = selfMuteCommand(text);
-      if (mute) {
-        pressMuteRef.current(mute);
-        return;
-      }
-      if (mutedRef.current) return;
-      const phase = stateRef.current.phase;
-      if (phase === "idle" && poppAddress(text).matched) {
-        applyRef.current({ type: "wake" });
-        return;
-      }
-      if (shouldHoldCommand(phase)) {
-        heldLines.current.push(text);
-        bridge.deskLog(intentLog("final", text, { type: "none" }, "matcher") + " held");
-        return;
-      }
-      if (phase !== "calling") {
-        bridge.deskLog(intentLog("final", text, { type: "none" }, "matcher"));
-        return;
-      }
-      const local = localIntent(text);
-      bridge.deskLog(intentLog("final", text, local, "matcher"));
-      const missed = unresolvedTransfer(text);
-      if (missed) {
-        setNote(missed);
-        bridge.deskLog("transfer error not-on-roster");
-      }
-      if (local.type !== "none") {
-        fastFiredRef.current = true;
-        bridge.deskLog(`transfer fast ${local.type} ${hangupDecisionMs(Date.now(), Date.now())}ms`);
-        applyRef.current({ type: "intent", intent: local });
-        return;
-      }
-      if (callAudioRef.current) return;
-      if (Date.now() - connectedAtRef.current < INTENT_GUARD_MS) return;
-      try {
-        const intent = await classifyIntent(text, async (messages) => {
-          let body = "";
-          await bridge.streamChat(
-            { messages, model: settingsRef.current.model, reasoningEffort: "low" },
-            (token) => {
-              body += token;
-            },
-          );
-          return body;
-        });
-        bridge.deskLog(intentLog("final", text, intent, "model"));
-        if (!stopped && intent.type !== "none") applyRef.current({ type: "intent", intent });
-      } catch {
-        bridge.deskLog(intentLog("final", text, { type: "none" }, "model"));
-      }
+      await handleFinalText(utteranceId, text);
     };
-    const runIntent = async (text: string, kind: "partial" | "final") => {
-      if (stopped || !text.trim() || (fastFiredRef.current && text === lastIntentTextRef.current)) return;
-      const mute = selfMuteCommand(text);
-      if (mute) {
-        pressMuteRef.current(mute);
-        return;
-      }
-      if (mutedRef.current) return;
-      const local = localIntent(text);
-      bridge.deskLog(intentLog(kind, text, local, "matcher"));
-      const missed = kind === "final" ? unresolvedTransfer(text) : null;
-      if (missed) {
-        setNote(missed);
-        bridge.deskLog("transfer error not-on-roster");
-      }
-      if (local.type !== "none") {
-        fastFiredRef.current = true;
-        lastIntentTextRef.current = text;
-        const race = markTransferUi(Date.now());
-        bridge.deskLog(`transfer ui ${hangupDecisionMs(Date.now(), race.uiAt)}ms before grok`);
-        applyRef.current({ type: "intent", intent: local });
-        return;
-      }
-      if (kind !== "final") return;
-      try {
-        const intent = await classifyIntent(text, async (messages) => {
-          let body = "";
-          await bridge.streamChat(
-            { messages, model: settingsRef.current.model, reasoningEffort: "low" },
-            (token) => {
-              body += token;
-            },
-          );
-          return body;
-        });
-        bridge.deskLog(intentLog("final", text, intent, "model"));
-        if (!stopped && (!fastFiredRef.current || text !== lastIntentTextRef.current) && intent.type !== "none") {
-          fastFiredRef.current = true;
-          lastIntentTextRef.current = text;
-          applyRef.current({ type: "intent", intent });
-        }
-      } catch {
-        bridge.deskLog(intentLog("final", text, { type: "none" }, "model"));
-      }
-    };
-    flushHeld.current = (lines) => {
-      for (const line of lines) void runIntent(line, "final");
-    };
+
     const stopProbe = bridge.onTransferProbe((message) => {
       if (stopped) return;
-      probeSeen.current = true;
       if (message.kind === "arm") {
-        applyRef.current({ type: "probe-call" });
-        bridge.deskLog(`probe arm phase=${stateRef.current.phase}`);
+        // Informational only. An arm signal never means the call is live.
+        bridge.deskLog(`probe arm status=${statusRef.current}`);
         return;
       }
       if (message.kind !== "partial") return;
       const text = (message.text ?? "").trim();
-      const phase = stateRef.current.phase;
-      const policy = partialDuringTransfer(phase);
       setHeard((count) => count + 1);
-      noteSpeech();
-      if (text) setHeardLine(text);
-      bridge.deskLog(`partial-live ${phase} ${text}`.slice(0, 180));
-      const mute = selfMuteCommand(text);
-      if (mute) {
-        pressMuteRef.current(mute);
-        return;
+      if (text) {
+        setHeardLine(text);
+        handlePartialText(utteranceRef.current, text);
       }
-      if (policy === "drop" || mutedRef.current) return;
-      if (shouldHoldCommand(phase) && text) {
-        heldLines.current.push(text);
-        bridge.deskLog(intentLog("partial", text, { type: "none" }, "matcher") + " held");
-        return;
-      }
-      if (!text || (fastFiredRef.current && text === lastIntentTextRef.current) || policy !== "classify") return;
-      const intent = localIntent(text);
-      if (intent.type === "none") {
-        armMiss(text);
-        return;
-      }
-      clearMiss();
-      fastFiredRef.current = true;
-      lastIntentTextRef.current = text;
-      const race = markTransferUi(Date.now());
-      bridge.deskLog(`transfer ui ${hangupDecisionMs(Date.now(), race.uiAt)}ms before grok`);
-      applyRef.current({ type: "intent", intent });
     });
+
     loop.setGate(settingsRef.current.micGate ?? 0.08);
     void loop
       .start(settingsRef.current.micDeviceId, {
         onStart() {
-          if (mutedRef.current) return;
+          utteranceSeqRef.current += 1;
+          utteranceRef.current = `u${utteranceSeqRef.current}`;
+          if (statusRef.current === "muted") return;
           speakingRef.current = true;
-          fastFiredRef.current = false;
           setMicLive(true);
           setHeard((count) => count + 1);
         },
@@ -429,7 +629,7 @@ export function useSecretary(settings: Settings): {
           void onSegment(pcm);
         },
         onLevel(value) {
-          levelRef.current = value;
+          levelRef.current = statusRef.current === "muted" ? 0 : value;
         },
       })
       .then(() => {
@@ -438,133 +638,125 @@ export function useSecretary(settings: Settings): {
       .catch(() => {
         if (!stopped) setMicReady(false);
       });
-    const noteCall = (next: "live" | "connecting" | "idle" | "unknown", reason: string) => {
-      if (callRef.current === next) return;
-      bridge.deskLog(`call ${callRef.current}->${next} reason=${reason}`);
-      callRef.current = next;
-      setCallState(next);
-    };
+
     let polling = false;
-    const timer = setInterval(() => {
+    const pollTimer = setInterval(() => {
       if (polling || stopped) return;
       polling = true;
-      void bridge
-        .secretaryPoll()
-        .then((poll) => {
+      void refresh()
+        .then(() => {
           if (stopped) return;
-          const audio = callAudioFromHost(poll);
-          const peak = mutedRef.current ? 0 : Math.max(0, Math.min(1, audio.peak));
-          callLevelRef.current = peak;
-          callAudioRef.current = !mutedRef.current && callAudioActive(peak);
-          setCallTalking((prev) => (prev === callAudioRef.current ? prev : callAudioRef.current));
-          const raw = interpretCall({
-            startName: poll.startName,
-            hangupName: poll.hangupName,
-            connecting: poll.connecting,
-            signals: poll.signals,
+          const now = Date.now();
+          const seconds = Number(settingsRef.current.silenceSeconds);
+          if (!(seconds > 0)) {
+            silenceRef.current = initialSilenceState();
+            return;
+          }
+          const step = stepSilenceBookkeeping(silenceRef.current, {
+            status: statusRef.current,
+            runnerIdle: pendingRef.current === 0,
+            micTalking: speakingRef.current || now < micUntilRef.current,
+            grokTalking: callAudioRef.current,
+            now,
+            hangupAfterMs: seconds * 1000,
           });
-          const phase = stateRef.current.phase;
-          const startPresent = Boolean(poll.startName);
-          if ((phase === "waking" || phase === "calling" || phase === "transferring") && raw === "unknown" && !startPresent) {
-            if (!unknownSince.current) unknownSince.current = Date.now();
-          } else {
-            unknownSince.current = 0;
+          silenceRef.current = step.state;
+          if (step.requestHangup) {
+            bridge.deskLog(`caller quiet ${seconds}s`);
+            void runHangup("silence");
           }
-          const call = raw;
-          noteCall(call, "poll");
-          const seen = (poll.candidates ?? []).map((name) => name.trim().toLowerCase());
-          const modal = poll.endChat === true || (seen.includes("end and chat") && seen.includes("cancel"));
-          if (!modal) {
-            modalTries.current = 0;
-            modalBusy.current = false;
-          }
-          if (modal && call !== "live" && !modalBusy.current && modalTries.current < 3) {
-            modalBusy.current = true;
-            modalTries.current += 1;
-            bridge.deskLog("end and chat modal");
-            void bridge.secretaryDrive([{ type: "start-voice-chat" }]).then((report) => {
-              if (!report.ok) bridge.deskLog(`end and chat recovery failed ${report.error || "start-not-available"}`);
-            }).finally(() => {
-              modalBusy.current = false;
-            });
-          } else if (modal && call !== "live" && modalTries.current >= 3 && !modalBusy.current) {
-            modalBusy.current = true;
-            setNote("Couldn't start call");
-            bridge.deskLog("start failed end-and-chat");
-          }
-          const liveBotId = liveBotFromLabels(poll.titles ?? [], [...(poll.candidates ?? []), ...(poll.signals ?? [])]);
-          if (phase === "waking" || phase === "calling" || phase === "transferring" || (poll.windows ?? 0) === 0) {
-            const key = `${poll.windows ?? 0}|${call}|${(poll.signals ?? []).join(",")}|${poll.note ?? ""}`;
-            const now = Date.now();
-            if (key !== pollLogKey.current || now - pollLogAt.current > 2000) {
-              pollLogKey.current = key;
-              pollLogAt.current = now;
-              const signals = (poll.signals ?? []).slice(0, 8).join("|");
-              const names = (poll.candidates ?? []).slice(0, 8).join("|");
-              const titles = (poll.titles ?? []).slice(0, 4).join("|");
-              const reason = (poll.windows ?? 0) === 0 ? ` reason=${poll.note || "unspecified"}` : "";
-              bridge.deskLog(`poll windows=${poll.windows ?? 0} call=${call} signals=${signals} names=${names} titles=${titles} liveBot=${liveBotId ?? ""}${reason}`);
-            }
-          }
-          applyRef.current({
-            type: "observe",
-            call,
-            micSpeech: speakingRef.current || Date.now() < micUntilRef.current,
-            callAudio: callAudioRef.current,
-            liveBotId: liveBotId ?? undefined,
-          });
-          const after = stateRef.current;
-          const retry = stallRetry({
-            phase: after.phase,
-            pose: after.pose,
-            call,
-            startPresent,
-            since: stallSince.current,
-            now: Date.now(),
-            retried: stallRetried.current,
-          });
-          const stuck = after.phase === "waking" || after.pose === "connecting";
-          if (call === "live" || !stuck) {
-            stallSince.current = 0;
-            if (call === "live") stallRetried.current = false;
-          } else if (!stallSince.current) {
-            stallSince.current = Date.now();
-          }
-          if (retry === "give-up") {
-            bridge.deskLog(`wake stalled 10s call=${call} start-failed`);
-            stallSince.current = 0;
-            setNote("Couldn't start call");
-            applyRef.current({ type: "failed" });
-          } else if (retry === "press-start") {
-            bridge.deskLog(`wake stalled 10s call=${call} retry=press-start`);
-            stallSince.current = 0;
-            stallRetried.current = true;
-            applyRef.current({ type: "failed" });
-            applyRef.current({ type: "wake" });
-          }
-          if (
-            callerQuietDue(lastSpeech.current, Date.now(), settingsRef.current.callerQuietSec, stateRef.current.phase) &&
-            !quietFired.current
-          ) {
-            quietFired.current = true;
-            bridge.deskLog(`caller quiet ${settingsRef.current.callerQuietSec}s`);
-            applyRef.current({ type: "intent", intent: { type: "hangup" } });
-          }
+        })
+        .catch((error) => {
+          if (!stopped) bridge.deskLog(`poll error ${error instanceof Error ? error.message : "failed"}`);
         })
         .finally(() => {
           polling = false;
         });
-    }, 700);
+    }, POLL_MS);
+
+    const tickTimer = setInterval(() => {
+      if (stopped) return;
+      const now = Date.now();
+      debouncerRef.current?.tick(now);
+      const kept = pruneNotices(noticesRef.current, now);
+      if (kept.length !== noticesRef.current.length) commitNotices(kept);
+    }, TICK_MS);
+
     return () => {
       stopped = true;
       stopProbe();
-      clearInterval(timer);
-      clearMiss();
+      clearInterval(pollTimer);
+      clearInterval(tickTimer);
+      runnerRef.current?.cancel();
+      debouncerRef.current = null;
       void loop.stop();
     };
+    // Every closure below the hook body reads refs and stable setters only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge]);
 
-  return { state, levelRef, micReady, note, heard, callTalking, micLive, heardLine, callState, resting, command, muted, pressMute, callLevelRef };
+  const muted = status === "muted";
+  const dozing = resting && status === "idle";
+  const confirmedBotId = binding.confirmedBotId;
+
+  const desk = deriveDeskView({
+    status,
+    job,
+    confirmedBotId,
+    dozing,
+    grokTalking: callTalking,
+    micTalking: micLive,
+    reaction: null,
+  });
+
+  const phase: SecretaryViewState["phase"] =
+    job?.kind === "wake" ? "waking" : job?.kind === "transfer" ? "transferring" : status === "idle" ? "idle" : "calling";
+
+  useEffect(() => {
+    const previous = prevPhaseRef.current;
+    if (previous === phase) return;
+    prevPhaseRef.current = phase;
+    bridge.deskLog(`phase ${previous}->${phase}`);
+    bridge.scansVoicePhase(phase);
+  }, [bridge, phase]);
+
+  const state: SecretaryViewState = {
+    phase,
+    botId: confirmedBotId,
+    pose: job ? "connecting" : status === "idle" ? "idle" : "calling",
+    actions: [],
+  };
+
+  const callState: "live" | "connecting" | "idle" | "unknown" = !polled
+    ? "unknown"
+    : status !== "idle"
+      ? "live"
+      : job && job.kind !== "hangup"
+        ? "connecting"
+        : "idle";
+
+  const note = notices.length ? notices[notices.length - 1].text : null;
+
+  return {
+    state,
+    levelRef,
+    micReady,
+    note,
+    heard,
+    callTalking,
+    micLive,
+    heardLine,
+    callState,
+    resting: dozing,
+    command,
+    muted,
+    pressMute,
+    callLevelRef,
+    status,
+    desk,
+    notices,
+    confirmedBotId,
+  };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

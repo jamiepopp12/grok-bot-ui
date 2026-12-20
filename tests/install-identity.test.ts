@@ -12,7 +12,7 @@ describe("2.0.0 in-place upgrade", () => {
     const workflow = read("../.github/workflows/test-installer.yml");
     const pkg = JSON.parse(read("../package.json")) as { version: string };
 
-    expect(pkg.version).toBe("2.4.3");
+    expect(pkg.version).toBe("2.5.0");
     expect(builder).toMatch(/^appId: com\.jamiepopp\.grokui$/m);
     expect(builder).toMatch(/^productName: Popp Bot$/m);
     expect(builder).toMatch(/^executableName: GrokBotUI$/m);

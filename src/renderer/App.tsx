@@ -10,7 +10,10 @@ import { SecretaryOverlay } from "./components/SecretaryOverlay";
 import { ShotStation } from "./components/Station";
 import { StatusPill } from "./components/StatusPill";
 import { PORTRAITS } from "./portraits";
-import type { DeskPresenceId } from "../secretary/call-signals";
+import type { DeskView } from "../secretary/presence";
+
+/** Ids the status-* screenshot shots can show. The desk badge ids plus the three shot-only ones. */
+type DeskPresenceId = DeskView["badge"]["id"] | "connecting" | "transferring" | "heard";
 
 const bundled = parseCharacter(leaderJson, "popp-bot.json");
 
@@ -46,7 +49,7 @@ export function App() {
               </div>
             </div>
           </div>
-          <StatusPill id={id} label={label} />
+          <StatusPill id={id as DeskView["badge"]["id"]} label={label} />
         </section>
       </main>
     );

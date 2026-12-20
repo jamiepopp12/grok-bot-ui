@@ -1,8 +1,15 @@
 import { isHangupButton, isStartVoiceChat } from "./buttons";
-import { isReturnToCall } from "./call-signals";
-import type { SecretaryAction } from "./machine";
+import { acceptedCallControl } from "./call-signals";
 import { splitTransferDrive, markTransferStep, type TransferRace } from "./race";
 import { bestSidebarButton } from "./sidebar";
+
+/** One action the secretary host may perform. Never types text or presses Send. */
+export type SecretaryAction =
+  | { type: "focus" }
+  | { type: "start-voice-chat" }
+  | { type: "hang-up" }
+  | { type: "set-avatar"; botId: string }
+  | { type: "select-sidebar"; queries: string[] };
 
 export interface UiaSnapshot {
   startName: string;
@@ -34,6 +41,11 @@ export interface DriveReport {
 }
 
 const ALLOWED = new Set(["focus", "select-sidebar", "start-voice-chat", "hang-up", "set-avatar"]);
+
+/** "Return to the voice chat" (or that phrase plus a bot name). Uses the shared call-signals matcher. */
+function isReturnToCall(name: string): boolean {
+  return acceptedCallControl({ controlType: "Hyperlink", name }) === "return";
+}
 
 /** Drop anything that is not a call or sidebar click. The host never types or presses Send. */
 export function parseActions(value: unknown): SecretaryAction[] {
@@ -71,6 +83,20 @@ async function waitFor(port: UiaPort, ready: (snap: UiaSnapshot) => boolean, tri
 }
 
 /**
+ * The deep link for a target, or null when the target has no chat URL.
+ * A non-empty chatUrl is ALWAYS used. No probe, summon, or window-title state may veto it.
+ */
+export function deepLinkUrl(target: { chatUrl?: string | null } | null | undefined): string | null {
+  const url = target?.chatUrl?.trim();
+  return url ? url : null;
+}
+
+/** True when the transfer must open the target through its grokbot:// link. */
+export function shouldDeepLink(target: { chatUrl?: string | null } | null | undefined): boolean {
+  return deepLinkUrl(target) !== null;
+}
+
+/**
  * Run one batch of secretary actions. Clicks are only Start voice chat, Hang up,
  * and a sidebar bot chosen by prefix. Send message is refused.
  */
@@ -91,8 +117,10 @@ export function grokbotProtocolReady(present: { hkcu: boolean; hkcr: boolean }):
 }
 
 /**
- * The chat link is opened when grokbot:// is registered, including while the probe is active.
- * The sidebar click stays when that open does not run. Start voice chat is dropped when summon already pressed Call.
+ * The chat link is always opened when the target has a chatUrl and grokbot:// is registered.
+ * The sidebar step is stripped only when that open actually succeeded (opened.ok).
+ * When the open did not run or failed, the sidebar click stays as the fallback.
+ * Start voice chat is dropped when summon already pressed Call.
  * Grok Bot's top-level window title stays "Grok Bot", so a title change is not the signal.
  */
 export function planTransferDrive(actions: SecretaryAction[], opened: DeepLinkOpen | null): SecretaryAction[] {

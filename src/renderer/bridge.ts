@@ -120,6 +120,17 @@ export interface SecretaryPoll {
   note?: string;
   renderPeak: number;
   sessions: { name: string; peak: number; pid?: number }[];
+  /** 2.5.0 explicit UIA snapshot fields. Optional so older hosts still type-check. */
+  hangup?: boolean;
+  mute?: "on" | "off" | "unknown";
+  muted?: boolean | null;
+  muteName?: string;
+  returnName?: string;
+  returnToCall?: boolean;
+  endChatModal?: boolean;
+  treeReady?: boolean;
+  seq?: number;
+  modalNames?: string[];
 }
 
 export interface SecretaryDriveResult {

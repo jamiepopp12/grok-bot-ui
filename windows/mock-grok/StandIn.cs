@@ -7,6 +7,72 @@ using System.Windows.Forms;
 
 namespace MockGrok
 {
+    // Test flags (all optional, after the two positional args <logPath> <controlDir>):
+    //   --start-delay <ms>            delay before Hang up appears after Start voice chat is clicked
+    //   --hangup-lag <ms>             delay before Hang up is removed after it is clicked
+    //   --modal-first-click-ignored   first click on "End and chat" is ignored, second dismisses
+    //   --modal-never-closes          "End and chat" never dismisses the modal
+    //   --hangup-stuck                Hang up stays mounted after being clicked
+    public class StandInOptions
+    {
+        public int StartDelayMs;
+        public int HangupLagMs;
+        public bool ModalFirstClickIgnored;
+        public bool ModalNeverCloses;
+        public bool HangupStuck;
+
+        public static StandInOptions Parse(string[] args, int firstIndex)
+        {
+            StandInOptions o = new StandInOptions();
+            for (int i = firstIndex; i < args.Length; i++)
+            {
+                string a = args[i];
+                string inlineValue = null;
+                int eq = a.IndexOf('=');
+                if (a.StartsWith("--") && eq > 0)
+                {
+                    inlineValue = a.Substring(eq + 1);
+                    a = a.Substring(0, eq);
+                }
+                switch (a)
+                {
+                    case "--start-delay":
+                        o.StartDelayMs = ReadMs(args, ref i, inlineValue);
+                        break;
+                    case "--hangup-lag":
+                        o.HangupLagMs = ReadMs(args, ref i, inlineValue);
+                        break;
+                    case "--modal-first-click-ignored":
+                        o.ModalFirstClickIgnored = true;
+                        break;
+                    case "--modal-never-closes":
+                        o.ModalNeverCloses = true;
+                        break;
+                    case "--hangup-stuck":
+                        o.HangupStuck = true;
+                        break;
+                    default:
+                        break; // unknown flags are ignored
+                }
+            }
+            return o;
+        }
+
+        static int ReadMs(string[] args, ref int i, string inlineValue)
+        {
+            string raw = inlineValue;
+            if (raw == null)
+            {
+                if (i + 1 >= args.Length) return 0;
+                i++;
+                raw = args[i];
+            }
+            int v;
+            if (!int.TryParse(raw, out v)) return 0;
+            return v < 0 ? 0 : v;
+        }
+    }
+
     public class StandIn : Form
     {
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -19,6 +85,7 @@ namespace MockGrok
 
         readonly string logPath;
         readonly string controlDir;
+        readonly StandInOptions opts;
         readonly Button hangup;
         readonly Button homer;
         readonly Button marge;
@@ -36,11 +103,19 @@ namespace MockGrok
         DateTime replyAt;
         int tick;
         bool minimized;
+        bool startPending;
+        bool hangupPending;
+        int endChatClicks;
 
-        public StandIn(string logPath, string controlDir)
+        public StandIn(string logPath, string controlDir) : this(logPath, controlDir, new StandInOptions())
+        {
+        }
+
+        public StandIn(string logPath, string controlDir, StandInOptions options)
         {
             this.logPath = logPath;
             this.controlDir = controlDir;
+            this.opts = options ?? new StandInOptions();
             Text = "Grok Bot";
             Name = "Grok Bot";
             AccessibleName = "Grok Bot";
@@ -151,6 +226,24 @@ namespace MockGrok
             };
         }
 
+        void RunAfter(int ms, Action action)
+        {
+            if (ms <= 0)
+            {
+                action();
+                return;
+            }
+            Timer t = new Timer();
+            t.Interval = ms;
+            t.Tick += delegate
+            {
+                t.Stop();
+                t.Dispose();
+                action();
+            };
+            t.Start();
+        }
+
         void NameChat(string bot)
         {
             Text = bot;
@@ -184,15 +277,49 @@ namespace MockGrok
         void OnHangup()
         {
             if (!popup.Visible) return;
+            if (opts.HangupStuck)
+            {
+                // Button stays mounted and the call keeps going.
+                Log("HANGUP");
+                Log("HANGUP_STUCK");
+                return;
+            }
+            if (hangupPending) return;
             hungUp = true;
-            ShowCall(false);
+            if (opts.HangupLagMs <= 0)
+            {
+                ShowCall(false);
+                Log("HANGUP");
+                return;
+            }
+            hangupPending = true;
             Log("HANGUP");
+            RunAfter(opts.HangupLagMs, delegate
+            {
+                hangupPending = false;
+                ShowCall(false);
+                Log("HANGUP_REMOVED");
+            });
         }
 
         void OnStart()
         {
-            ShowCall(true);
+            if (startPending) return;
+            if (opts.StartDelayMs <= 0)
+            {
+                ShowCall(true);
+                Log("START");
+                return;
+            }
+            startPending = true;
+            if (Controls.Contains(start)) Controls.Remove(start);
             Log("START");
+            RunAfter(opts.StartDelayMs, delegate
+            {
+                startPending = false;
+                ShowCall(true);
+                Log("HANGUP_VISIBLE");
+            });
         }
 
         void ShowEndChat()
@@ -200,6 +327,7 @@ namespace MockGrok
             popup.Hide();
             progress.Visible = false;
             back.Visible = false;
+            endChatClicks = 0;
             if (Controls.Contains(start)) Controls.Remove(start);
             if (!Controls.Contains(cancel)) Controls.Add(cancel);
             if (!Controls.Contains(endChat)) Controls.Add(endChat);
@@ -208,6 +336,17 @@ namespace MockGrok
 
         void OnEndChat()
         {
+            endChatClicks += 1;
+            if (opts.ModalNeverCloses)
+            {
+                Log("ENDCHAT_STUCK");
+                return;
+            }
+            if (opts.ModalFirstClickIgnored && endChatClicks == 1)
+            {
+                Log("ENDCHAT_IGNORED");
+                return;
+            }
             if (Controls.Contains(cancel)) Controls.Remove(cancel);
             if (Controls.Contains(endChat)) Controls.Remove(endChat);
             if (!Controls.Contains(start)) Controls.Add(start);
@@ -311,8 +450,9 @@ namespace MockGrok
         public static void Main(string[] args)
         {
             if (args.Length < 2) return;
+            StandInOptions options = StandInOptions.Parse(args, 2);
             Application.EnableVisualStyles();
-            Application.Run(new StandIn(args[0], args[1]));
+            Application.Run(new StandIn(args[0], args[1], options));
         }
     }
 
@@ -320,13 +460,16 @@ namespace MockGrok
     {
         const int WM_GETOBJECT = 0x003D;
         const int UiaRootObjectId = -25;
+        readonly object gate = new object();
         MuteProvider provider;
-        public bool Muted;
+        volatile bool muted;
         public event Action<bool> Toggled;
 
         public MuteButton()
         {
         }
+
+        public bool Muted { get { return muted; } }
 
         protected override void WndProc(ref Message m)
         {
@@ -339,10 +482,49 @@ namespace MockGrok
             base.WndProc(ref m);
         }
 
-        internal void RaiseToggled(bool state)
+        // Mouse / keyboard click path (UI thread).
+        protected override void OnClick(EventArgs e)
         {
+            base.OnClick(e);
+            bool next = FlipState();
+            ApplyState(next);
+        }
+
+        // Flips the logical state immediately so a UIA client reading
+        // ToggleState right after Toggle() sees the new value.
+        internal bool FlipState()
+        {
+            lock (gate)
+            {
+                muted = !muted;
+                return muted;
+            }
+        }
+
+        // UI-thread side effects: label, accessible name, UIA events, log callback.
+        internal void ApplyState(bool state)
+        {
+            string label = state ? "Unmute" : "Mute";
+            Text = label;
+            AccessibleName = label;
+            MuteProvider p = provider;
+            if (p != null) p.RaiseChanged(state);
             Action<bool> handler = Toggled;
             if (handler != null) handler(state);
+        }
+
+        internal void ToggleFromUia()
+        {
+            bool next = FlipState();
+            try
+            {
+                if (IsHandleCreated) BeginInvoke((Action)delegate { ApplyState(next); });
+                else ApplyState(next);
+            }
+            catch
+            {
+                try { ApplyState(next); } catch { }
+            }
         }
     }
 
@@ -360,7 +542,7 @@ namespace MockGrok
         public object GetPropertyValue(int propertyId)
         {
             if (propertyId == AutomationElementIdentifiers.ControlTypeProperty.Id) return ControlType.Button.Id;
-            if (propertyId == AutomationElementIdentifiers.NameProperty.Id) return "Mute";
+            if (propertyId == AutomationElementIdentifiers.NameProperty.Id) return owner.Muted ? "Unmute" : "Mute";
             if (propertyId == AutomationElementIdentifiers.IsControlElementProperty.Id) return true;
             if (propertyId == AutomationElementIdentifiers.IsContentElementProperty.Id) return true;
             if (propertyId == AutomationElementIdentifiers.IsEnabledProperty.Id) return true;
@@ -368,13 +550,27 @@ namespace MockGrok
             if (propertyId == TogglePatternIdentifiers.ToggleStateProperty.Id) return ToggleState;
             return null;
         }
+        // Muted => "Unmute" label and ToggleState.On; not muted => "Mute" label and ToggleState.Off.
         public ToggleState ToggleState { get { return owner.Muted ? ToggleState.On : ToggleState.Off; } }
         public void Toggle()
         {
-            bool next = !owner.Muted;
-            owner.Muted = next;
-            try { owner.BeginInvoke((Action)delegate { owner.RaiseToggled(next); }); }
-            catch { owner.RaiseToggled(next); }
+            owner.ToggleFromUia();
+        }
+
+        internal void RaiseChanged(bool state)
+        {
+            try
+            {
+                ToggleState newState = state ? ToggleState.On : ToggleState.Off;
+                ToggleState oldState = state ? ToggleState.Off : ToggleState.On;
+                AutomationInteropProvider.RaiseAutomationPropertyChangedEvent(
+                    this,
+                    new AutomationPropertyChangedEventArgs(TogglePatternIdentifiers.ToggleStateProperty, oldState, newState));
+                AutomationInteropProvider.RaiseAutomationPropertyChangedEvent(
+                    this,
+                    new AutomationPropertyChangedEventArgs(AutomationElementIdentifiers.NameProperty, state ? "Mute" : "Unmute", state ? "Unmute" : "Mute"));
+            }
+            catch { }
         }
     }
 }

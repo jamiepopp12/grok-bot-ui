@@ -1,12 +1,16 @@
-# Persistent UI Automation and audio helper for Popp Bot 2.0.
+# Persistent UI Automation and audio helper for Popp Bot UI 2.5.0.
 # Stays running. One JSON command per stdin line, one JSON result per stdout line.
-# Read-only except Focus, Start voice chat, Hang up, and a sidebar bot button.
+# Commands run strictly one at a time (single reader loop), so actions are serialized.
+# Call controls are matched as ControlType.Button only (Hyperlink also allowed for "Return to the voice chat"),
+# by exact case-insensitive name, and never when an ancestor is named "Conversation transcript".
 # Does not read chat text and does not log secrets.
+# Compatible with Windows PowerShell 5.1 and PowerShell 7 (pwsh).
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName WindowsBase
 
 $csharp = @'
 using System;
@@ -570,6 +574,11 @@ namespace SecretaryHost
 
     public static class Window
     {
+        // Z-order only flags: SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE. Never add any other flag here.
+        const uint SWP_NOSIZE = 0x0001;
+        const uint SWP_NOMOVE = 0x0002;
+        const uint SWP_NOACTIVATE = 0x0010;
+
         public static IntPtr FindGrok()
         {
             IntPtr found = IntPtr.Zero;
@@ -644,9 +653,10 @@ namespace SecretaryHost
         {
             IntPtr popp = FindPopp();
             if (popp == IntPtr.Zero) return;
+            // Skipped when minimized or hidden. Never pull a minimized window back.
             if (Native.IsIconic(popp) || !Native.IsWindowVisible(popp)) return;
-            // Z-order only. Do not move, resize, activate, or pull a minimized window back.
-            Native.SetWindowPos(popp, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            // Z-order only: SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE. No move, resize, activate, or close.
+            Native.SetWindowPos(popp, new IntPtr(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
 
         public static bool MaximizeForTransfer()
@@ -676,11 +686,6 @@ namespace SecretaryHost
             y = point.Y - (int)Math.Round(48.0 * dpi / 120.0);
             return true;
         }
-
-        public static bool CallFallbackClick()
-        {
-            return false;
-        }
     }
 }
 '@
@@ -688,22 +693,33 @@ namespace SecretaryHost
 Add-Type -TypeDefinition $csharp -Language CSharp
 
 function Write-Reply($payload) {
-  Write-Output ($payload | ConvertTo-Json -Compress -Depth 5)
+  Write-Output ($payload | ConvertTo-Json -Compress -Depth 6)
 }
 
-$script:LiveSignals = @("End call", "Hang up", "End voice chat", "Mute", "Unmute", "Voice chat in progress", "Return to the voice chat")
-$script:HangupButtons = @("End call", "Hang up", "End voice chat")
+# ---- Signal lists (exact names). call-signals.json may override them. ----
+$script:LiveSignals = @("Hang up", "Mute", "Unmute")
+$script:HangupButtons = @("Hang up")
 $script:ReturnToCall = @("Return to the voice chat")
 $script:StartButtons = @("Start voice chat")
+$script:MuteButtons = @("Mute")
+$script:CancelNames = @("Cancel")
+$script:EndAndChatNames = @("End and chat")
 $signalFile = Join-Path $PSScriptRoot "call-signals.json"
 if (Test-Path $signalFile) {
-  $loaded = Get-Content $signalFile -Raw | ConvertFrom-Json
+  $loaded = Get-Content $signalFile -Raw -Encoding UTF8 | ConvertFrom-Json
   if ($loaded.live) { $script:LiveSignals = @($loaded.live) }
   if ($loaded.hangup) { $script:HangupButtons = @($loaded.hangup) }
   if ($loaded.returnToCall) { $script:ReturnToCall = @($loaded.returnToCall) }
   if ($loaded.start) { $script:StartButtons = @($loaded.start) }
+  if ($loaded.mute) { $script:MuteButtons = @($loaded.mute) }
+  if ($loaded.modal) {
+    if ($loaded.modal.cancel) { $script:CancelNames = @($loaded.modal.cancel) }
+    if ($loaded.modal.endAndChat) { $script:EndAndChatNames = @($loaded.modal.endAndChat) }
+  }
 }
 $script:StartButtons = @($script:StartButtons | Where-Object { $_ -and $_ -ne "Voice chat" -and $_ -ne "Call" })
+$script:SnapSeq = 0
+$script:LastMethod = ""
 
 Add-Type -TypeDefinition @'
 using System;
@@ -821,18 +837,7 @@ function Test-Connecting($window) {
   return $false
 }
 
-function Test-Listed([string]$text, $list) {
-  if (-not $text) { return $false }
-  $label = $text.Trim().ToLowerInvariant()
-  foreach ($item in @($list)) {
-    $want = ([string]$item).Trim().ToLowerInvariant()
-    if (-not $want) { continue }
-    if ($label -eq $want) { return $true }
-    if ($want.Length -ge 12 -and $label.Contains($want)) { return $true }
-  }
-  return $false
-}
-
+# Exact, case-insensitive, whole-name match.
 function Test-ExactName([string]$name, $list) {
   if (-not $name) { return $false }
   $label = $name.Trim().ToLowerInvariant()
@@ -843,23 +848,32 @@ function Test-ExactName([string]$name, $list) {
   return $false
 }
 
+# StartsWith match. Used ONLY for "Return to the voice chat".
 function Test-ReturnName([string]$name) {
   if (-not $name) { return $false }
   $label = $name.Trim().ToLowerInvariant()
-  return ($label -eq "return to the voice chat") -or $label.StartsWith("return to the voice chat ")
-}
-
-function Test-InTranscript($element) {
-  $cursor = $element
-  $guard = 0
-  while ($cursor -and $guard -lt 24) {
-    $name = ""
-    try { $name = [string]$cursor.Current.Name } catch { $name = "" }
-    if ($name.Trim().Equals("Conversation transcript", [StringComparison]::OrdinalIgnoreCase)) { return $true }
-    try { $cursor = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cursor) } catch { break }
-    $guard++
+  foreach ($item in @($script:ReturnToCall)) {
+    $want = ([string]$item).Trim().ToLowerInvariant()
+    if ($want -and $label.StartsWith($want, [StringComparison]::Ordinal)) { return $true }
   }
   return $false
+}
+
+# True when ANY ancestor is named "Conversation transcript" (the transcript Group, or an equivalent container).
+# Fails closed: a broken tree walk or an absurdly deep chain counts as "inside the transcript".
+function Test-InTranscript($element) {
+  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $cursor = $element
+  $guard = 0
+  while ($cursor -and $guard -lt 128) {
+    try { $cursor = $walker.GetParent($cursor) } catch { return $true }
+    if (-not $cursor) { return $false }
+    $name = ""
+    try { $name = [string]$cursor.Current.Name } catch { $name = "" }
+    if ($name -and $name.Trim().Equals("Conversation transcript", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    $guard++
+  }
+  return ($guard -ge 128)
 }
 
 function Test-Button($element) {
@@ -874,15 +888,23 @@ function Test-StartName([string]$name) {
   return Test-ExactName $name $script:StartButtons
 }
 
-function Get-ControlTexts($element) {
-  $texts = @()
-  foreach ($prop in @("Name", "AutomationId", "HelpText")) {
-    try {
-      $value = [string]$element.Current.$prop
-      if ($value -and $value.Trim()) { $texts += $value.Trim() }
-    } catch {}
-  }
-  return $texts
+function Test-MuteName([string]$name) {
+  return Test-ExactName $name $script:MuteButtons
+}
+
+function Convert-ToggleState($state) {
+  if ($state -eq [System.Windows.Automation.ToggleState]::On) { return "on" }
+  if ($state -eq [System.Windows.Automation.ToggleState]::Off) { return "off" }
+  return "unknown"
+}
+
+# Reads the real TogglePattern of a Mute button. Missing pattern or Indeterminate => "unknown".
+function Get-ToggleStateText($element) {
+  $pattern = $null
+  $ok = $false
+  try { $ok = $element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
+  if (-not $ok -or -not $pattern) { return "unknown" }
+  try { return Convert-ToggleState $pattern.Current.ToggleState } catch { return "unknown" }
 }
 
 function Get-WindowElements($window) {
@@ -919,7 +941,7 @@ function Find-Sidebar($buttons, $queries) {
       $one = Get-SidebarScore $label $query
       if ($one -gt $score) { $score = $one }
     }
-    if ($score -gt $bestScore) {
+    if ($score -gt $bestScore -and -not (Test-InTranscript $element)) {
       $best = $element
       $bestScore = $score
     }
@@ -927,8 +949,9 @@ function Find-Sidebar($buttons, $queries) {
   return $best
 }
 
+# Legacy invoker. InvokePattern, then LegacyIAccessible, then a rect click that is only used when the topmost
+# window at that point belongs to Grok Bot. Explicit call actions never use this function.
 function Invoke-Allowed($element) {
-  $label = Get-ButtonName $element
   $pattern = $null
   $ok = $false
   try { $ok = $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
@@ -960,17 +983,29 @@ function Invoke-Allowed($element) {
 }
 
 function Get-Snapshot($id) {
+  $script:SnapSeq++
+  $seq = $script:SnapSeq
   $windows = @(Get-GrokWindows)
   if ($windows.Count -eq 0) {
     $why = [string]$script:WindowMiss
     if (-not $why) { $why = "unspecified" }
-    return @{ id = $id; ok = $false; error = "no_window"; call = "unknown"; connecting = $false; startName = ""; hangupName = ""; windows = 0; signals = @(); candidates = @(); note = $why }
+    return @{
+      id = $id; ok = $false; error = "no_window"; ready = $false; call = "unknown"; connecting = $false
+      hangup = $false; mute = "unknown"; muted = $null; start = $false; returnToCall = $false; endChatModal = $false
+      treeReady = $false; seq = $seq
+      startName = ""; hangupName = ""; muteName = ""; returnName = ""; modalNames = @(); modalOpen = $false
+      cancelName = ""; endAndChatName = ""; endChat = $false
+      windows = 0; signals = @(); candidates = @(); note = $why
+    }
   }
   $startName = ""
   $hangupName = ""
   $returnName = ""
-  $sawEndChat = $false
-  $sawCancel = $false
+  $muteName = ""
+  $muteState = "unknown"
+  $endAndChatName = ""
+  $cancelName = ""
+  $treeReady = $false
   $signals = @()
   $candidates = @()
   $titles = @()
@@ -982,9 +1017,9 @@ function Get-Snapshot($id) {
     } catch {}
     if (-not $connecting) { $connecting = Test-Connecting $window }
     foreach ($element in @(Get-WindowElements $window)) {
-      if (Test-InTranscript $element) { continue }
       $type = ""
       try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { continue }
+      if ($type -match "Button|ListItem|Custom|Group|Hyperlink") { $treeReady = $true }
       $button = $type -eq "ControlType.Button"
       $link = $type -eq "ControlType.Hyperlink"
       if (-not $button -and -not $link) { continue }
@@ -992,56 +1027,85 @@ function Get-Snapshot($id) {
       try { $text = [string]$element.Current.Name } catch { continue }
       if (-not $text) { continue }
       $isReturn = Test-ReturnName $text
-      if (-not $button -and -not $isReturn) { continue }
+      if ($link -and -not $isReturn) { continue }
+      # Chat messages must never impersonate call controls.
+      if (Test-InTranscript $element) { continue }
       if ($candidates.Count -lt 16 -and $text.Length -le 80 -and -not ($candidates -contains $text)) { $candidates += $text }
       $isLive = $button -and (Test-ExactName $text $script:LiveSignals)
       if (($isLive -or $isReturn) -and -not ($signals -contains $text)) { $signals += $text }
-      if ($button -and (Test-StartName $text) -and -not $startName) { $startName = "Start voice chat" }
-      if ($button -and (Test-HangupName $text) -and -not $hangupName) { $hangupName = $text }
-      if ($button -and $text.Trim().ToLowerInvariant() -eq "end and chat") { $sawEndChat = $true }
-      if ($button -and $text.Trim().ToLowerInvariant() -eq "cancel") { $sawCancel = $true }
       if ($isReturn -and -not $returnName) { $returnName = $text }
+      if (-not $button) { continue }
+      if ((Test-StartName $text) -and -not $startName) { $startName = $text.Trim() }
+      if ((Test-HangupName $text) -and -not $hangupName) { $hangupName = $text.Trim() }
+      if ((Test-MuteName $text) -and -not $muteName) {
+        $muteName = $text.Trim()
+        $muteState = Get-ToggleStateText $element
+      }
+      if ((Test-ExactName $text $script:EndAndChatNames) -and -not $endAndChatName) { $endAndChatName = $text.Trim() }
+      if ((Test-ExactName $text $script:CancelNames) -and -not $cancelName) { $cancelName = $text.Trim() }
     }
   }
   $call = "unknown"
   if ($hangupName) { $call = "live" }
   elseif ($connecting) { $call = "connecting" }
   elseif ($startName) { $call = "idle" }
-  $endChat = [bool]($sawEndChat -and $sawCancel -and -not $hangupName)
-  return @{ id = $id; ok = $true; call = $call; connecting = $connecting; startName = $startName; hangupName = $hangupName; returnName = $returnName; endChat = $endChat; windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles) }
+  $endChatModal = [bool]($endAndChatName -ne "")
+  $modalOpen = [bool]($endAndChatName -ne "" -and $cancelName -ne "")
+  $endChat = [bool]($modalOpen -and -not $hangupName)
+  $modalNames = @()
+  if ($endChatModal) {
+    $modalNames += $endAndChatName
+    if ($cancelName) { $modalNames += $cancelName }
+  }
+  $muted = $null
+  if ($muteState -eq "on") { $muted = $true } elseif ($muteState -eq "off") { $muted = $false }
+  return @{
+    id = $id; ok = $true; ready = $treeReady; call = $call; connecting = $connecting
+    hangup = [bool]($hangupName -ne ""); mute = $muteState; muted = $muted
+    start = [bool]($startName -ne ""); returnToCall = [bool]($returnName -ne ""); endChatModal = $endChatModal
+    treeReady = $treeReady; seq = $seq
+    startName = $startName; hangupName = $hangupName; muteName = $muteName; returnName = $returnName
+    modalNames = @($modalNames); modalOpen = $modalOpen; cancelName = $cancelName; endAndChatName = $endAndChatName
+    endChat = $endChat
+    windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles)
+  }
 }
 
-function Find-AcrossGrok([scriptblock]$match, [switch]$buttonsOnly, [switch]$allowLink) {
+# Hyperlink is allowed only together with a return-to-call name match.
+function Find-ReturnLive {
   foreach ($window in @(Get-GrokWindows)) {
     foreach ($element in @(Get-WindowElements $window)) {
-      if (Test-InTranscript $element) { continue }
       $type = ""
       try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { continue }
-      $button = $type -eq "ControlType.Button"
-      $link = $type -eq "ControlType.Hyperlink"
-      if ($buttonsOnly -and -not $button -and -not ($allowLink -and $link)) { continue }
-      if (-not $buttonsOnly -and -not $button -and -not $link) { continue }
+      if ($type -ne "ControlType.Button" -and $type -ne "ControlType.Hyperlink") { continue }
       $text = ""
       try { $text = [string]$element.Current.Name } catch { continue }
       if (-not $text) { continue }
-      if (& $match $text) { return @{ element = $element; text = $text } }
+      if (-not (Test-ReturnName $text)) { continue }
+      if (Test-InTranscript $element) { continue }
+      return @{ element = $element; text = $text }
     }
   }
   return $null
 }
 
-function Find-HangupLive {
-  return Find-AcrossGrok { param($text) Test-HangupName $text } -buttonsOnly
-}
-
-function Find-ReturnLive {
-  return Find-AcrossGrok { param($text) Test-ReturnName $text } -buttonsOnly -allowLink
+# Strict Button lookup: ControlType.Button, exact name from $names, not inside the transcript.
+function Find-ButtonByName($names) {
+  foreach ($window in @(Get-GrokWindows)) {
+    foreach ($element in @(Get-Buttons $window)) {
+      if (-not (Test-Button $element)) { continue }
+      if (-not (Test-ExactName (Get-ButtonName $element) $names)) { continue }
+      if (Test-InTranscript $element) { continue }
+      return $element
+    }
+  }
+  return $null
 }
 
 function Wait-CallEnded {
   $deadline = (Get-Date).AddSeconds(3)
   do {
-    if (-not (Find-HangupLive) -and -not (Find-ReturnLive)) { return $true }
+    if (-not (Find-ButtonByName $script:HangupButtons) -and -not (Find-ReturnLive)) { return $true }
     Start-Sleep -Milliseconds 200
   } while ((Get-Date) -lt $deadline)
   return $false
@@ -1077,18 +1141,7 @@ function Wait-GrokWebTree {
   return $false
 }
 
-function Find-NamedButton([string]$want) {
-  foreach ($window in @(Get-GrokWindows)) {
-    foreach ($element in @(Get-Buttons $window)) {
-      if (Test-InTranscript $element) { continue }
-      if (-not (Test-Button $element)) { continue }
-      $label = Get-ButtonName $element
-      if ($label.Trim().ToLowerInvariant() -eq $want) { return $element }
-    }
-  }
-  return $null
-}
-
+# Pattern-only invoke. No LegacyIAccessible, no coordinate click.
 function Invoke-NamedButton($element) {
   if (-not $element -or -not (Test-Button $element)) { return $false }
   if (Test-InTranscript $element) { return $false }
@@ -1101,29 +1154,20 @@ function Invoke-NamedButton($element) {
   return $true
 }
 
-function Find-StartButton {
-  foreach ($window in @(Get-GrokWindows)) {
-    foreach ($element in @(Get-Buttons $window)) {
-      if (Test-InTranscript $element) { continue }
-      if (Test-StartName (Get-ButtonName $element)) { return $element }
-    }
-  }
-  return $null
-}
-
 function Dismiss-EndChat {
-  $end = Find-NamedButton "end and chat"
-  $cancel = Find-NamedButton "cancel"
+  $end = Find-ButtonByName $script:EndAndChatNames
+  $cancel = Find-ButtonByName $script:CancelNames
   if (-not $end -or -not $cancel) { return $false }
   if (-not (Invoke-NamedButton $end)) { return $false }
   $deadline = (Get-Date).AddSeconds(4)
   do {
-    if (Find-StartButton) { return $true }
+    if (Find-ButtonByName $script:StartButtons) { return $true }
     Start-Sleep -Milliseconds 200
   } while ((Get-Date) -lt $deadline)
   return $false
 }
 
+# Legacy "start" fallback. Only clicks when UIA reports a transcript-free Button "Start voice chat" at that point.
 function Invoke-VerifiedStartPoint {
   $x = 0
   $y = 0
@@ -1144,6 +1188,32 @@ function Invoke-VerifiedStartPoint {
   return Invoke-Allowed $element
 }
 
+function Invoke-Sidebar($id, $queries) {
+  $windows = @(Get-GrokWindows)
+  if ($windows.Count -eq 0) { return @{ id = $id; ok = $false; error = "no_window" } }
+  if (@($queries).Count -eq 0) { return @{ id = $id; ok = $false; error = "no-queries"; name = "" } }
+  $buttons = @()
+  foreach ($one in $windows) { $buttons += @(Get-Buttons $one) }
+  $chosen = Find-Sidebar $buttons $queries
+  if (-not $chosen) { return @{ id = $id; ok = $false; error = "sidebar-miss"; name = "" } }
+  $name = Get-ButtonName $chosen
+  try {
+    if ($chosen.Current.IsOffscreen) {
+      $scroll = $null
+      $canScroll = $false
+      try { $canScroll = $chosen.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll) } catch { $canScroll = $false }
+      if ($canScroll -and $scroll) { $scroll.ScrollIntoView() }
+    }
+  } catch {}
+  $script:LastMethod = ""
+  $invoked = $false
+  try { $invoked = Invoke-Allowed $chosen } catch { $invoked = $false }
+  if (-not $invoked) { return @{ id = $id; ok = $false; error = "click-failed"; name = $name } }
+  $method = if ($script:LastMethod) { $script:LastMethod } else { "uia-invoke" }
+  return @{ id = $id; ok = $true; name = $name; method = $method }
+}
+
+# Legacy "click" command. Target names and reply shapes are unchanged.
 function Invoke-Click($id, $target, $queries) {
   if ($target -eq "hang-up") {
     $hwnd = [SecretaryHost.Window]::FindGrok()
@@ -1153,23 +1223,13 @@ function Invoke-Click($id, $target, $queries) {
   }
   $windows = @(Get-GrokWindows)
   if ($windows.Count -eq 0) { return @{ id = $id; ok = $false; error = "no_window" } }
-  $window = Get-GrokRoot
-  $buttons = @()
-  foreach ($one in $windows) { $buttons += @(Get-Buttons $one) }
+  if ($target -eq "sidebar") { return Invoke-Sidebar $id $queries }
+  $script:LastMethod = ""
   $chosen = $null
   if ($target -eq "start-voice-chat") {
-    foreach ($element in $buttons) {
-      $label = Get-ButtonName $element
-      if ($label.Trim().ToLowerInvariant() -eq "send message") { continue }
-      if (Test-StartName $label) { $chosen = $element; break }
-    }
+    $chosen = Find-ButtonByName $script:StartButtons
     if (-not $chosen) {
-      $hit = Find-AcrossGrok { param($text) Test-StartName $text } -buttonsOnly
-      if ($hit) { $chosen = $hit.element }
-    }
-    if (-not $chosen) {
-      if (Dismiss-EndChat) { $chosen = Find-StartButton }
-
+      if (Dismiss-EndChat) { $chosen = Find-ButtonByName $script:StartButtons }
     }
     if (-not $chosen) {
       if (Invoke-VerifiedStartPoint) {
@@ -1182,41 +1242,22 @@ function Invoke-Click($id, $target, $queries) {
     if (-not $back) { return @{ id = $id; ok = $false; error = "return-absent"; name = "" } }
     $chosen = $back.element
   } elseif ($target -eq "hang-up") {
-    foreach ($element in $buttons) {
-      $label = Get-ButtonName $element
-      if (Test-HangupName $label) { $chosen = $element; break }
-    }
+    $chosen = Find-ButtonByName $script:HangupButtons
     if (-not $chosen) {
       $back = Find-ReturnLive
       if ($back) {
         [void](Invoke-Allowed $back.element)
         Start-Sleep -Milliseconds 400
-        foreach ($element in @(Get-Buttons (Get-GrokRoot))) {
-          $label = Get-ButtonName $element
-          if (Test-HangupName $label) { $chosen = $element; break }
-        }
+        $chosen = Find-ButtonByName $script:HangupButtons
       }
     }
     if (-not $chosen) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
-  } elseif ($target -eq "sidebar") {
-    $chosen = Find-Sidebar $buttons $queries
-    if (-not $chosen) { return @{ id = $id; ok = $false; error = "sidebar-miss"; name = "" } }
   } else {
     return @{ id = $id; ok = $false; error = "refused" }
   }
   $name = Get-ButtonName $chosen
   if ($target -eq "start-voice-chat" -and -not (Test-StartName $name)) { return @{ id = $id; ok = $false; error = "refused"; name = "" } }
   if ($target -eq "hang-up" -and -not (Test-HangupName $name)) { return @{ id = $id; ok = $false; error = "refused"; name = "" } }
-  if ($target -eq "sidebar") {
-    try {
-      if ($chosen.Current.IsOffscreen) {
-        $scroll = $null
-        $canScroll = $false
-        try { $canScroll = $chosen.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll) } catch { $canScroll = $false }
-        if ($canScroll -and $scroll) { $scroll.ScrollIntoView() }
-      }
-    } catch {}
-  }
   $invoked = Invoke-Allowed $chosen
   if (-not $invoked) { return @{ id = $id; ok = $false; error = "click-failed"; name = $name } }
   if ($target -eq "hang-up" -and -not (Wait-CallEnded)) {
@@ -1226,7 +1267,159 @@ function Invoke-Click($id, $target, $queries) {
   return @{ id = $id; ok = $true; name = $name; method = $method }
 }
 
-Write-Reply @{ id = 0; ok = $true; ready = $true }
+# ---- Explicit 2.5.0 actions ----
+
+# Find a strict Button by exact name and Invoke it. InvokePattern only.
+function Invoke-ExplicitClick($id, $names, [string]$absentError, [bool]$requireModal = $false) {
+  $element = Find-ButtonByName $names
+  if (-not $element) { return @{ id = $id; ok = $false; error = $absentError; name = "" } }
+  if ($requireModal) {
+    if (-not (Find-ButtonByName $script:EndAndChatNames)) { return @{ id = $id; ok = $false; error = "modal-absent"; name = "" } }
+  }
+  $name = Get-ButtonName $element
+  $script:LastMethod = ""
+  $invoked = $false
+  try { $invoked = Invoke-NamedButton $element } catch { return @{ id = $id; ok = $false; error = "click-failed"; name = $name } }
+  if (-not $invoked) { return @{ id = $id; ok = $false; error = "invoke-unavailable"; name = $name } }
+  return @{ id = $id; ok = $true; name = $name; method = "uia-invoke" }
+}
+
+# Mute is a toggle: TogglePattern.Toggle() only. Never Invoke, never a coordinate click.
+function Invoke-MuteToggle($id) {
+  $element = Find-ButtonByName $script:MuteButtons
+  if (-not $element) { return @{ id = $id; ok = $false; error = "mute-absent"; name = "" } }
+  $name = Get-ButtonName $element
+  $pattern = $null
+  $ok = $false
+  try { $ok = $element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
+  if (-not $ok -or -not $pattern) { return @{ id = $id; ok = $false; error = "toggle-unsupported"; name = $name; mute = "unknown" } }
+  $before = "unknown"
+  try { $before = Convert-ToggleState $pattern.Current.ToggleState } catch { $before = "unknown" }
+  try { $pattern.Toggle() } catch { return @{ id = $id; ok = $false; error = "toggle-failed"; name = $name; mute = $before } }
+  Start-Sleep -Milliseconds 150
+  $after = "unknown"
+  try { $after = Convert-ToggleState $pattern.Current.ToggleState } catch { $after = "unknown" }
+  $muted = $null
+  if ($after -eq "on") { $muted = $true } elseif ($after -eq "off") { $muted = $false }
+  return @{ id = $id; ok = $true; name = $name; method = "uia-toggle"; mute = $after; muteBefore = $before; muted = $muted }
+}
+
+function Test-ProtocolRegistered([string]$scheme) {
+  $key = $null
+  $cmd = $null
+  try {
+    $key = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey($scheme)
+    if (-not $key) { return $false }
+    if ($null -eq $key.GetValue("URL Protocol", $null)) { return $false }
+    $cmd = $key.OpenSubKey("shell\open\command")
+    return [bool]($cmd -ne $null)
+  } catch {
+    return $false
+  } finally {
+    if ($cmd) { $cmd.Close() }
+    if ($key) { $key.Close() }
+  }
+}
+
+function Invoke-OpenDeepLink($id, $command) {
+  $url = ""
+  if ($command.url -ne $null) { $url = ([string]$command.url).Trim() }
+  if (-not $url -or $url.Length -gt 2048 -or $url -notmatch '^grokbot://[^\s"<>|^`]+$') {
+    return @{ id = $id; ok = $false; error = "blocked_url"; name = "" }
+  }
+  if (-not (Test-ProtocolRegistered "grokbot")) {
+    return @{ id = $id; ok = $false; error = "protocol-not-registered"; name = "" }
+  }
+  try { Start-Process -FilePath $url } catch { return @{ id = $id; ok = $false; error = "open-failed"; name = "" } }
+  return @{ id = $id; ok = $true; name = "grokbot"; method = "start-process" }
+}
+
+function Invoke-BoostVolume($id, $command) {
+  $script = Join-Path $PSScriptRoot "session-volume.ps1"
+  if (-not (Test-Path -LiteralPath $script)) { return @{ id = $id; ok = $false; error = "session-volume-missing" } }
+  $grokPid = 0
+  $excludePid = 0
+  try { if ($command.grokPid -ne $null) { $grokPid = [int]$command.grokPid } } catch { $grokPid = 0 }
+  try { if ($command.excludePid -ne $null) { $excludePid = [int]$command.excludePid } } catch { $excludePid = 0 }
+  if ($grokPid -lt 0) { $grokPid = 0 }
+  if ($excludePid -le 0) {
+    $fromEnv = 0
+    if ([int]::TryParse([string]$env:POPP_PID, [ref]$fromEnv)) { $excludePid = $fromEnv }
+  }
+  if ($excludePid -lt 0) { $excludePid = 0 }
+  $exe = (Get-Process -Id $PID).Path
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $exe
+  $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$script`" -GrokPid $grokPid -ExcludePid $excludePid"
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding $false
+  $proc = $null
+  try { $proc = [System.Diagnostics.Process]::Start($psi) } catch { return @{ id = $id; ok = $false; error = "session-volume-start-failed" } }
+  $outTask = $proc.StandardOutput.ReadToEndAsync()
+  $errTask = $proc.StandardError.ReadToEndAsync()
+  if (-not $proc.WaitForExit(12000)) {
+    try { $proc.Kill() } catch {}
+    return @{ id = $id; ok = $false; error = "session-volume-timeout" }
+  }
+  $proc.WaitForExit()
+  $text = [string]$outTask.Result
+  [void]$errTask.Result
+  $parsed = $null
+  try { $parsed = $text | ConvertFrom-Json } catch { $parsed = $null }
+  if (-not $parsed) {
+    $lines = @($text -split "\r?\n" | Where-Object { $_.Trim() })
+    if ($lines.Count -gt 0) {
+      try { $parsed = $lines[$lines.Count - 1] | ConvertFrom-Json } catch { $parsed = $null }
+    }
+  }
+  if (-not $parsed) { return @{ id = $id; ok = $false; error = "session-volume-failed" } }
+  $names = @($parsed.PSObject.Properties.Name)
+  $reply = @{ id = $id; ok = [bool]($proc.ExitCode -eq 0); result = $parsed }
+  if ($names -contains "ok") { $reply.ok = [bool]$parsed.ok }
+  foreach ($key in @("found", "matchedCount", "before", "after", "error")) {
+    if ($names -contains $key) { $reply[$key] = $parsed.$key }
+  }
+  if ($names -contains "pids") { $reply.pids = @($parsed.pids) }
+  return $reply
+}
+
+function Invoke-Explicit($id, [string]$cmd, $command) {
+  if ($cmd -eq "click-end-and-chat") {
+    return Invoke-ExplicitClick $id $script:EndAndChatNames "end-and-chat-absent"
+  }
+  if ($cmd -eq "click-cancel-modal") {
+    return Invoke-ExplicitClick $id $script:CancelNames "cancel-absent" $true
+  }
+  if ($cmd -eq "click-hangup") {
+    $hwnd = [SecretaryHost.Window]::FindGrok()
+    if ($hwnd -ne [IntPtr]::Zero -and [SecretaryHost.Native]::IsIconic($hwnd)) { [void](Wait-GrokWebTree) }
+    return Invoke-ExplicitClick $id $script:HangupButtons "hang-up-absent"
+  }
+  if ($cmd -eq "click-start") {
+    [void](Wait-GrokWebTree)
+    return Invoke-ExplicitClick $id $script:StartButtons "start-absent"
+  }
+  if ($cmd -eq "click-mute-toggle") { return Invoke-MuteToggle $id }
+  if ($cmd -eq "open-deep-link") { return Invoke-OpenDeepLink $id $command }
+  if ($cmd -eq "click-sidebar-bot") {
+    [void](Wait-GrokWebTree)
+    $queries = @()
+    if ($command.queries) { $queries = @($command.queries) }
+    return Invoke-Sidebar $id $queries
+  }
+  if ($cmd -eq "boost-volume") { return Invoke-BoostVolume $id $command }
+  return @{ id = $id; ok = $false; error = "refused" }
+}
+
+$script:ExplicitCommands = @(
+  "click-end-and-chat", "click-cancel-modal", "click-hangup", "click-start",
+  "click-mute-toggle", "open-deep-link", "click-sidebar-bot", "boost-volume"
+)
+
+Write-Reply @{ id = 0; ok = $true; ready = $true; version = "2.5.0" }
 
 while ($true) {
   $line = [Console]::In.ReadLine()
@@ -1270,6 +1463,8 @@ while ($true) {
       $queries = @()
       if ($command.queries) { $queries = @($command.queries) }
       Write-Reply (Invoke-Click $id ([string]$command.target) $queries)
+    } elseif ($script:ExplicitCommands -contains $cmd) {
+      Write-Reply (Invoke-Explicit $id $cmd $command)
     } else {
       Write-Reply @{ id = $id; ok = $false; error = "refused" }
     }

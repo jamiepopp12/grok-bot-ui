@@ -1,10 +1,52 @@
 import { redactSecrets } from "../core/errors";
+import type { GrokMuteState } from "./call-signals";
+
+/** Original host commands. Kept so src/main/uia-host.ts and existing tests still compile. */
+export type LegacyHostCommandName = "ping" | "snapshot" | "audio" | "volume" | "focus" | "click" | "prepare";
+
+/** UIA host commands used by the transfer runner. */
+export type UiaCommandName =
+  | "snapshot"
+  | "click-end-and-chat"
+  | "click-cancel-modal"
+  | "click-hangup"
+  | "click-start"
+  | "click-mute-toggle"
+  | "open-deep-link"
+  | "click-sidebar-bot"
+  | "boost-volume"
+  | "focus-grok"
+  | "drive";
+
+export type HostCommandName = LegacyHostCommandName | UiaCommandName;
 
 export interface HostCommand {
   id: number;
-  cmd: "ping" | "snapshot" | "audio" | "volume" | "focus" | "click" | "prepare";
+  cmd: HostCommandName;
   target?: "start-voice-chat" | "hang-up" | "return-to-call" | "sidebar";
   queries?: string[];
+  /** grokbotprotocol link for "open-deep-link". */
+  url?: string;
+  /** Bot name for "click-sidebar-bot". */
+  name?: string;
+}
+
+/** A command that only uses the new UIA command names. */
+export type UiaCommand = HostCommand & { cmd: UiaCommandName };
+
+/** Host snapshot. Same shape as GrokUiState in ./call-signals. */
+export interface UiaHostSnapshot {
+  hangup: boolean;
+  mute: GrokMuteState;
+  start: boolean;
+  returnToCall: boolean;
+  endChatModal: boolean;
+  treeReady: boolean;
+  seq: number;
+  hangupName?: string | null;
+  startName?: string | null;
+  muteName?: string | null;
+  modalNames?: string[];
 }
 
 export interface HostSession {
@@ -36,6 +78,12 @@ export interface HostResponse {
   micPeak?: number;
   sessionCount?: number;
   sessions?: HostSession[];
+  /** Present on UIA snapshot replies. */
+  state?: UiaHostSnapshot;
+  /** Short failure reason on UIA click replies. */
+  reason?: string;
+  /** boost-volume: whether the audio session was found. */
+  found?: boolean;
 }
 
 /** PowerShell emits a one-item array as a string. Keep both shapes. */
@@ -45,13 +93,51 @@ function stringList(value: unknown, limit: number): string[] | undefined {
   return names.length ? names : undefined;
 }
 
-/** Commands carry button names only. The API key is not a field on this channel. */
+/**
+ * Parse a UIA snapshot. Accepts the nested `state` object or a flat reply.
+ * Returns null unless every required field has the right type.
+ */
+export function parseUiaSnapshot(value: unknown): UiaHostSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  if (
+    typeof row.hangup !== "boolean" ||
+    typeof row.start !== "boolean" ||
+    typeof row.returnToCall !== "boolean" ||
+    typeof row.endChatModal !== "boolean" ||
+    typeof row.treeReady !== "boolean" ||
+    typeof row.seq !== "number" ||
+    !Number.isFinite(row.seq) ||
+    typeof row.mute !== "string"
+  ) {
+    return null;
+  }
+  const snap: UiaHostSnapshot = {
+    hangup: row.hangup,
+    mute: row.mute as GrokMuteState,
+    start: row.start,
+    returnToCall: row.returnToCall,
+    endChatModal: row.endChatModal,
+    treeReady: row.treeReady,
+    seq: row.seq,
+  };
+  if (typeof row.hangupName === "string" || row.hangupName === null) snap.hangupName = row.hangupName;
+  if (typeof row.startName === "string" || row.startName === null) snap.startName = row.startName;
+  if (typeof row.muteName === "string" || row.muteName === null) snap.muteName = row.muteName;
+  const modalNames = stringList(row.modalNames, 8);
+  if (modalNames) snap.modalNames = modalNames;
+  return snap;
+}
+
+/** Commands carry button names and links only. The API key is not a field on this channel. */
 export function encodeCommand(command: HostCommand): string {
   return JSON.stringify({
     id: command.id,
     cmd: command.cmd,
     target: command.target,
     queries: command.queries,
+    url: command.url,
+    name: command.name,
   });
 }
 
@@ -91,6 +177,9 @@ export function parseHostLine(line: string): HostResponse | null {
             return [{ name: row.name, peak: row.peak, pid: typeof row.pid === "number" ? row.pid : undefined }];
           })
         : undefined,
+      state: parseUiaSnapshot(parsed.state) ?? parseUiaSnapshot(parsed) ?? undefined,
+      reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 180) : undefined,
+      found: typeof parsed.found === "boolean" ? parsed.found : undefined,
     };
   } catch {
     return null;

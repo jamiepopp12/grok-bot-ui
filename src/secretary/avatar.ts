@@ -1,5 +1,30 @@
 import { BOTS } from "../bots/map";
 
+export interface AvatarBinding {
+  confirmedBotId: string;
+}
+
+export function initialAvatarBinding(defaultBotId = "popp-bot"): AvatarBinding {
+  return { confirmedBotId: defaultBotId };
+}
+
+export type AvatarEvent =
+  | { type: "job-verified"; botId: string }
+  | { type: "status-idle"; defaultBotId?: string }
+  | { type: "manual-select"; botId: string };
+
+/**
+ * The avatar follows a verified transfer/wake job, an explicit manual pick, or the return to idle.
+ * Nothing else changes it, so a live window label can never pull a transferred call back to Popp Bot.
+ */
+export function nextAvatarBinding(current: AvatarBinding, event: AvatarEvent): AvatarBinding {
+  let target: string;
+  if (event.type === "status-idle") target = event.defaultBotId || "popp-bot";
+  else target = event.botId;
+  if (!target || target === current.confirmedBotId) return current;
+  return { confirmedBotId: target };
+}
+
 /**
  * Grok Bot's call window does not expose a stable avatar image through UI Automation.
  * The roster portrait shipped with Popp Bot is the source. A missing portrait uses Popp Bot.
@@ -28,7 +53,10 @@ function onlyBot(labels: string[]): string | null {
   return null;
 }
 
-/** The bot named by the live Grok Bot window. Several sidebar names at once are not a choice. */
+/**
+ * The bot named by the live Grok Bot window. Several sidebar names at once are not a choice.
+ * Informational only: do not feed this into nextAvatarBinding.
+ */
 export function liveBotFromLabels(titles: string[], labels: string[]): string | null {
   return onlyBot(titles) ?? onlyBot(labels);
 }

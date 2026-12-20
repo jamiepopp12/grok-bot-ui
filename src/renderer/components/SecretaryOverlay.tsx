@@ -12,7 +12,9 @@ import { FUN_EMOTE_MS, pickFunEmote, resolveClip, resolveClipById } from "../emo
 import { transferredAvatar } from "../../secretary/avatar";
 import { bodyEmote, faceForCall, gateReaction, landingClip, stepMicHype, type MicHypeState } from "../../secretary/call-emote";
 import { localIntent } from "../../secretary/intent";
-import { deskPresence } from "../../secretary/call-signals";
+import type { GrokCallStatus } from "../../secretary/call-signals";
+import { deriveDeskView, type TransferJobView } from "../../secretary/presence";
+import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../../secretary/notices";
 import { dozeDue } from "../../secretary/doze";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
@@ -24,6 +26,27 @@ import { MIC_BAR_COUNT, micBarHeights } from "../../secretary/mic-wave";
 import { initialMotion, motionMode, stepMotion, type MotionState } from "../avatar-motion";
 import { funnyFromLine } from "../../secretary/funny";
 import { SettingsDialog } from "./SettingsDialog";
+
+const MAX_VISIBLE_NOTICES = 3;
+
+/**
+ * Reads an optional transfer job (with target name) if useSecretary exposes one.
+ * Falls back to a job built from the call phase, which has no target name
+ * and therefore no caption.
+ */
+function readJob(desk: unknown, phase: string): TransferJobView | null {
+  const exposed = (desk as { job?: TransferJobView | null }).job;
+  if (exposed) return exposed;
+  if (phase === "waking") return { kind: "wake", step: phase };
+  if (phase === "transferring") return { kind: "transfer", step: phase };
+  if (phase === "hanging-up") return { kind: "hangup", step: phase };
+  return null;
+}
+
+/** Call status for a raw desk phase string. Only a live call counts as "live". */
+function statusOfPhase(phase: string): GrokCallStatus {
+  return phase === "calling" ? "live" : "idle";
+}
 
 export function SecretaryOverlay({
   character,
@@ -48,13 +71,16 @@ export function SecretaryOverlay({
   const [asleep, setAsleep] = useState(false);
   const [wakeClip, setWakeClip] = useState(false);
   const [popping, setPopping] = useState(false);
+  const [notices, setNotices] = useState<DeskNotice[]>([]);
   const activityRef = useRef(Date.now());
   const asleepRef = useRef(false);
   const heardMark = useRef(0);
   const botMark = useRef(desk.state.botId);
   const faceMark = useRef("");
+  const noteMark = useRef("");
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const demo = typeof location !== "undefined" ? new URLSearchParams(location.hash.replace(/^#/, "")).get("demo") : null;
   const bot = BOTS.find((item) => item.id === desk.state.botId) ?? BOTS[0];
   const name = bot?.name ?? "Popp Bot";
   const accent = bot?.accent || character.accent;
@@ -84,58 +110,67 @@ export function SecretaryOverlay({
     : resolveClip(library.manifest, bodyEmote(face), library.urls);
   const popbotClip = reaction ? { ...popbotClipRaw, loop: false } : popbotClipRaw;
   const sleepClip = { ...resolveClip(library.manifest, "sleep", library.urls), loop: true };
-  const avatar = transferredAvatar(desk.state.botId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
-  const portrait = avatar.src;
   const resting = asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
-  const [heardLabel, setHeardLabel] = useState<string | null>(null);
-  const [connectingForSec, setConnectingForSec] = useState(0);
-  const connectStart = useRef(0);
+
+  const isMuted = desk.muted || demo === "mute";
+  const callStatus: GrokCallStatus = isMuted ? "muted" : desk.state.phase === "calling" ? "live" : "idle";
+  const view = deriveDeskView({
+    status: callStatus,
+    job: readJob(desk, desk.state.phase),
+    confirmedBotId: desk.state.botId,
+    dozing: resting,
+    grokTalking: desk.callTalking,
+    micTalking: desk.micLive,
+    reaction: null,
+  });
+
+  const avatar = transferredAvatar(view.avatarBotId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
+  const portrait = avatar.src;
   const ringRef = useRef<HTMLDivElement>(null);
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const motionRef = useRef<MotionState>(initialMotion(1100, 700, 480, 640));
   const saver = false;
   const smoothed = useRef(0);
   const funnyUntil = useRef(0);
-  const demo = typeof location !== "undefined" ? new URLSearchParams(location.hash.replace(/^#/, "")).get("demo") : null;
   const statusMark = useRef("");
-  const basePresence = deskPresence({
-    phase: desk.state.phase,
-    call: desk.callState,
-    resting,
-    botName: name,
-    heard: null,
-    connectingForSec,
-  });
-  const presence = heardLabel
-    ? deskPresence({ phase: desk.state.phase, call: desk.callState, resting, botName: name, heard: heardLabel, connectingForSec })
-    : basePresence;
+  const statusWas = useRef<GrokCallStatus>(callStatus);
 
+  // Errors clear on a status change that does not land on idle (see notices.ts).
   useEffect(() => {
-    if (!desk.command) return;
-    setHeardLabel(desk.command.text);
-    const timer = window.setTimeout(() => setHeardLabel(null), 2000);
-    return () => window.clearTimeout(timer);
-  }, [desk.command]);
+    const previous = statusWas.current;
+    statusWas.current = callStatus;
+    setNotices((current) => clearErrorsOnStatusChange(current, previous, callStatus));
+  }, [callStatus]);
 
+  // Turn the transfer/call error note into a transient toast instead of a persistent banner.
   useEffect(() => {
-    if (basePresence.id !== "connecting") {
-      connectStart.current = 0;
-      setConnectingForSec(0);
+    const note = desk.note;
+    if (!note) {
+      noteMark.current = "";
       return;
     }
-    if (!connectStart.current) connectStart.current = Date.now();
-    const timer = window.setInterval(() => {
-      setConnectingForSec(Math.floor((Date.now() - connectStart.current) / 1000));
-    }, 250);
-    return () => window.clearInterval(timer);
-  }, [basePresence.id]);
+    if (noteMark.current === note) return;
+    noteMark.current = note;
+    const now = Date.now();
+    setNotices((current) => [...pruneNotices(current, now), createNotice(note, "error", now)].slice(-MAX_VISIBLE_NOTICES));
+  }, [desk.note]);
+
+  // Auto-clear toasts when they expire.
+  useEffect(() => {
+    if (!notices.length) return;
+    const nextExpiry = Math.min(...notices.map((notice) => notice.expiresAt));
+    const timer = window.setTimeout(() => {
+      setNotices((current) => pruneNotices(current, Date.now()));
+    }, Math.max(0, nextExpiry - Date.now()) + 20);
+    return () => window.clearTimeout(timer);
+  }, [notices]);
 
   useEffect(() => {
-    const key = `${presence.id}:${presence.label}`;
+    const key = `${view.badge.id}:${view.badge.label}`;
     if (statusMark.current === key) return;
     statusMark.current = key;
-    bridge.deskLog(`status ${presence.id} ${presence.label}`);
-  }, [bridge, presence.id, presence.label]);
+    bridge.deskLog(`status ${view.badge.id} ${view.badge.label}`);
+  }, [bridge, view.badge.id, view.badge.label]);
 
   useEffect(() => {
     let frame = 0;
@@ -181,7 +216,7 @@ export function SecretaryOverlay({
         talking: desk.callTalking,
         funny,
         waking: wakeClip || desk.state.phase === "waking",
-        sleeping: asleep || presence.id === "sleeping",
+        sleeping: asleep || view.badge.id === "sleeping",
         reactionFly: reaction?.fly === true,
       });
       const current = motionRef.current;
@@ -215,7 +250,7 @@ export function SecretaryOverlay({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [asleep, demo, desk.callTalking, desk.micLive, desk.muted, desk.state.phase, presence.id, reaction?.fly, saver, settings.roamAvatar, settings.roamPinned, wakeClip]);
+  }, [asleep, demo, desk.callTalking, desk.micLive, desk.muted, desk.state.phase, view.badge.id, reaction?.fly, saver, settings.roamAvatar, settings.roamPinned, wakeClip]);
 
   useEffect(() => {
     document.title = APP_VISIBLE_NAME;
@@ -228,7 +263,9 @@ export function SecretaryOverlay({
   }, [bridge, settings.alwaysOnTop]);
 
   useEffect(() => {
-    const covered = desk.state.phase === "waking" || desk.state.phase === "calling" || desk.state.phase === "transferring" || desk.state.phase === "hanging-up";
+    // Compare as a plain string so the check does not depend on the exact phase union.
+    const phase: string = desk.state.phase;
+    const covered = phase === "waking" || phase === "calling" || phase === "transferring" || phase === "hanging-up";
     void bridge.setCallCover(covered && settings.stayAboveGrok);
   }, [bridge, desk.state.phase, settings.stayAboveGrok]);
 
@@ -314,10 +351,13 @@ export function SecretaryOverlay({
   }, [bridge, desk.heardLine, desk.state.botId]);
 
   useEffect(() => {
-    const previous = phaseWas.current;
+    const previous: string = phaseWas.current;
+    const next: string = desk.state.phase;
     phaseWas.current = desk.state.phase;
     if (desk.state.botId !== POPP_BOT_ID) return;
-    const landing = landingClip(previous, desk.state.phase);
+    // A wake or transfer job has just verified when the call lands in "calling" from that job's phase.
+    const jobJustVerified = (previous === "waking" || previous === "transferring") && next === "calling";
+    const landing = landingClip(statusOfPhase(previous), statusOfPhase(next), jobJustVerified);
     if (!landing) return;
     setReaction({ clips: [landing], index: 0, fly: false });
     bridge.deskLog(`reaction ${landing}`);
@@ -400,7 +440,7 @@ export function SecretaryOverlay({
       data-phase={desk.state.phase}
       data-emote={face}
       data-doze={asleep ? "asleep" : "awake"}
-      data-avatar={desk.state.botId}
+      data-avatar={view.avatarBotId}
       data-roam={settings.roamAvatar && !settings.roamPinned && !saver ? "on" : "off"}
       data-sleep={desk.state.botId === POPP_BOT_ID && demo !== "other" && (desk.muted || demo === "mute") ? "side" : "off"}
       onPointerDown={() => {
@@ -480,7 +520,36 @@ export function SecretaryOverlay({
           </button>
         </div>
       </header>
-      {desk.note ? <p className="popbot-error-pill" data-testid="transfer-error">{desk.note}</p> : null}
+      {notices.length ? (
+        <div
+          className="popbot-toasts"
+          data-testid="desk-notices"
+          style={{
+            position: "absolute",
+            top: 56,
+            left: 0,
+            right: 0,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 6,
+            pointerEvents: "none",
+            zIndex: 20,
+          }}
+        >
+          {notices.map((notice) => (
+            <p
+              key={notice.id}
+              className={`popbot-toast${notice.tone === "error" ? " popbot-error-pill" : ""}`}
+              data-tone={notice.tone}
+              data-testid={notice.tone === "error" ? "transfer-error" : "desk-notice"}
+              role={notice.tone === "error" ? "alert" : "status"}
+            >
+              {notice.text}
+            </p>
+          ))}
+        </div>
+      ) : null}
       <section className="popbot-stage" onClick={closeMenus}>
         {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
           <div
@@ -517,11 +586,16 @@ export function SecretaryOverlay({
             />
           </div>
         ) : (
-          <div className="popbot-gif-stage" data-frame="none" data-testid="avatar-other" data-bot={demo === "other" ? "homer" : desk.state.botId}>
+          <div className="popbot-gif-stage" data-frame="none" data-testid="avatar-other" data-bot={demo === "other" ? "homer" : view.avatarBotId}>
             <img className={`secretary-portrait${popping ? " is-pop" : ""}`} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
           </div>
         )}
-        <StatusPill id={presence.id} label={presence.label} />
+        <StatusPill id={view.badge.id} label={view.badge.label} />
+        {view.caption ? (
+          <p className="popbot-caption" data-testid="transfer-caption" aria-live="polite">
+            {view.caption}
+          </p>
+        ) : null}
       </section>
       {menuOpen || contextAt || emotesOpen || aboutOpen
         ? createPortal(
@@ -617,7 +691,7 @@ export function SecretaryOverlay({
                   <Emblem className="popp-portrait-about" />
                   <p className="popbot-kicker">About</p>
                   <h2>{APP_VISIBLE_NAME}</h2>
-                  <p>Version {version || "2.4.3"}</p>
+                  <p>Version {version || "2.5.0"}</p>
                   <p className="popbot-note">{APP_VISIBLE_NAME} listens and drives voice calls in the Grok Bot app. This window does not speak.</p>
                   <button type="button" className="popbot-action" onClick={() => setAboutOpen(false)}>
                     Close

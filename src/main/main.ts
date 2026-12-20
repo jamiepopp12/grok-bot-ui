@@ -35,6 +35,7 @@ import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelea
 import { APP_VISIBLE_NAME, secretaryChrome } from "../secretary/chrome";
 import { migrateSilenceDefault } from "../secretary/silence";
 import { createHostPort, UiaHost } from "./uia-host";
+import { buildSecretaryPollResult, raiseGrokVolumeViaHost, toggleGrokMuteViaHost } from "./secretary-poll";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
 import { startScanHost, stopScanHost } from "./scan-host";
 
@@ -1277,10 +1278,14 @@ ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
     return { ok: invoked.ok, method: invoked.method };
   });
   ipcMain.handle("grok:mute", async (_event, on: boolean) => {
-    const ran = await runUia("invoke", on ? "mute" : "unmute");
-    const invoked = invokeResult(ran.out);
-    log(`uia mute on=${Boolean(on)} ok=${invoked.ok} method=${invoked.method}`);
-    return { ok: invoked.ok, method: invoked.method };
+    const fallback = async () => {
+      const ran = await runUia("invoke", on ? "mute" : "unmute");
+      const invoked = invokeResult(ran.out);
+      return { ok: invoked.ok, method: invoked.method };
+    };
+    const result = await toggleGrokMuteViaHost(uiaHost, Boolean(on), fallback, log);
+    log(`uia mute on=${Boolean(on)} ok=${result.ok} method=${result.method}`);
+    return { ok: result.ok, method: result.method };
   });
   ipcMain.handle("grok:deliver", async (_event, payload: { url?: string; text?: string }) => {
     const target = summonTarget(String(payload?.url ?? ""));
@@ -1426,32 +1431,14 @@ ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
     try {
       const snap = await uiaHost.request({ cmd: "snapshot" });
       const audio = await uiaHost.request({ cmd: "audio" });
-      const hangup = (snap.hangupName ?? "").trim().toLowerCase() === "hang up";
-      if (hangup && !grokVolumeRaised) {
+      const result = buildSecretaryPollResult(snap, audio);
+      if (result.hangup && !grokVolumeRaised) {
         grokVolumeRaised = true;
-        try {
-          const volume = await uiaHost.request({ cmd: "volume" });
-          log(`grok volume before=${volume.before ?? "?"} after=${volume.after ?? "?"}`);
-        } catch (error) {
-          grokVolumeRaised = false;
-          log(`grok volume ${messageOf(error)}`);
-        }
+        const volume = await raiseGrokVolumeViaHost(uiaHost, log);
+        if (!volume.ok) grokVolumeRaised = false;
       }
-      if (!hangup) grokVolumeRaised = false;
-      return {
-        ok: snap.ok || audio.ok,
-        startName: snap.startName ?? "",
-        hangupName: snap.hangupName ?? "",
-        endChat: snap.endChat === true,
-        connecting: snap.connecting === true,
-        windows: snap.windows ?? 0,
-        signals: snap.signals ?? [],
-        candidates: snap.candidates ?? [],
-        titles: snap.titles ?? [],
-        note: snap.note ?? "",
-        renderPeak: audio.renderPeak ?? 0,
-        sessions: (audio.sessions ?? []).map((session) => ({ name: session.name, peak: session.peak, pid: session.pid })),
-      };
+      if (!result.hangup) grokVolumeRaised = false;
+      return result;
     } catch (error) {
       log(`secretary poll ${messageOf(error)}`);
       return { ok: false, startName: "", hangupName: "", connecting: false, windows: 0, signals: [], candidates: [], renderPeak: 0, sessions: [] };
