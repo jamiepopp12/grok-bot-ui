@@ -26,8 +26,8 @@ describe("2.0.0 in-place upgrade", () => {
     expect(main).toContain('app.setAppUserModelId("com.jamiepopp.grokui")');
     expect(main).toContain('path.join(app.getPath("appData"), "Grok UI")');
     expect(secrets).toContain('xai: "GrokUI/xai"');
-    expect(workflow).toContain("name: GrokBotUI-Setup-2.4.3");
-    expect(workflow).toContain("path: release/GrokBotUI-Setup-2.4.3.exe");
+    expect(workflow).toContain("name: GrokBotUI-Setup-2.5.0");
+    expect(workflow).toContain("path: release/GrokBotUI-Setup-2.5.0.exe");
     expect(main).toContain("system-context-menu");
     expect(main).toContain('setAlwaysOnTop(true, "screen-saver")');
     expect(main).not.toContain("setAlwaysOnTop(Boolean(on))");

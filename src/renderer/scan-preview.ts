@@ -111,7 +111,7 @@ export function previewSnapshot(): ScanSnapshot {
     ),
   ];
   return {
-    engineVersion: "2.4.3",
+    engineVersion: "2.5.0",
     updatedAt: null,
     summaries: config.summaries,
     xaiSaved: saved.xai,
