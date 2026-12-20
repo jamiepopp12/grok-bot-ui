@@ -145,7 +145,7 @@ function Start-Transfer($id, $who) {
   $deadline = (Get-Date).AddSeconds(25)
   while ((Get-Date) -lt $deadline -and -not $calling) {
     Send-Probe @{ id = 1; kind = "arm" }
-    $calling = Wait-After $script:deskLog "probe arm phase=calling" $mark 2
+    $calling = Wait-After $script:deskLog "probe arm status=live" $mark 2
   }
   if (-not $calling) { return $false }
   [System.IO.File]::WriteAllText((Join-Path $script:control "arm-reply"), "1")
@@ -247,9 +247,9 @@ try {
   $armDeadline = (Get-Date).AddSeconds(25)
   while ((Get-Date) -lt $armDeadline -and -not $calling) {
     Send-Probe @{ id = 1; kind = "arm" }
-    $calling = Wait-Line $deskLog "probe arm phase=calling" 2
+    $calling = Wait-Line $deskLog "probe arm status=live" 2
   }
-  Add-Check "call armed" ([bool]$calling) $(if ($calling) { $calling } else { "probe arm did not reach calling" })
+  Add-Check "call armed" ([bool]$calling) $(if ($calling) { $calling } else { "probe arm never reported status=live" })
   if (-not $calling) { throw "probe did not arm a call" }
 
   $notepad = Start-Process notepad -PassThru
@@ -291,6 +291,7 @@ try {
   $phraseAt = (Get-Date).ToUniversalTime()
   [System.IO.File]::WriteAllText((Join-Path $control "arm-reply"), "1")
   Send-Probe @{ id = 2; kind = "partial"; text = "transfer to Homer" }
+  $phraseSeq = $script:probeSeq
 
   $quietFocus = @()
   $quietAbove = @()
@@ -340,11 +341,11 @@ try {
   $startLine = Wait-Line $mockLog " START" 5
   $reply = Read-Lines $mockLog | Where-Object { $_ -match " REPLY$" } | Select-Object -First 1
   $blocked = Read-Lines $mockLog | Where-Object { $_ -match "REPLY_BLOCKED" } | Select-Object -First 1
-  $uiLine = Read-Lines $deskLog | Where-Object { $_ -match "transfer ui" } | Select-Object -First 1
+  $uiLine = Read-Lines $deskLog | Where-Object { $_ -match "transfer commit " } | Select-Object -First 1
   $uiAt = Stamp $uiLine
   $hangupAt = Stamp $hangupLine
   $startAt = Stamp $startLine
-  $partials = @(Read-Lines $deskLog | Where-Object { $_ -match "partial-live" })
+  $partials = @(Read-Lines $deskLog | Where-Object { $_ -match "probe file (\d+)\.json\s*$" -and [int]$Matches[1] -gt $phraseSeq })
   $partialsAfter = @()
   if ($hangupAt) {
     $partialsAfter = @($partials | Where-Object {
@@ -356,7 +357,7 @@ try {
   $fightOk = $fightAbove.Count -gt 0 -and (@($fightAbove | Where-Object { $_ }).Count -eq $fightAbove.Count)
   $fightStole = @($fightFocus | Where-Object { $_ -eq "GrokBotUI" }).Count
 
-  Add-Check "popp reacted" ([bool]$uiAt) $(if ($uiLine) { $uiLine } else { "no transfer ui log" })
+  Add-Check "popp reacted" ([bool]$uiAt) $(if ($uiLine) { $uiLine } else { "no transfer commit log" })
   Add-Check "hang-up clicked" ([bool]$hangupAt) $(if ($hangupLine) { $hangupLine } else { "mock never logged HANGUP" })
   Add-Check "hang-up before grok reply" ([bool]($uiAt -and $hangupAt -and $blocked -and -not $reply)) ("ui=$uiAt hangup=$hangupAt blocked=$(-not -not $blocked) reply=$(-not -not $reply)")
   Add-Check "ui before hang-up" ([bool]($uiAt -and $hangupAt -and $uiAt -le $hangupAt.AddMilliseconds(50))) "ui=$uiAt hangup=$hangupAt"
@@ -369,9 +370,9 @@ try {
   $emote = @(Read-Lines $deskLog | Where-Object { $_ -match "emote (listening|talking|thinking)" })
   Add-Check "avatar swaps to Homer" ($avatar.Count -ge 1) $(if ($avatar[0]) { $avatar[0] } else { "no avatar homer log" })
   Add-Check "emote follows the call" ($emote.Count -ge 1) $(if ($emote[0]) { $emote[0] } else { "no call emote log" })
-  $livePoll = @(Read-Lines $deskLog | Where-Object { $_ -match "poll windows=\d+ call=live" -and $_ -match "End call|Hang up|Mute|Voice chat in progress" })
+  $livePoll = @(Read-Lines $deskLog | Where-Object { $_ -match "poll windows=\d+ status=live" -and $_ -match "hangup=(End call|Hang up)" })
   Add-Check "live signal from the 1.10.1 popup" ($livePoll.Count -ge 1) $(if ($livePoll[0]) { $livePoll[0] } else { "no live poll" })
-  $callLive = Read-Lines $deskLog | Where-Object { $_ -match "call \S+->live reason=" } | Select-Object -First 1
+  $callLive = Read-Lines $deskLog | Where-Object { $_ -match "call \S+->live seq=" } | Select-Object -First 1
   $callAt = Stamp $callLive
   $statusLive = $null
   if ($callAt) {
@@ -435,7 +436,7 @@ try {
   $settled = $null
   $settledDeadline = (Get-Date).AddSeconds(8)
   while ((Get-Date) -lt $settledDeadline -and -not $settled) {
-    $settled = @(Read-Lines $deskLog) | Select-Object -Skip $afterAvatar | Where-Object { $_ -match "secretary select-sidebar" } | Select-Object -First 1
+    $settled = @(Read-Lines $deskLog) | Select-Object -Skip $backMark | Where-Object { $_ -match "transfer verified popp-bot" } | Select-Object -First 1
     if (-not $settled) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "Popp transfer finished before the title change" ([bool]$settled) $(if ($settled) { $settled } else { "drive still running" })
@@ -494,7 +495,7 @@ try {
     if (-not $liveAfter -or -not $hangupSeen) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "live only after Hang up returns" ([bool]($liveAfter -and $hangupSeen)) $(if ($liveAfter -and $hangupSeen) { "$liveAfter | $hangupSeen" } else { "call did not become live after the modal live=$liveAfter hangup=$hangupSeen" })
-  $phaseLog = @(Read-Lines $deskLog | Where-Object { $_ -match "phase \w+->\w+ reason=" })
+  $phaseLog = @(Read-Lines $deskLog | Where-Object { $_ -match "phase \w+->\w+" })
   Add-Check "phase changes are logged" ($phaseLog.Count -ge 1) $(if ($phaseLog[0]) { $phaseLog[0] } else { "no phase log" })
 
   # ===== 2.5.0 scenarios (fresh stand-in per scenario; mock.log of the main flow is kept first) =====
