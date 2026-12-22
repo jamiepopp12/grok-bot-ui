@@ -18,6 +18,7 @@ public static class CoverWatch {
   const uint SwpFlags = 19; // SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
   static readonly List<IntPtr> handles = new List<IntPtr>();
   static readonly List<uint> pids = new List<uint>();
+  static readonly List<bool> icons = new List<bool>();
   static readonly Stopwatch clock = Stopwatch.StartNew();
   static readonly IntPtr HwndTopmost = new IntPtr(-1);
   static readonly EnumProc collect = Collect;
@@ -25,11 +26,11 @@ public static class CoverWatch {
   static long refreshedAt = -1000000;
   static bool Collect(IntPtr hwnd, IntPtr lparam) {
     if (!IsWindowVisible(hwnd)) return true;
-    if (IsIconic(hwnd)) return true;
     uint pid = 0;
     GetWindowThreadProcessId(hwnd, ref pid);
     handles.Add(hwnd);
     pids.Add(pid);
+    icons.Add(IsIconic(hwnd));
     return handles.Count < 80;
   }
   // One process snapshot fills the whole pid -> name map. Failed lookups are never cached.
@@ -59,6 +60,7 @@ public static class CoverWatch {
     if (fgPid != 0) fgName = NameOf(fgPid);
     handles.Clear();
     pids.Clear();
+    icons.Clear();
     EnumWindows(collect, IntPtr.Zero);
     int grok = -1;
     for (int i = 0; i < handles.Count && grok < 0; i++) {
@@ -67,9 +69,9 @@ public static class CoverWatch {
       if (NameOf(pid) == "Grok Bot") grok = i;
     }
     if (grok >= 0 && poppPid != 0) {
-      // Every visible Popp window below Grok, bottom first so their relative order is kept (not only the first one found).
+      // Every visible, non-minimized Popp window below the first Grok window (a minimized Grok counts too: the sampler lists it), bottom first so their order is kept.
       for (int j = handles.Count - 1; j > grok; j--) {
-        if (pids[j] == poppPid) SetWindowPos(handles[j], HwndTopmost, 0, 0, 0, 0, SwpFlags);
+        if (pids[j] == poppPid && !icons[j]) SetWindowPos(handles[j], HwndTopmost, 0, 0, 0, 0, SwpFlags);
       }
     }
     return fgName;

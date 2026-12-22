@@ -738,6 +738,7 @@ try {
   # 2. --modal-first-click-ignored
   Invoke-Scenario "2.5.0 modal first click ignored" {
     if (-not (Start-Mock @("--modal-first-click-ignored"))) { Add-Check "2.5.0 first-click stand-in" $false "mock never READY"; return }
+    $deskMark = @(Read-Lines $deskLog).Count
     # 2.5.0: the modal is handled only inside a transfer, so arm it for the next sidebar click and transfer.
     [System.IO.File]::WriteAllText((Join-Path $control "end-chat-on-open"), "1")
     if (-not (Start-Transfer 102 "Marge")) { Add-Check "2.5.0 first-click call armed" $false "probe arm did not reach calling"; return }
@@ -748,6 +749,8 @@ try {
     Shot "12-250-modal-ignored.png"
     Add-Check "modal first click ignored then retried" ([bool]($modal -and $ign -and $end) -and (Delta $ign $end) -ge 0) "modal=$modal ignored=$ign end=$end"
     Add-Check "new call started after the retried click" ([bool]($end -and $st) -and (Delta $end $st) -ge 0) "end=$end start=$st"
+    # Setup only: let Popp finish verifying this Marge transfer; the next scenario kills the stand-in, and a cut-off transfer leaves Popp on Homer or busy, so "transfer to Homer" never clicks the sidebar.
+    Wait-After $deskLog 'transfer verified marge|transfer error' $deskMark 12 | Out-Null
   }
 
   # 3. --modal-never-closes
