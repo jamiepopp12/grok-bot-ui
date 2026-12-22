@@ -7,6 +7,19 @@ using System.Windows.Forms;
 
 namespace MockGrok
 {
+    // C# 5 only (compiled with the .NET Framework 4.x csc.exe on CI): no $"..." strings, no ?., no nameof,
+    // no expression-bodied members, no out var.
+    //
+    // Log tokens written to <logPath> (one per line, "<UTC o-format stamp> <TOKEN>"):
+    //   READY, TITLE <chat title>, SIDEBAR <bot>, HANGUP, HANGUP_STUCK, HANGUP_REMOVED, HANGUP_VISIBLE,
+    //   START, MODAL, END_AND_CHAT (every click on End and chat), ENDCHAT, ENDCHAT_IGNORED, ENDCHAT_STUCK,
+    //   CANCEL, MUTE, UNMUTE, RETURN, REPLY_ARMED, REPLY, REPLY_BLOCKED, MINIMIZE, RESTORE, FORCE.
+    //
+    // Sidebar bots (real roster bots): Popp Bot, Homer, Marge, Comic Book Guy. Clicking one logs
+    // "SIDEBAR <bot>" and then retitles the chat ("TITLE <bot - role>"). The selected bot is tracked in ActiveBot.
+    //
+    // Chained transfers: Hang up -> sidebar -> Start voice chat -> Hang up can repeat any number of times.
+    //
     // Test flags (all optional, after the two positional args <logPath> <controlDir>):
     //   --start-delay <ms>            delay before Hang up appears after Start voice chat is clicked
     //   --hangup-lag <ms>             delay before Hang up is removed after it is clicked
@@ -98,7 +111,7 @@ namespace MockGrok
         readonly Label progress;
         readonly Label speaking;
         readonly Form popup;
-        bool hungUp;
+        bool hungUp; // sticky on purpose: a reply armed before a Hang up stays blocked even after a new call starts
         bool replyDone;
         DateTime replyAt;
         int tick;
@@ -107,6 +120,10 @@ namespace MockGrok
         bool hangupPending;
         int endChatClicks;
         bool modalOnOpen;
+        string activeBot = "";
+
+        // Short name of the bot last picked in the sidebar ("" until the first sidebar click).
+        public string ActiveBot { get { return activeBot; } }
 
         public StandIn(string logPath, string controlDir) : this(logPath, controlDir, new StandInOptions())
         {
@@ -134,26 +151,11 @@ namespace MockGrok
             back.Bounds = new System.Drawing.Rectangle(24, 64, 260, 40);
             back.Click += delegate { ShowPopup(); };
 
-            homer = new Button();
-            homer.Text = "Homer - Designer";
-            homer.AccessibleName = "Homer - Designer";
-            homer.Bounds = new System.Drawing.Rectangle(24, 120, 220, 48);
-            marge = new Button();
-            marge.Text = "Marge - Homemaker";
-            marge.AccessibleName = "Marge - Homemaker";
-            marge.Bounds = new System.Drawing.Rectangle(260, 120, 220, 48);
-            comic = new Button();
-            comic.Text = "Comic Book Guy - Collector";
-            comic.AccessibleName = "Comic Book Guy - Collector";
-            comic.Bounds = new System.Drawing.Rectangle(24, 300, 220, 48);
-            homer.Click += delegate { OpenChat("Homer - Designer"); };
-            marge.Click += delegate { OpenChat("Marge - Homemaker"); };
-            comic.Click += delegate { OpenChat("Comic Book Guy - Collector"); };
-            popp = new Button();
-            popp.Text = "Popp Bot";
-            popp.AccessibleName = "Popp Bot";
-            popp.Bounds = new System.Drawing.Rectangle(260, 300, 220, 48);
-            popp.Click += delegate { OpenChat("Popp Bot"); };
+            // Sidebar: real roster bots (ids homer, marge, comic-book-guy, popp-bot in bots/wake-map.json).
+            homer = MakeBotButton("Homer - Designer", "Homer", 24, 120);
+            marge = MakeBotButton("Marge - Homemaker", "Marge", 260, 120);
+            comic = MakeBotButton("Comic Book Guy - Collector", "Comic Book Guy", 24, 300);
+            popp = MakeBotButton("Popp Bot", "Popp Bot", 260, 300);
 
             start = new Button();
             start.Text = "Start voice chat";
@@ -227,6 +229,16 @@ namespace MockGrok
             };
         }
 
+        Button MakeBotButton(string label, string shortName, int x, int y)
+        {
+            Button b = new Button();
+            b.Text = label;
+            b.AccessibleName = label;
+            b.Bounds = new System.Drawing.Rectangle(x, y, 220, 48);
+            b.Click += delegate { OpenChat(label, shortName); };
+            return b;
+        }
+
         void RunAfter(int ms, Action action)
         {
             if (ms <= 0)
@@ -253,11 +265,14 @@ namespace MockGrok
             Log("TITLE " + bot);
         }
 
-        // Sidebar click. With control file "end-chat-on-open" armed, the next opened chat shows the
+        // Sidebar click. Logs "SIDEBAR <bot>", records the active bot, then retitles the chat.
+        // With control file "end-chat-on-open" armed, the next opened chat shows the
         // Cancel / End and chat modal once, so the modal appears inside a transfer as in Grok Bot.
-        void OpenChat(string bot)
+        void OpenChat(string title, string shortName)
         {
-            NameChat(bot);
+            activeBot = shortName;
+            Log("SIDEBAR " + shortName);
+            NameChat(title);
             if (!modalOnOpen) return;
             modalOnOpen = false;
             ShowEndChat();
@@ -347,6 +362,7 @@ namespace MockGrok
 
         void OnEndChat()
         {
+            Log("END_AND_CHAT");
             endChatClicks += 1;
             if (opts.ModalNeverCloses)
             {

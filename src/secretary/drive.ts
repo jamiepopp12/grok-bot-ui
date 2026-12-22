@@ -42,6 +42,17 @@ export interface DriveReport {
 
 const ALLOWED = new Set(["focus", "select-sidebar", "start-voice-chat", "hang-up", "set-avatar"]);
 
+/**
+ * waitFor sleeps this long between snapshots (was 200 ms).
+ * Tries are derived from the old time ceilings so a shorter step never shortens the ceiling.
+ */
+const WAIT_STEP_MS = 75;
+const triesFor = (ceilingMs: number): number => Math.ceil(ceilingMs / WAIT_STEP_MS);
+/** Old default: 8 tries x 200 ms = 1600 ms. Now 22 x 75 ms = 1650 ms. */
+const DEFAULT_WAIT_TRIES = triesFor(1600);
+/** Old hang-up wait: 15 tries x 200 ms = 3000 ms. Now 40 x 75 ms = 3000 ms. */
+const CALL_ENDED_WAIT_TRIES = triesFor(3000);
+
 /** "Return to the voice chat" (or that phrase plus a bot name). Uses the shared call-signals matcher. */
 function isReturnToCall(name: string): boolean {
   return acceptedCallControl({ controlType: "Hyperlink", name }) === "return";
@@ -73,11 +84,15 @@ export function parseActions(value: unknown): SecretaryAction[] {
   return actions;
 }
 
-async function waitFor(port: UiaPort, ready: (snap: UiaSnapshot) => boolean, tries = 8): Promise<UiaSnapshot | null> {
+async function waitFor(
+  port: UiaPort,
+  ready: (snap: UiaSnapshot) => boolean,
+  tries = DEFAULT_WAIT_TRIES,
+): Promise<UiaSnapshot | null> {
   for (let attempt = 0; attempt < tries; attempt += 1) {
     const snap = await port.snapshot();
     if (ready(snap)) return snap;
-    await port.wait(200);
+    await port.wait(WAIT_STEP_MS);
   }
   return null;
 }
@@ -177,7 +192,7 @@ export async function driveCall(
         if (!isHangupButton(hit.name ?? "")) return { ok: false, clicks, error: "hang-up-failed" };
         clicks.push("hang-up");
         if (race) Object.assign(race, markTransferStep(race, "hang-up", now()));
-        const ended = await waitFor(port, callControlsGone, 15);
+        const ended = await waitFor(port, callControlsGone, CALL_ENDED_WAIT_TRIES);
         if (!ended) return { ok: false, clicks, error: "call-still-live" };
         continue;
       }

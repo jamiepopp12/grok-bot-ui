@@ -296,7 +296,11 @@ export function useSecretary(settings: Settings): {
         const result = await bridge.summonBot(url, bot?.name ?? "");
         return { ok: result.ok, reason: result.message };
       },
-      clickSidebarBot: (name) => drive([{ type: "select-sidebar", queries: [name] }]),
+      clickSidebarBot: async (name) => {
+        const result = await drive([{ type: "select-sidebar", queries: [name] }]);
+        if (result.ok) bridge.deskLog(`sidebar:${name}`);
+        return result;
+      },
       clickEndAndChat: () => drive([{ type: "start-voice-chat" }]),
       clickStartVoiceChat: () => drive([{ type: "start-voice-chat" }]),
       clickMuteToggle: async () => {
@@ -337,8 +341,9 @@ export function useSecretary(settings: Settings): {
     if (kind === "wake") setResting(false);
     const currentBotId = statusRef.current === "idle" ? null : avatarRef.current.confirmedBotId;
     pendingRef.current += 1;
+    const startedAt = Date.now();
     const outcome: TransferOutcome = await runner
-      .startCall({ botId: bot.id, name: bot.name, chatUrl: deepLinkUrl(bot) }, currentBotId)
+      .startCall({ botId: bot.id, name: bot.name, chatUrl: deepLinkUrl(bot) }, currentBotId, { kind, startedAt })
       .catch(
         (error): TransferOutcome => ({
           ok: false,

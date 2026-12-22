@@ -46,7 +46,7 @@ export type TransferFailReason =
   | "error";
 
 export type TransferOutcome =
-  | { ok: true; botId: string; noop?: boolean; state?: GrokUiState }
+  | { ok: true; botId: string; noop?: boolean; state?: GrokUiState; latencyMs?: number }
   | { ok: false; botId: string; reason: TransferFailReason; stage: TransferStage; detail?: string };
 
 export interface TransferJobView {
@@ -55,6 +55,17 @@ export interface TransferJobView {
   name: string;
   stage: TransferStage;
   startedAt: number;
+}
+
+/**
+ * Optional timing metadata for startCall.
+ * kind: which latency line to log ("wake" or "transfer"). Default "transfer".
+ * startedAt: epoch ms (same clock as port.now()) when the wake phrase / transfer commit began.
+ * Default: port.now() at startCall entry.
+ */
+export interface StartCallMeta {
+  kind?: "wake" | "transfer";
+  startedAt?: number;
 }
 
 export interface TransferRunnerOptions {
@@ -66,21 +77,25 @@ export interface TransferRunnerOptions {
 }
 
 export interface TransferRunner {
-  startCall(target: TransferTarget, currentBotId: string | null): Promise<TransferOutcome>;
+  startCall(target: TransferTarget, currentBotId: string | null, meta?: StartCallMeta): Promise<TransferOutcome>;
   hangup(): Promise<{ ok: boolean; reason?: string }>;
   setMute(wanted: "on" | "off"): Promise<{ ok: boolean; toggled: boolean; mute: GrokMuteState; reason?: string }>;
   getJob(): TransferJobView | null;
   cancel(): void;
 }
 
-const DEFAULT_POLL_MS = 200;
+/** Faster detection of !hangup, modal, start and hangup transitions. */
+const DEFAULT_POLL_MS = 75;
 const DEFAULT_END_TIMEOUT_MS = 6000;
-const DEFAULT_MODAL_TIMEOUT_MS = 5000;
+/** Long enough for a swallowed first "End and chat" click to be retried (click 2 fires ~500 ms later). */
+const DEFAULT_MODAL_TIMEOUT_MS = 9000;
 const DEFAULT_START_TIMEOUT_MS = 6000;
 const DEFAULT_VERIFY_TIMEOUT_MS = 10000;
 const MUTE_VERIFY_MS = 3000;
 /** Max End and chat clicks while the modal stays open. */
 const MODAL_MAX_CLICKS = 3;
+/** Minimum gap between End and chat clicks (never below one poll). */
+const MODAL_RETRY_GAP_MS = 500;
 
 type StopReason = "cancelled" | "superseded";
 
@@ -141,6 +156,11 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
   let nextJobId = 0;
   let current: TransferJobView | null = null;
   let tail: Promise<unknown> = Promise.resolve();
+  /**
+   * True once a Hang up click succeeded and no live call has been observed since.
+   * A superseding job must then read the UI before clicking Hang up again.
+   */
+  let hangupAlreadyClicked = false;
 
   const log = (line: string): void => {
     try {
@@ -175,7 +195,10 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     return run;
   }
 
-  /** Snapshot until ready() is true. Returns null on timeout. Always checks at least once. */
+  /**
+   * Snapshot until ready() is true. Returns null on timeout.
+   * Always checks once BEFORE the first sleep, so a condition that is already true costs no wait.
+   */
   async function poll(
     token: number | null,
     timeoutMs: number,
@@ -192,32 +215,66 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     }
   }
 
+  /** End-before-start gate: the old Hang up must be observed gone before anything else is opened. */
+  async function verifyHangupGone(token: number): Promise<void> {
+    const gone = await poll(token, endTimeoutMs, (snap) => !snap.hangup);
+    if (!gone) throw new Fail("end-failed", "hang up still present");
+  }
+
   async function runTransfer(
     token: number,
     job: TransferJobView,
     target: TransferTarget,
     currentBotId: string | null,
+    kind: "wake" | "transfer",
+    startedAt: number,
   ): Promise<TransferOutcome> {
     guard(token);
     job.stage = "ending-old-call";
-    const first = await readSnapshot();
-    guard(token);
-
-    if (first.hangup && currentBotId === target.botId) {
-      log(`transfer noop already live on ${target.botId}`);
-      return { ok: true, noop: true, botId: target.botId };
-    }
 
     // Step 1: end the old call. On failure click nothing else.
-    if (first.hangup) {
+    // The old call must be verified gone (!snap.hangup) before anything else is opened or started.
+    let endedOld = false;
+    let hangupAbsentSeen = false;
+    if (currentBotId !== null && currentBotId !== target.botId && !hangupAlreadyClicked) {
+      // We know a different bot is live: click Hang up immediately, no pre-hangup snapshot.
+      // Only when the port reports hang-up-absent do we fall back to reading the UI.
       const hit = await port.clickHangup();
+      if (hit.ok) hangupAlreadyClicked = true;
       guard(token);
-      if (!hit.ok) throw new Fail("end-failed", hit.reason);
-      const gone = await poll(token, endTimeoutMs, (snap) => !snap.hangup);
-      if (!gone) throw new Fail("end-failed", "hang up still present");
+      if (hit.ok) {
+        await verifyHangupGone(token);
+        endedOld = true;
+      } else if (hit.reason === "hang-up-absent") {
+        log("transfer hang-up-absent on immediate click; snapshot fallback");
+      } else {
+        throw new Fail("end-failed", hit.reason);
+      }
+    }
+
+    if (!endedOld) {
+      const first = await readSnapshot();
+      guard(token);
+      if (first.hangup) hangupAlreadyClicked = false;
+
+      if (first.hangup && currentBotId === target.botId) {
+        log(`transfer noop already live on ${target.botId}`);
+        return { ok: true, noop: true, botId: target.botId };
+      }
+
+      if (first.hangup) {
+        const hit = await port.clickHangup();
+        if (hit.ok) hangupAlreadyClicked = true;
+        guard(token);
+        if (!hit.ok) throw new Fail("end-failed", hit.reason);
+        await verifyHangupGone(token);
+      } else {
+        // A previous job already clicked Hang up (or no call): do not click again.
+        hangupAbsentSeen = true;
+      }
     }
     // Hang up is not mounted now (either it never was, or we just watched it go).
-    let hangupAbsentSeen = true;
+    hangupAbsentSeen = true;
 
     // Step 2: open the target. Deep link whenever there is one. Any summon "started" claim is ignored.
     // When the deep link cannot open (for example grokbot:// is not registered), fall back to the
@@ -234,11 +291,11 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     if (!opened.ok) throw new Fail("open-failed", opened.reason);
 
     // Step 3: End and chat modal, if one shows up.
-    // If a click is swallowed and the modal is still open, click again (up to
-    // MODAL_MAX_CLICKS), spaced so all attempts fit inside modalTimeoutMs.
+    // If the first click is silently ignored and the modal is still open, click again ~500 ms later
+    // (up to MODAL_MAX_CLICKS), all inside modalTimeoutMs (default 9 s).
     job.stage = "resolving-modal";
     const modalDeadline = port.now() + modalTimeoutMs;
-    const retryGapMs = Math.max(pollMs, Math.floor(modalTimeoutMs / MODAL_MAX_CLICKS));
+    const retryGapMs = Math.max(pollMs, MODAL_RETRY_GAP_MS);
     let modalSeen = false;
     let clicks = 0;
     let lastClickAt = 0;
@@ -246,6 +303,9 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       guard(token);
       const snap = await readSnapshot();
       guard(token);
+      // A click already spent real time (and the UI needs a fresh read to show its effect),
+      // so the pass that clicked goes straight to the next snapshot instead of sleeping first.
+      let clickedThisPass = false;
       if (snap.endChatModal) {
         modalSeen = true;
         // No new click once the modal window is spent (a legacy click can take up to 4 s).
@@ -255,6 +315,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         if (due) {
           clicks += 1;
           lastClickAt = port.now();
+          clickedThisPass = true;
           if (clicks > 1) log(`end-and-chat retry ${clicks}/${MODAL_MAX_CLICKS}`);
           const hit = await port.clickEndAndChat();
           guard(token);
@@ -278,7 +339,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         if (modalSeen) throw new Fail("modal-stuck", "modal did not resolve");
         break; // No modal ever appeared. Step 4 has its own timeout.
       }
-      await port.sleep(pollMs);
+      if (!clickedThisPass) await port.sleep(pollMs);
     }
 
     // Step 4: Start voice chat (or already live after End and chat).
@@ -289,10 +350,14 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       const hit = await port.clickStartVoiceChat();
       guard(token);
       if (!hit.ok) throw new Fail("start-not-available", hit.reason);
+    } else {
+      hangupAlreadyClicked = false;
     }
     const startSeq = ready.seq;
 
     // Step 5: verify a real Hang up. Never assume live.
+    // poll() reads a snapshot immediately (no sleep before the first check), so the verify
+    // starts the moment the Start click returns.
     job.stage = "verifying";
     const live = await poll(
       token,
@@ -300,6 +365,11 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       (snap) => snap.hangup && (hangupAbsentSeen || snap.seq > startSeq),
     );
     if (!live) throw new Fail("no-hangup", "Hang up never appeared");
+    hangupAlreadyClicked = false;
+
+    // Latency: from wake/transfer start until Hang up was observed visible on the target call.
+    const latencyMs = Math.max(0, Math.round(port.now() - startedAt));
+    log(`latency ${kind}->hangup ms=${latencyMs}`);
 
     // Best effort. Never fails the transfer.
     void Promise.resolve()
@@ -308,22 +378,26 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       .catch(() => log("boost-volume failed"));
 
     log(`transfer verified ${target.botId}`);
-    return { ok: true, botId: target.botId, state: live };
+    return { ok: true, botId: target.botId, state: live, latencyMs };
   }
 
-  function startCall(target: TransferTarget, currentBotId: string | null): Promise<TransferOutcome> {
+  function startCall(target: TransferTarget, currentBotId: string | null, meta?: StartCallMeta): Promise<TransferOutcome> {
     const token = bump("superseded");
+    const enteredAt = port.now();
+    const kind: "wake" | "transfer" = meta?.kind === "wake" ? "wake" : "transfer";
+    const startedAt =
+      typeof meta?.startedAt === "number" && Number.isFinite(meta.startedAt) ? meta.startedAt : enteredAt;
     const job: TransferJobView = {
       id: (nextJobId += 1),
       botId: target.botId,
       name: target.name,
       stage: "queued",
-      startedAt: port.now(),
+      startedAt: enteredAt,
     };
     current = job;
     return enqueue(async (): Promise<TransferOutcome> => {
       try {
-        return await runTransfer(token, job, target, currentBotId);
+        return await runTransfer(token, job, target, currentBotId, kind, startedAt);
       } catch (err) {
         const base = { ok: false as const, botId: target.botId, stage: job.stage };
         if (err instanceof Stop) {
@@ -354,7 +428,9 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         if (!snap.hangup) {
           return snap.returnToCall ? { ok: false, reason: "call-not-visible" } : { ok: true, reason: "no-active-call" };
         }
+        hangupAlreadyClicked = false;
         const hit = await port.clickHangup();
+        if (hit.ok) hangupAlreadyClicked = true;
         guard(token);
         if (!hit.ok) return { ok: false, reason: hit.reason ?? "end-failed" };
         const gone = await poll(token, endTimeoutMs, (s) => !s.hangup);

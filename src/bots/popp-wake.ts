@@ -1,6 +1,5 @@
-import { levenshtein, speechWords } from "../core/fuzzy";
+import { speechWords } from "../core/fuzzy";
 
-/** The name has to start inside this many words. */
 /** The name can sit after a clipped onset. Five words dropped "Hello PopBot" in "roof, so that sucks. Hello PopBot." */
 export const NAME_WINDOW = 12;
 /** A name score at or above this wakes. */
@@ -10,10 +9,88 @@ export const NEAR_SCORE = 0.45;
 /** How long a near-miss stays relevant. */
 export const NEAR_MISS_MS = 12_000;
 
-const POP_WORDS = new Set(["pop", "popp", "pa", "hop", "top", "hot", "pup"]);
-const GREETINGS = new Set(["hello", "hey", "hi", "hiya"]);
-const MID_FILLER = new Set(["a", "the", "uh", "um"]);
-const BOT_WORDS = new Set(["bot", "bott", "but", "pot", "on", "flop", "flap", "bop", "boat", "bought"]);
+/*
+ * Explicit word sets. There is no edit-distance or metaphone wildcard any more:
+ * a word either appears in a set below or it cannot be part of the name.
+ */
+
+const GREETINGS = new Set(["hello", "hey", "hi", "hiya", "yo"]);
+/** Words that may sit in front of a weak pair and still count as "addressing" the bot. */
+const LEAD_WORDS = new Set([...GREETINGS, "ok", "okay", "oh", "you", "uh", "um", "hmm"]);
+/** Whisper puts these between "pop" and "bot" ("pop-a-bot"). */
+const MID_FILLER = new Set(["a", "uh", "um"]);
+
+/** "pop" and "popp" are the real name. */
+const POP_HEADS = new Set(["pop", "popp"]);
+/**
+ * First word of a two-word name. Pop spellings plus the Whisper mishears Jamie gets:
+ * poppa/pappa/papa (the "pa" onset), hop/top/hot (clipped p), pup/pub/bob/bop (vowel/stop swaps).
+ */
+const STRONG_HEADS = new Set([
+  "pop",
+  "popp",
+  "poppa",
+  "pappa",
+  "papa",
+  "pa",
+  "hop",
+  "top",
+  "hot",
+  "pup",
+  "pub",
+  "bob",
+  "bop",
+]);
+const BOT_TAILS = new Set(["bot", "bott"]);
+/** "flop"/"flap" are what Whisper made of "bot", but only after pop/popp. */
+const FLOP_TAILS = new Set(["flop", "flap"]);
+
+/**
+ * Pairs that are also ordinary English ("hot pot", "top spot", "pop on", "pop but").
+ * They wake only at the start of the line or after a greeting / "you", and not when a
+ * noun phrase follows.
+ */
+const WEAK_PAIRS = new Map<string, Set<string>>([
+  ["pop", new Set(["on", "but", "pot"])],
+  ["popp", new Set(["on", "but", "pot"])],
+  ["hot", new Set(["pot"])],
+  ["top", new Set(["spot"])],
+]);
+
+/** Next word after a weak pair that means it was ordinary English, not the name. */
+const TAIL_BLOCK = new Set([
+  "the", "a", "an", "my", "your", "his", "her", "our", "their", "this", "that", "these", "those", "some",
+  "to", "for", "in", "on", "at", "of", "with", "by", "from", "into", "over", "up", "off", "out",
+  "not", "is", "was", "place", "restaurant", "recipe", "dinner", "lunch",
+]);
+/** Extra nouns that follow "pop" in normal speech. Only used for "hello pop". */
+const GREET_POP_BLOCK = new Set([
+  "art", "star", "stars", "music", "corn", "culture", "song", "songs", "bottle", "quiz", "tart", "tarts", "rocks",
+]);
+
+/** Glued single tokens (Whisper dropped the space or hyphen). weak = needs the weak-pair position rule. */
+const GLUED = new Map<string, { score: number; weak: boolean }>([
+  ["popbot", { score: 1, weak: false }],
+  ["poppbot", { score: 1, weak: false }],
+  ["popbott", { score: 0.92, weak: false }],
+  ["poppbott", { score: 0.92, weak: false }],
+  ["popabot", { score: 0.9, weak: false }],
+  ["poppabot", { score: 0.9, weak: false }],
+  ["pappabot", { score: 0.9, weak: false }],
+  ["papabot", { score: 0.9, weak: false }],
+  ["hopbot", { score: 0.9, weak: false }],
+  ["topbot", { score: 0.9, weak: false }],
+  ["hotbot", { score: 0.9, weak: false }],
+  ["pupbot", { score: 0.9, weak: false }],
+  ["pubbot", { score: 0.9, weak: false }],
+  ["bobbot", { score: 0.9, weak: false }],
+  ["bopbot", { score: 0.9, weak: false }],
+  ["popflop", { score: 0.9, weak: false }],
+  ["popflap", { score: 0.9, weak: false }],
+  ["ohbot", { score: 0.86, weak: false }],
+  ["obot", { score: 0.86, weak: false }],
+  ["topspot", { score: 0.86, weak: true }],
+]);
 
 const HALLUCINATIONS = new Set([
   "you",
@@ -47,63 +124,30 @@ export interface WakeTune {
   variants?: string[];
 }
 
-function metaphone(word: string): string {
-  const raw = word.toLowerCase().replace(/[^a-z]/g, "");
-  if (!raw) return "";
-  const first = raw[0] ?? "";
-  const tail = raw
-    .slice(1)
-    .replace(/[aeiouy]/g, "")
-    .replace(/(.)\1+/g, "$1");
-  return (first + tail).replace(/(.)\1+/g, "$1").slice(0, 4);
+interface Hit {
+  score: number;
+  end: number;
 }
 
-function popLike(word: string): number {
-  if (word === "pop" || word === "popp") return 1;
-  if (POP_WORDS.has(word)) return 0.9;
-  if (word.length < 2 || word.length > 4) return 0;
-  if (levenshtein(word, "pop") <= 1) return 0.86;
-  if (metaphone(word) === metaphone("pop")) return 0.84;
-  return 0;
+function better(best: Hit, score: number, end: number): Hit {
+  if (score > best.score || (score === best.score && end > best.end)) return { score, end };
+  return best;
 }
 
-function botLike(word: string, head: string): number {
-  // "on" and "flop" are what Whisper made of "bot" after "pop", not after "hop" or "top".
-  if (word === "on" || word === "flop" || word === "flap") {
-    return head === "pop" || head === "popp" ? 0.9 : 0;
+/** Every word before `start` is a greeting / vocative / "you" / filler, and there are at most three. */
+function leadOnly(words: string[], start: number): boolean {
+  if (start > 3) return false;
+  for (let k = 0; k < start; k++) {
+    if (!LEAD_WORDS.has(words[k] ?? "")) return false;
   }
-  if (word === "spot") {
-    return head === "pop" || head === "popp" || head === "top" || head === "hot" || head === "hop" ? 0.9 : 0;
-  }
-  if (word === "bot") return 1;
-  if (BOT_WORDS.has(word)) return 0.9;
-  if (word.length < 2 || word.length > 5) return 0;
-  if (levenshtein(word, "bot") <= 1) return 0.86;
-  const bones = metaphone(word);
-  if (bones === "bt" || bones === "pt" || bones === metaphone("bot")) return 0.82;
-  return 0;
+  return true;
 }
 
-/** "popbot" and "popflop" are one token after Whisper drops the space. */
-function gluedPair(word: string): { score: number } | null {
-  if (word === "ohbot" || word === "obot") return { score: 0.86 };
-  for (const head of ["popp", "pop", "hot", "hop", "top", "pa"]) {
-    if (!word.startsWith(head) || word.length <= head.length + 1) continue;
-    const tail = word.slice(head.length);
-    const second = botLike(tail, head);
-    if (second <= 0) continue;
-    return { score: (Math.max(popLike(head), head === "pa" ? 0.9 : 0) + second) / 2 };
-  }
-  return null;
-}
-
-/**
- * Fuzzy name match. A pop-like word plus a bot-like word, in the first few
- * words, with or without a greeting. The rest of the line is the command.
- */
-function keep(bestScore: number, bestEnd: number, score: number, end: number): { score: number; end: number } {
-  if (score > bestScore || (score === bestScore && end > bestEnd)) return { score, end };
-  return { score: bestScore, end: bestEnd };
+/** The word after the name is not a determiner/preposition/noun that makes it plain English. */
+function tailClear(words: string[], end: number, extra?: Set<string>): boolean {
+  const next = words[end];
+  if (next === undefined) return true;
+  return !TAIL_BLOCK.has(next) && !(extra?.has(next) ?? false);
 }
 
 function variantHit(words: string[], variants: string[]): WakeScore | null {
@@ -123,6 +167,11 @@ function variantHit(words: string[], variants: string[]): WakeScore | null {
   return null;
 }
 
+/**
+ * Name match on whole tokens only. A head word plus a tail word from the explicit
+ * sets above, a glued token from GLUED, or a short greeting form. The rest of the
+ * line is the command.
+ */
 export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: WakeTune): WakeScore {
   const words = speechWords(transcript);
   const empty = { score: 0, matched: false, remainder: "" };
@@ -131,59 +180,122 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: W
   if (learned) return learned;
   const threshold = tune?.threshold ?? WAKE_SCORE;
   const limit = Math.min(words.length, Math.max(1, window));
-  let bestScore = 0;
-  let bestEnd = 0;
+  let best: Hit = { score: 0, end: 0 };
+
   for (let i = 0; i < limit; i++) {
-    const glued = gluedPair(words[i] ?? "");
-    if (glued) {
-      const next = keep(bestScore, bestEnd, glued.score, i + 1);
-      bestScore = next.score;
-      bestEnd = next.end;
-    }
     const head = words[i] ?? "";
-    if (GREETINGS.has(head) && i + 1 < words.length && i + 1 < limit + 1) {
-      const named = popLike(words[i + 1] ?? "");
-      if (named >= 0.84) {
-        const next = keep(bestScore, bestEnd, 0.86, i + 2);
-        bestScore = next.score;
-        bestEnd = next.end;
+
+    // One token: "popbot", "hopbot", "topspot" ...
+    const glued = GLUED.get(head);
+    if (glued && (!glued.weak || (leadOnly(words, i) && tailClear(words, i + 1)))) {
+      best = better(best, glued.score, i + 1);
+    }
+
+    const next = words[i + 1];
+    if (next === undefined) continue;
+
+    // "hello pop", "hey popp"
+    if (GREETINGS.has(head) && POP_HEADS.has(next) && tailClear(words, i + 2, GREET_POP_BLOCK)) {
+      best = better(best, 0.86, i + 2);
+    }
+
+    // "oh bot", "up bot" (clipped onset), only near the start
+    if ((head === "oh" || head === "o" || head === "up") && BOT_TAILS.has(next) && i <= 2) {
+      best = better(best, head === "up" ? 0.88 : 0.86, i + 2);
+    }
+
+    // "pop pop": start of line only, never part of a 3+ loop
+    if (POP_HEADS.has(head) && next === head && i <= 1 && words[i + 2] !== head && words[i - 1] !== head) {
+      best = better(best, 0.86, i + 2);
+    }
+
+    // Two-word name
+    if (STRONG_HEADS.has(head)) {
+      const popHead = POP_HEADS.has(head);
+      if (BOT_TAILS.has(next)) {
+        const score = popHead ? (next === "bot" ? 1 : 0.92) : 0.9;
+        best = better(best, score, i + 2);
+      } else if (popHead && FLOP_TAILS.has(next)) {
+        best = better(best, 0.9, i + 2);
+      } else if (popHead && MID_FILLER.has(next) && BOT_TAILS.has(words[i + 2] ?? "")) {
+        best = better(best, 0.94, i + 3); // "pop-a-bot"
       }
     }
-    if ((head === "oh" || head === "o") && i + 1 < words.length) {
-      const second = botLike(words[i + 1] ?? "", "pop");
-      if (second >= 0.9) {
-        const next = keep(bestScore, bestEnd, 0.86, i + 2);
-        bestScore = next.score;
-        bestEnd = next.end;
-      }
+
+    // Ambiguous English pairs: lead-in position and no noun phrase after.
+    if (WEAK_PAIRS.get(head)?.has(next) && leadOnly(words, i) && tailClear(words, i + 2)) {
+      best = better(best, 0.86, i + 2);
     }
-    if ((head === "up" || head === "papa" || head === "poppa" || head === "pappa") && (words[i + 1] === "bot" || words[i + 1] === "bott")) {
-      const next = keep(bestScore, bestEnd, 0.88, i + 2);
-      bestScore = next.score;
-      bestEnd = next.end;
-    }
-    if ((head === "pop" || head === "popp") && words[i + 1] === head) {
-      const next = keep(bestScore, bestEnd, 0.86, i + 2);
-      bestScore = next.score;
-      bestEnd = next.end;
-    }
-    if (i + 1 >= words.length) continue;
-    const first = popLike(head);
-    if (first <= 0) continue;
-    let secondIndex = i + 1;
-    if (MID_FILLER.has(words[secondIndex] ?? "") && i + 2 < words.length) secondIndex = i + 2;
-    if (secondIndex >= limit && secondIndex !== i + 1 && secondIndex >= words.length) continue;
-    const second = botLike(words[secondIndex] ?? "", head);
-    if (second <= 0) continue;
-    const next = keep(bestScore, bestEnd, (first + second) / 2, secondIndex + 1);
-    bestScore = next.score;
-    bestEnd = next.end;
   }
+
   return {
-    score: bestScore,
-    matched: bestScore >= threshold,
-    remainder: words.slice(bestEnd).join(" "),
+    score: best.score,
+    matched: best.score > 0 && best.score >= threshold,
+    remainder: words.slice(best.end).join(" "),
   };
+}
+
+export interface WakeStabilizerOptions {
+  /** Matching partials needed inside windowMs to commit a wake. Default 2. */
+  minPartials?: number;
+  /** A partial at or above this score commits alone. Default 0.95. */
+  highConfidence?: number;
+  /** Max gap between matching partials. Default 2500 ms. */
+  windowMs?: number;
+}
+
+export interface WakeStabilizerResult {
+  wake: boolean;
+  score: WakeScore;
+  /** Matching partials counted at decision time, including this feed. */
+  stableCount: number;
+}
+
+export interface WakeStabilizer {
+  feed(kind: "partial" | "final", transcript: string, now: number, tune?: WakeTune): WakeStabilizerResult;
+  reset(): void;
+}
+
+/**
+ * Debounces streaming speech. A final that matches wakes at once. A partial wakes at
+ * once only when it is a near-exact name; otherwise it needs `minPartials` matching
+ * partials within `windowMs` of each other.
+ */
+export function createWakeStabilizer(options: WakeStabilizerOptions = {}): WakeStabilizer {
+  const minPartials = Math.max(1, Math.floor(options.minPartials ?? 2));
+  const highConfidence = options.highConfidence ?? 0.95;
+  const windowMs = options.windowMs ?? 2500;
+  let count = 0;
+  let lastMatchAt = 0;
+
+  function reset(): void {
+    count = 0;
+    lastMatchAt = 0;
+  }
+
+  function feed(kind: "partial" | "final", transcript: string, now: number, tune?: WakeTune): WakeStabilizerResult {
+    const score = scorePoppWake(transcript, NAME_WINDOW, tune);
+    if (count > 0 && now - lastMatchAt > windowMs) count = 0;
+
+    if (kind === "final") {
+      const stableCount = score.matched ? count + 1 : 0;
+      reset();
+      return { wake: score.matched, score, stableCount };
+    }
+
+    if (!score.matched) return { wake: false, score, stableCount: count };
+
+    count += 1;
+    lastMatchAt = now;
+    const stableCount = count;
+    if (score.score >= highConfidence || count >= minPartials) {
+      reset();
+      return { wake: true, score, stableCount };
+    }
+    return { wake: false, score, stableCount };
+  }
+
+  return { feed, reset };
 }
 
 export function wakeStatsLine(stats: { heard: number; hit: number; miss: number }): string {

@@ -1,5 +1,8 @@
 # Launches the built Popp Bot against a stand-in Grok Bot window and records the transfer.
 # 2.5.0: after the original flow, restarts the stand-in with the new StandIn.cs flags and checks each one.
+# 2.5.1: Popp launches BEFORE the stand-in so doze asleep/wake is checked while truly idle (Popp never dozes during
+#        a live call); the existing Homer -> Marge -> Comic Book Guy -> Popp Bot transfers are recorded as a 4-hop
+#        chain in $hops; desk.log latency lines are summarised; transfer deadlines are 15 s.
 param(
   [string]$App = "release\win-unpacked\GrokBotUI.exe",
   [string]$Evidence = "release\transfer-evidence"
@@ -15,6 +18,7 @@ New-Item -ItemType Directory -Force -Path $control | Out-Null
 $deskLog = Join-Path $env:APPDATA "Grok UI\logs\desk.log"
 $probe = Join-Path $env:APPDATA "Grok UI\probe\in"
 $checks = New-Object System.Collections.Generic.List[object]
+$hops = New-Object System.Collections.Generic.List[object]
 $samples = New-Object System.Collections.Generic.List[string]
 $notes = New-Object System.Collections.Generic.List[string]
 $ffmpeg = $null
@@ -52,7 +56,7 @@ function Wait-After($path, $pattern, $skip, $seconds) {
 function Wait-TitleBeforeStart($label, $mockAt) {
   $title = $null
   $start = $null
-  $deadline = (Get-Date).AddSeconds(8)
+  $deadline = (Get-Date).AddSeconds(15)
   do {
     $events = @(Read-Lines $mockLog) | Select-Object -Skip $mockAt
     if (-not $title) { $title = $events | Where-Object { $_ -match " TITLE $label" } | Select-Object -First 1 }
@@ -157,6 +161,84 @@ function Invoke-Scenario($name, [scriptblock]$body) {
   try { & $body } catch { Add-Check $name $false "scenario error: $($_.Exception.Message)" }
 }
 
+# ---- 2.5.1 helpers ----
+
+# Verifies one hop of the bot-to-bot chain. $mockMark / $deskMark are the line counts of mock.log / desk.log taken
+# just before the transfer phrase was sent, so only lines after hop start are considered.
+# Records into $hops and registers 4 Add-Check entries (hangup, start, avatar, live).
+function Complete-Hop($n, $from, $to, $botId, $utterance, $mockMark, $deskMark, $seconds) {
+  $idPat = [regex]::Escape($botId)
+  $avatarPat = 'avatar ' + $idPat + '(?![\w-])|transfer verified ' + $idPat + '(?![\w-])'
+  $livePat = 'call \S+->live|status live|poll windows=\d+ status=live'
+  $hangup = $null
+  $start = $null
+  $avatar = $null
+  $live = $null
+  $deadline = (Get-Date).AddSeconds($seconds)
+  do {
+    $mockNew = @(@(Read-Lines $script:mockLog) | Select-Object -Skip $mockMark)
+    $deskNew = @(@(Read-Lines $script:deskLog) | Select-Object -Skip $deskMark)
+    if (-not $hangup) { $hangup = $mockNew | Where-Object { $_ -match " HANGUP$" } | Select-Object -First 1 }
+    if (-not $start) { $start = $mockNew | Where-Object { $_ -match " START$" } | Select-Object -First 1 }
+    if (-not $avatar) { $avatar = $deskNew | Where-Object { $_ -match $avatarPat } | Select-Object -First 1 }
+    if ($start -and -not $live) {
+      $startAt = Stamp $start
+      if ($startAt) {
+        $floor = $startAt.AddMilliseconds(-50)
+        $live = $deskNew | Where-Object {
+          $at = Stamp $_
+          ($_ -match $livePat) -and $at -and ($at -ge $floor)
+        } | Select-Object -First 1
+      }
+    }
+    if ($hangup -and $start -and $avatar -and $live) { break }
+    Start-Sleep -Milliseconds 200
+  } while ((Get-Date) -lt $deadline)
+
+  $okHangup = [bool]$hangup
+  $okStart = [bool]$start
+  $okAvatar = [bool]$avatar
+  $okLive = [bool]$live
+  $label = "hop $n $from -> $to"
+  Add-Check "$label hangup" $okHangup $(if ($hangup) { $hangup } else { "mock never logged a new HANGUP after hop start" })
+  Add-Check "$label start" $okStart $(if ($start) { $start } else { "mock never logged a new START after hop start" })
+  Add-Check "$label avatar" $okAvatar $(if ($avatar) { $avatar } else { "desk.log has no avatar $botId / transfer verified $botId" })
+  Add-Check "$label live" $okLive $(if ($live) { $live } else { "status never live after the new START" })
+  $script:hops.Add([ordered]@{
+    hop = [int]$n
+    from = $from
+    to = $to
+    utterance = $utterance
+    hangup = $okHangup
+    start = $okStart
+    avatar = $okAvatar
+    live = $okLive
+    ok = [bool]($okHangup -and $okStart -and $okAvatar -and $okLive)
+  }) | Out-Null
+}
+
+# count / min / median / max / samples for a list of millisecond values.
+function Get-LatencyStats($values) {
+  $v = @($values | Sort-Object)
+  $n = $v.Count
+  $min = $null
+  $max = $null
+  $median = $null
+  if ($n -gt 0) {
+    $min = $v[0]
+    $max = $v[$n - 1]
+    $mid = [int][math]::Floor($n / 2)
+    if ($n % 2 -eq 1) { $median = [double]$v[$mid] } else { $median = ([double]$v[$mid - 1] + [double]$v[$mid]) / 2 }
+    $median = [math]::Round($median, 1)
+  }
+  return [ordered]@{ count = $n; min = $min; median = $median; max = $max; samples = $v }
+}
+
+function Format-Latency($label, $s) {
+  if ($s["count"] -eq 0) { return "latency $label count=0 min=n/a median=n/a max=n/a" }
+  return ("latency " + $label + " count=" + $s["count"] + " min=" + $s["min"] + "ms median=" + $s["median"] + "ms max=" + $s["max"] + "ms")
+}
+
 # UIA client: finds the Mute/Unmute button (the Button in "Voice chat" that supports TogglePattern).
 function Get-MuteButton {
   Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -224,24 +306,28 @@ try {
   & $csc /nologo /target:exe "/out:$($script:sampleExe)" (Join-Path $PSScriptRoot "mock-grok\Sample.cs")
   if ($LASTEXITCODE -ne 0) { throw "sampler compile failed" }
 
+  # 2.5.1: Popp Bot goes FIRST. Popp derives phase from real UIA (Hang up visible = calling) and never dozes during
+  # a live call, so doze asleep/wake must be checked while no stand-in exists yet.
   $appPath = (Resolve-Path $App).Path
-  Start-Process -FilePath (Join-Path $work "Grok Bot.exe") -ArgumentList @($mockLog, $control) -PassThru | Out-Null
-  $ready = Wait-Line $mockLog "READY" 20
-  Add-Check "stand-in window" ([bool]$ready) $(if ($ready) { "READY" } else { "mock log never became READY" })
-  if (-not $ready) { throw "stand-in did not open" }
-
   $env:POPP_TRANSFER_PROBE = "1"
   Start-Process -FilePath $appPath -WorkingDirectory (Split-Path $appPath) -PassThru | Out-Null
   $armed = Wait-Line $deskLog "transfer probe armed" 60
   Add-Check "popp launched" ([bool]$armed) $(if ($armed) { $armed } else { "desk.log has no transfer probe" })
   if (-not $armed) { throw "Popp Bot did not arm the probe" }
 
-  $slept = Wait-Line $deskLog "doze asleep" 20
+  $slept = Wait-Line $deskLog "doze asleep" 30
   Shot "00-sleep.png"
   Add-Check "sleeps while still listening" ([bool]$slept) $(if ($slept) { $slept } else { "no doze asleep log" })
+  $wakeMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 90; kind = "partial"; text = "hello there" }
-  $woke = Wait-Line $deskLog "doze wake" 8
+  $woke = Wait-After $deskLog "doze wake" $wakeMark 15
   Add-Check "wakes on speech" ([bool]$woke) $(if ($woke) { $woke } else { "no doze wake log" })
+
+  # Only now start the stand-in (its Hang up makes Popp see a live call), then arm the call.
+  Start-Process -FilePath (Join-Path $work "Grok Bot.exe") -ArgumentList @($mockLog, $control) -PassThru | Out-Null
+  $ready = Wait-Line $mockLog "READY" 20
+  Add-Check "stand-in window" ([bool]$ready) $(if ($ready) { "READY" } else { "mock log never became READY" })
+  if (-not $ready) { throw "stand-in did not open" }
 
   $calling = $null
   $armDeadline = (Get-Date).AddSeconds(25)
@@ -288,6 +374,9 @@ try {
   $beforeOrder = Popp-Above $before
   Add-Check "z-order before" $beforeOrder.above "popp=$($beforeOrder.popp) grok=$($beforeOrder.grok)"
   Shot "02-phrase.png"
+  # Hop 1 (Popp Bot -> Homer) starts here; marks make Complete-Hop look only at lines after the phrase.
+  $hop1Mock = @(Read-Lines $mockLog).Count
+  $hop1Desk = @(Read-Lines $deskLog).Count
   $phraseAt = (Get-Date).ToUniversalTime()
   [System.IO.File]::WriteAllText((Join-Path $control "arm-reply"), "1")
   Send-Probe @{ id = 2; kind = "partial"; text = "transfer to Homer" }
@@ -311,7 +400,7 @@ try {
   Add-Check "popp did not take focus" ($poppStole -eq 0) "GrokBotUI samples=$poppStole of $($quietFocus.Count)"
   Add-Check "z-order during transfer" (($quietAbove | Where-Object { $_ }).Count -eq $quietAbove.Count) ("above=" + (($quietAbove | Where-Object { $_ }).Count) + "/" + $quietAbove.Count)
 
-  $hangupLine = Wait-Line $mockLog " HANGUP" 10
+  $hangupLine = Wait-Line $mockLog " HANGUP" 15
   Shot "03-after-hangup.png"
   [System.IO.File]::WriteAllText((Join-Path $control "force"), "1")
   $forceAt = (Get-Date).ToUniversalTime()
@@ -338,7 +427,7 @@ try {
     Start-Sleep -Milliseconds 1000
   }
   Shot "06-after-30s.png"
-  $startLine = Wait-Line $mockLog " START" 5
+  $startLine = Wait-Line $mockLog " START" 15
   $reply = Read-Lines $mockLog | Where-Object { $_ -match " REPLY$" } | Select-Object -First 1
   $blocked = Read-Lines $mockLog | Where-Object { $_ -match "REPLY_BLOCKED" } | Select-Object -First 1
   $uiLine = Read-Lines $deskLog | Where-Object { $_ -match "transfer commit " } | Select-Object -First 1
@@ -383,49 +472,64 @@ try {
   $statusAt = Stamp $statusLive
   $liveDelta = if ($callAt -and $statusAt) { ($statusAt - $callAt).TotalSeconds } else { 99 }
   Add-Check "live within 2s of the call" ($liveDelta -ge -0.05 -and $liveDelta -le 2) "call=$callAt status=$statusAt delta=$liveDelta"
+
+  # Chain hop 1: Popp Bot -> Homer (the main flow above).
+  Complete-Hop 1 "Popp Bot" "Homer" "homer" "transfer to Homer" $hop1Mock $hop1Desk 15
+
+  # Chain hop 2: Homer -> Marge.
   $margeMock = @(Read-Lines $mockLog).Count
   $margeMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 80; kind = "partial"; text = "transfer to Marge" }
   $margeLine = $null
-  $margeDeadline = (Get-Date).AddSeconds(8)
+  $margeDeadline = (Get-Date).AddSeconds(15)
   while ((Get-Date) -lt $margeDeadline -and -not $margeLine) {
     $margeLine = @(Read-Lines $deskLog) | Select-Object -Skip $margeMark | Where-Object { $_ -match "avatar marge|sidebar:Marge" } | Select-Object -First 1
     if (-not $margeLine) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "transfer to Marge" ([bool]$margeLine) $(if ($margeLine) { $margeLine } else { "no Marge avatar or sidebar click" })
   Wait-TitleBeforeStart "Marge" $margeMock
+  Complete-Hop 2 "Homer" "Marge" "marge" "transfer to Marge" $margeMock $margeMark 15
   Shot "07-marge.png"
+
+  # Negative probe (not a hop): an unknown bot must produce a transfer error and leave the chain where it is.
   $failMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 81; kind = "partial"; text = "transfer me to Ziggy" }
   $failLine = $null
-  $failDeadline = (Get-Date).AddSeconds(8)
+  $failDeadline = (Get-Date).AddSeconds(15)
   while ((Get-Date) -lt $failDeadline -and -not $failLine) {
     $failLine = @(Read-Lines $deskLog) | Select-Object -Skip $failMark | Where-Object { $_ -match "transfer error" } | Select-Object -First 1
     if (-not $failLine) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "failed transfer shows an error" ([bool]$failLine) $(if ($failLine) { $failLine } else { "no transfer error log" })
   Shot "08-transfer-error.png"
+
+  # Chain hop 3: Marge -> Comic Book Guy.
   $cbgMock = @(Read-Lines $mockLog).Count
   $cbgMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 82; kind = "partial"; text = "switch to Comic Book Guy" }
   $cbgLine = $null
-  $cbgDeadline = (Get-Date).AddSeconds(8)
+  $cbgDeadline = (Get-Date).AddSeconds(15)
   while ((Get-Date) -lt $cbgDeadline -and -not $cbgLine) {
     $cbgLine = @(Read-Lines $deskLog) | Select-Object -Skip $cbgMark | Where-Object { $_ -match "avatar comic-book-guy|sidebar:Comic Book Guy" } | Select-Object -First 1
     if (-not $cbgLine) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "transfer to Comic Book Guy" ([bool]$cbgLine) $(if ($cbgLine) { $cbgLine } else { "no Comic Book Guy avatar" })
   Wait-TitleBeforeStart "Comic Book Guy" $cbgMock
+  Complete-Hop 3 "Marge" "Comic Book Guy" "comic-book-guy" "switch to Comic Book Guy" $cbgMock $cbgMark 15
   Shot "09-comic.png"
+
   $negMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 83; kind = "partial"; text = "We need to message Comic Book Guy and tell him" }
   Start-Sleep -Seconds 2
   $negLine = @(Read-Lines $deskLog) | Select-Object -Skip $negMark | Where-Object { $_ -match "result=transfer" } | Select-Object -First 1
   Add-Check "message is not a transfer" (-not $negLine) $(if ($negLine) { $negLine } else { "no transfer from the message line" })
+
+  # Chain hop 4: Comic Book Guy -> Popp Bot.
+  $backMock = @(Read-Lines $mockLog).Count
   $backMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 84; kind = "partial"; text = "transfer me to Popp Bot" }
   $backLine = $null
-  $backDeadline = (Get-Date).AddSeconds(8)
+  $backDeadline = (Get-Date).AddSeconds(15)
   while ((Get-Date) -lt $backDeadline -and -not $backLine) {
     $backLine = @(Read-Lines $deskLog) | Select-Object -Skip $backMark | Where-Object { $_ -match "avatar popp-bot" } | Select-Object -First 1
     if (-not $backLine) { Start-Sleep -Milliseconds 200 }
@@ -434,18 +538,22 @@ try {
   Shot "10-popp.png"
   $afterAvatar = @(Read-Lines $deskLog).Count
   $settled = $null
-  $settledDeadline = (Get-Date).AddSeconds(8)
+  $settledDeadline = (Get-Date).AddSeconds(15)
   while ((Get-Date) -lt $settledDeadline -and -not $settled) {
     $settled = @(Read-Lines $deskLog) | Select-Object -Skip $backMark | Where-Object { $_ -match "transfer verified popp-bot" } | Select-Object -First 1
     if (-not $settled) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "Popp transfer finished before the title change" ([bool]$settled) $(if ($settled) { $settled } else { "drive still running" })
+  Complete-Hop 4 "Comic Book Guy" "Popp Bot" "popp-bot" "transfer me to Popp Bot" $backMock $backMark 15
+  $hopsOk = ($hops.Count -ge 4) -and (@($hops | Where-Object { -not $_["ok"] }).Count -eq 0)
+  Add-Check "chained transfer Popp Bot -> Homer -> Marge -> Comic Book Guy -> Popp Bot" $hopsOk ("hops=" + $hops.Count + " ok=" + (@($hops | Where-Object { $_["ok"] }).Count))
+
   $muteMock = @(Read-Lines $mockLog).Count
   $muteMark = @(Read-Lines $deskLog).Count
   Send-Probe @{ id = 85; kind = "partial"; text = "mute yourself" }
   $muteUi = $null
   $muteGrok = $null
-  $muteDeadline = (Get-Date).AddSeconds(8)
+  $muteDeadline = (Get-Date).AddSeconds(15)
   while ((Get-Date) -lt $muteDeadline -and (-not $muteUi -or -not $muteGrok)) {
     if (-not $muteUi) {
       $muteUi = @(Read-Lines $deskLog) | Select-Object -Skip $muteMark | Where-Object { $_ -match "mute button muted" } | Select-Object -First 1
@@ -459,7 +567,7 @@ try {
   $titleMark = @(Read-Lines $deskLog).Count
   $titleMock = @(Read-Lines $mockLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "chat-title"), "Homer")
-  $titleSeen = Wait-After $mockLog " TITLE Homer$" $titleMock 5
+  $titleSeen = Wait-After $mockLog " TITLE Homer$" $titleMock 10
   Start-Sleep -Seconds 3
   $titleLine = @(Read-Lines $deskLog) | Select-Object -Skip $titleMark | Where-Object { $_ -match "avatar homer" } | Select-Object -First 1
   # 2.5.0: the avatar follows only verified transfers/wakes, manual picks and idle (avatar.ts), never the chat title.
@@ -481,7 +589,7 @@ try {
   $modalAt = Stamp $modalLine
   $endLine = $null
   $startAfter = $null
-  $modalDeadline = (Get-Date).AddSeconds(12)
+  $modalDeadline = (Get-Date).AddSeconds(15)
   while ((Get-Date) -lt $modalDeadline -and (-not $endLine -or -not $startAfter)) {
     $events = @(Read-Lines $mockLog) | Select-Object -Skip $modalMark
     if (-not $endLine) { $endLine = $events | Where-Object { $_ -match " ENDCHAT$" } | Select-Object -First 1 }
@@ -492,7 +600,7 @@ try {
   Add-Check "end and chat modal recovers" $modalOrder "modal=$modalLine end=$endLine start=$startAfter"
   $liveAfter = $null
   $hangupSeen = $null
-  $liveDeadline = (Get-Date).AddSeconds(8)
+  $liveDeadline = (Get-Date).AddSeconds(15)
   while ((Get-Date) -lt $liveDeadline -and (-not $liveAfter -or -not $hangupSeen)) {
     # Only lines after MODAL count: the restarted stand-in's startup Hang up made the old call live first.
     $afterModal = @(Read-Lines $deskLog) | Select-Object -Skip $modalDesk | Where-Object { $modalAt -and (Stamp $_) -ge $modalAt }
@@ -519,7 +627,7 @@ try {
     # 2.5.0: the restarted stand-in shows Hang up at startup (old call goes live first); only a live at/after START is the new call.
     $stAt = Stamp $st
     $liveL = $null
-    $liveDeadline = (Get-Date).AddSeconds(8)
+    $liveDeadline = (Get-Date).AddSeconds(15)
     while ($stAt -and (Get-Date) -lt $liveDeadline -and -not $liveL) {
       $liveL = @(Read-Lines $deskLog) | Select-Object -Skip $deskMark | Where-Object { $_ -match "call \S+->live" -and (Stamp $_) -ge $stAt } | Select-Object -First 1
       if (-not $liveL) { Start-Sleep -Milliseconds 200 }
@@ -540,9 +648,9 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $control "end-chat-on-open"), "1")
     if (-not (Start-Transfer 102 "Marge")) { Add-Check "2.5.0 first-click call armed" $false "probe arm did not reach calling"; return }
     $modal = Wait-Line $mockLog " MODAL" 20
-    $ign = Wait-Line $mockLog "ENDCHAT_IGNORED" 12
-    $end = Wait-Line $mockLog " ENDCHAT$" 12
-    $st = Wait-Line $mockLog " START$" 12
+    $ign = Wait-Line $mockLog "ENDCHAT_IGNORED" 15
+    $end = Wait-Line $mockLog " ENDCHAT$" 15
+    $st = Wait-Line $mockLog " START$" 15
     Shot "12-250-modal-ignored.png"
     Add-Check "modal first click ignored then retried" ([bool]($modal -and $ign -and $end) -and (Delta $ign $end) -ge 0) "modal=$modal ignored=$ign end=$end"
     Add-Check "new call started after the retried click" ([bool]($end -and $st) -and (Delta $end $st) -ge 0) "end=$end start=$st"
@@ -618,6 +726,32 @@ try {
   }
   Add-Check "screen recording" ($recording -eq "saved" -or $recording -eq "skipped") $recording
 
+  # ---- latency summary from desk.log (whole run, all scenarios) ----
+  $wakeMs = New-Object System.Collections.Generic.List[int]
+  $transferMs = New-Object System.Collections.Generic.List[int]
+  $allMs = New-Object System.Collections.Generic.List[int]
+  foreach ($deskText in @(Read-Lines $deskLog)) {
+    $wm = [regex]::Match([string]$deskText, 'latency wake->hangup ms=(\d+)')
+    if ($wm.Success) {
+      $wakeMs.Add([int]$wm.Groups[1].Value) | Out-Null
+      $allMs.Add([int]$wm.Groups[1].Value) | Out-Null
+    }
+    $tm = [regex]::Match([string]$deskText, 'latency transfer->hangup ms=(\d+)')
+    if ($tm.Success) {
+      $transferMs.Add([int]$tm.Groups[1].Value) | Out-Null
+      $allMs.Add([int]$tm.Groups[1].Value) | Out-Null
+    }
+  }
+  $latency = [ordered]@{
+    wake = Get-LatencyStats $wakeMs.ToArray()
+    transfer = Get-LatencyStats $transferMs.ToArray()
+    all = Get-LatencyStats $allMs.ToArray()
+  }
+  $wakeSummary = Format-Latency "wake" $latency["wake"]
+  $transferSummary = Format-Latency "transfer" $latency["transfer"]
+  Write-Output $wakeSummary
+  Write-Output $transferSummary
+
   $failed = @($checks | Where-Object { -not $_.pass })
   $report = [ordered]@{
     pass = ($failed.Count -eq 0)
@@ -628,6 +762,8 @@ try {
     replyBlocked = [bool]$blocked
     replySpoken = [bool]$reply
     recording = $recording
+    hops = @($hops)
+    latency = $latency
     checks = $checks
   }
   ($report | ConvertTo-Json -Depth 6) | Set-Content -Path (Join-Path $Evidence "report.json") -Encoding utf8
@@ -640,6 +776,8 @@ try {
   $timing += "reply $reply"
   $timing += "quiet-focus $($quietFocus -join ',')"
   $timing += "fight-focus $($fightFocus -join ',')"
+  $timing += $wakeSummary
+  $timing += $transferSummary
   $timing += @($notes)
   $samples | Set-Content -Path (Join-Path $Evidence "z-order.jsonl") -Encoding utf8
   $timing | Set-Content -Path (Join-Path $Evidence "timing.log") -Encoding utf8

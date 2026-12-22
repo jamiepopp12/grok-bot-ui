@@ -273,7 +273,7 @@ function startForegroundWatch(): void {
       if (name) foregroundWatchFailures = 0;
       const grok = foregroundIsGrok(name) && readSettings().stayAboveGrok;
       const now = Date.now();
-      if (grok && (!grokForeground || now - lastRaise >= 250)) {
+      if (grok && (!grokForeground || now - lastRaise >= 80)) {
         grokForeground = true;
         lastRaise = now;
         log("cover grok foreground");

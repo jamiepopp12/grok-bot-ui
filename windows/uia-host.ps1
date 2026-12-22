@@ -701,7 +701,7 @@ $script:LiveSignals = @("Hang up", "Mute", "Unmute")
 $script:HangupButtons = @("Hang up")
 $script:ReturnToCall = @("Return to the voice chat")
 $script:StartButtons = @("Start voice chat")
-$script:MuteButtons = @("Mute")
+$script:MuteButtons = @("Mute", "Unmute")
 $script:CancelNames = @("Cancel")
 $script:EndAndChatNames = @("End and chat")
 $signalFile = Join-Path $PSScriptRoot "call-signals.json"
@@ -1106,7 +1106,7 @@ function Wait-CallEnded {
   $deadline = (Get-Date).AddSeconds(3)
   do {
     if (-not (Find-ButtonByName $script:HangupButtons) -and -not (Find-ReturnLive)) { return $true }
-    Start-Sleep -Milliseconds 200
+    Start-Sleep -Milliseconds 75
   } while ((Get-Date) -lt $deadline)
   return $false
 }
@@ -1136,7 +1136,7 @@ function Wait-GrokWebTree {
   do {
     $root = Get-GrokRoot
     if ((Get-WebControlCount $root) -gt 0) { return $true }
-    Start-Sleep -Milliseconds 100
+    Start-Sleep -Milliseconds 50
   } while ((Get-Date) -lt $deadline)
   return $false
 }
@@ -1159,10 +1159,11 @@ function Dismiss-EndChat {
   $cancel = Find-ButtonByName $script:CancelNames
   if (-not $end -or -not $cancel) { return $false }
   if (-not (Invoke-NamedButton $end)) { return $false }
-  $deadline = (Get-Date).AddSeconds(4)
+  # Brief check only. If the modal ignored the click, return at once so transfer.ts can retry click 2.
+  $deadline = (Get-Date).AddMilliseconds(200)
   do {
     if (Find-ButtonByName $script:StartButtons) { return $true }
-    Start-Sleep -Milliseconds 200
+    Start-Sleep -Milliseconds 50
   } while ((Get-Date) -lt $deadline)
   return $false
 }
@@ -1247,7 +1248,7 @@ function Invoke-Click($id, $target, $queries) {
       $back = Find-ReturnLive
       if ($back) {
         [void](Invoke-Allowed $back.element)
-        Start-Sleep -Milliseconds 400
+        Start-Sleep -Milliseconds 150
         $chosen = Find-ButtonByName $script:HangupButtons
       }
     }
@@ -1296,7 +1297,7 @@ function Invoke-MuteToggle($id) {
   $before = "unknown"
   try { $before = Convert-ToggleState $pattern.Current.ToggleState } catch { $before = "unknown" }
   try { $pattern.Toggle() } catch { return @{ id = $id; ok = $false; error = "toggle-failed"; name = $name; mute = $before } }
-  Start-Sleep -Milliseconds 150
+  Start-Sleep -Milliseconds 75
   $after = "unknown"
   try { $after = Convert-ToggleState $pattern.Current.ToggleState } catch { $after = "unknown" }
   $muted = $null

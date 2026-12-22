@@ -2,6 +2,6 @@
   "hangup": ["Hang up"],
   "start": ["Start voice chat"],
   "returnToCall": ["Return to the voice chat"],
-  "mute": ["Mute"],
+  "mute": ["Mute", "Unmute"],
   "modal": { "cancel": "Cancel", "endAndChat": "End and chat" }
 }

@@ -70,5 +70,5 @@ while ($true) {
   }
   $safe = ($name -replace '"', '')
   Write-Output ('{"foreground":"' + $safe + '"}')
-  Start-Sleep -Milliseconds 40
+  Start-Sleep -Milliseconds 25
 }

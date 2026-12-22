@@ -20,11 +20,12 @@ export interface GrokUiState {
 /** Tables shared with the Windows host (same JSON file). */
 export const HANGUP_BUTTONS: readonly string[] = table.hangup;
 export const START_BUTTONS: readonly string[] = table.start;
+/** The Mute button is named "Mute" while the mic is open and "Unmute" while it is muted. */
+export const MUTE_BUTTONS: readonly string[] = table.mute;
 
 const RETURN_PREFIX = "return to the voice chat";
-/** Button shows "Mute" while the mic is open, "Unmute" while it is muted. */
-const MUTE_BUTTON = "mute";
-const UNMUTE_BUTTON = "unmute";
+/** Name the Mute button takes once muted (ToggleState.On). Reported as mute = "on". */
+const UNMUTE_LABEL = "unmute";
 
 export function deriveCallStatus(s: GrokUiState): GrokCallStatus {
   if (!s.treeReady || !s.hangup) return "idle";
@@ -69,6 +70,7 @@ export type AcceptedControl = "hangup" | "return" | "start" | "mute" | "unmute";
  * Buttons only, matched by exact name. A Hyperlink is accepted only as return-to-call.
  * Return-to-call also matches "Return to the voice chat <bot name>".
  * Anything inside the transcript is ignored, even when it quotes a control.
+ * Mute button: "Mute" -> "mute" (mic open), "Unmute" -> "unmute" (muted). Both come from the shared table.
  */
 export function acceptedCallControl(input: UiaControl): AcceptedControl | null {
   if (input.inTranscript) return null;
@@ -78,9 +80,9 @@ export function acceptedCallControl(input: UiaControl): AcceptedControl | null {
   if (kind !== "button") return null;
   if (exactListed(input.name, HANGUP_BUTTONS)) return "hangup";
   if (exactListed(input.name, START_BUTTONS)) return "start";
-  const label = norm(input.name);
-  if (label === UNMUTE_BUTTON) return "unmute";
-  if (label === MUTE_BUTTON) return "mute";
+  if (exactListed(input.name, MUTE_BUTTONS)) {
+    return norm(input.name) === UNMUTE_LABEL ? "unmute" : "mute";
+  }
   return null;
 }
 
