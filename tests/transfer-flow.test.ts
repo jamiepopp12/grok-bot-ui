@@ -234,11 +234,26 @@ describe("transfer flow", () => {
 
   it("transfer runner: reports open-failed and start-not-available", async () => {
     const openFail = sim({});
-    const noOpen: TransferPort = { ...openFail.port, async openDeepLink() {
-      return { ok: false, reason: "protocol-missing" };
-    } };
+    const lines: string[] = [];
+    const noOpen: TransferPort = {
+      ...openFail.port,
+      async openDeepLink(url) {
+        openFail.calls.push(`open:${url}`);
+        return { ok: false, reason: "protocol-missing" };
+      },
+      async clickSidebarBot(name) {
+        openFail.calls.push(`sidebar:${name}`);
+        return { ok: false, reason: "not-found" };
+      },
+      log(line) {
+        lines.push(line);
+      },
+    };
     const first = await createTransferRunner(noOpen).startCall({ botId: "homer", name: "Homer", chatUrl: "grokbot://chat/homer" }, null);
-    expect(first).toMatchObject({ ok: false, reason: "open-failed", stage: "opening-target", detail: "protocol-missing" });
+    expect(first).toMatchObject({ ok: false, reason: "open-failed", stage: "opening-target", detail: "not-found" });
+    // A failed deep link falls back to the sidebar click (logged); when that fails too, nothing else is clicked.
+    expect(openFail.calls).toEqual(["open:grokbot://chat/homer", "sidebar:Homer"]);
+    expect(lines).toContain("transfer deep link failed protocol-missing; sidebar fallback");
 
     const noStart = sim({});
     const blank: TransferPort = { ...noStart.port, async openDeepLink() {

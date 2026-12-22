@@ -123,12 +123,29 @@ describe("transfer restore (2.5.0)", () => {
       expect(plain.sim.calls).toEqual(["hangup", "sidebar:Homer", "start"]);
     }
 
-    // When the open itself fails, nothing else is clicked.
+    // When the open itself fails (no grokbot:// handler), the sidebar click is the logged fallback.
     const refused = makeSim(liveCall());
-    refused.port.openDeepLink = async () => ({ ok: false, reason: "no-handler" });
-    const failed = await createTransferRunner(refused.port).startCall(HOMER, "popp-bot");
-    expect(failed).toMatchObject({ ok: false, reason: "open-failed", stage: "opening-target", detail: "no-handler" });
-    expect(refused.sim.calls).toEqual(["hangup"]);
+    const lines: string[] = [];
+    refused.port.log = (line) => lines.push(line);
+    refused.port.openDeepLink = async (url) => {
+      refused.sim.calls.push(`open:${url}`);
+      return { ok: false, reason: "no-handler" };
+    };
+    const fellBack = await createTransferRunner(refused.port).startCall(HOMER, "popp-bot");
+    expect(fellBack).toMatchObject({ ok: true, botId: "homer" });
+    expect(refused.sim.calls).toEqual(["hangup", "open:grokbot://chat/homer", "sidebar:Homer", "start"]);
+    expect(lines).toContain("transfer deep link failed no-handler; sidebar fallback");
+
+    // When the sidebar fallback fails too, open-failed is reported and nothing else is clicked.
+    const blocked = makeSim(liveCall());
+    blocked.port.openDeepLink = async () => ({ ok: false, reason: "no-handler" });
+    blocked.port.clickSidebarBot = async (name) => {
+      blocked.sim.calls.push(`sidebar:${name}`);
+      return { ok: false, reason: "not-found" };
+    };
+    const failed = await createTransferRunner(blocked.port).startCall(HOMER, "popp-bot");
+    expect(failed).toMatchObject({ ok: false, reason: "open-failed", stage: "opening-target", detail: "not-found" });
+    expect(blocked.sim.calls).toEqual(["hangup", "sidebar:Homer"]);
   });
 
   it("planTransferDrive strips the sidebar only after the deep link actually opened", () => {

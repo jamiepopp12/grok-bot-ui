@@ -106,6 +106,7 @@ namespace MockGrok
         bool startPending;
         bool hangupPending;
         int endChatClicks;
+        bool modalOnOpen;
 
         public StandIn(string logPath, string controlDir) : this(logPath, controlDir, new StandInOptions())
         {
@@ -145,14 +146,14 @@ namespace MockGrok
             comic.Text = "Comic Book Guy - Collector";
             comic.AccessibleName = "Comic Book Guy - Collector";
             comic.Bounds = new System.Drawing.Rectangle(24, 300, 220, 48);
-            homer.Click += delegate { NameChat("Homer - Designer"); };
-            marge.Click += delegate { NameChat("Marge - Homemaker"); };
-            comic.Click += delegate { NameChat("Comic Book Guy - Collector"); };
+            homer.Click += delegate { OpenChat("Homer - Designer"); };
+            marge.Click += delegate { OpenChat("Marge - Homemaker"); };
+            comic.Click += delegate { OpenChat("Comic Book Guy - Collector"); };
             popp = new Button();
             popp.Text = "Popp Bot";
             popp.AccessibleName = "Popp Bot";
             popp.Bounds = new System.Drawing.Rectangle(260, 300, 220, 48);
-            popp.Click += delegate { NameChat("Popp Bot"); };
+            popp.Click += delegate { OpenChat("Popp Bot"); };
 
             start = new Button();
             start.Text = "Start voice chat";
@@ -250,6 +251,16 @@ namespace MockGrok
             Name = bot;
             AccessibleName = bot;
             Log("TITLE " + bot);
+        }
+
+        // Sidebar click. With control file "end-chat-on-open" armed, the next opened chat shows the
+        // Cancel / End and chat modal once, so the modal appears inside a transfer as in Grok Bot.
+        void OpenChat(string bot)
+        {
+            NameChat(bot);
+            if (!modalOnOpen) return;
+            modalOnOpen = false;
+            ShowEndChat();
         }
 
         void ShowPopup()
@@ -376,6 +387,12 @@ namespace MockGrok
             {
                 try { File.Delete(modal); } catch { }
                 ShowEndChat();
+            }
+            string modalOnOpenFile = Path.Combine(controlDir, "end-chat-on-open");
+            if (File.Exists(modalOnOpenFile))
+            {
+                try { File.Delete(modalOnOpenFile); } catch { }
+                modalOnOpen = true;
             }
             string blank = Path.Combine(controlDir, "blank-ui");
             if (File.Exists(blank))

@@ -220,10 +220,17 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     let hangupAbsentSeen = true;
 
     // Step 2: open the target. Deep link whenever there is one. Any summon "started" claim is ignored.
+    // When the deep link cannot open (for example grokbot:// is not registered), fall back to the
+    // sidebar click, as 2.4.3 did through planTransferDrive.
     job.stage = "opening-target";
     const url = target.chatUrl?.trim();
-    const opened = url ? await port.openDeepLink(url) : await port.clickSidebarBot(target.name);
+    let opened = url ? await port.openDeepLink(url) : await port.clickSidebarBot(target.name);
     guard(token);
+    if (!opened.ok && url) {
+      log(`transfer deep link failed ${opened.reason ?? "unknown"}; sidebar fallback`);
+      opened = await port.clickSidebarBot(target.name);
+      guard(token);
+    }
     if (!opened.ok) throw new Fail("open-failed", opened.reason);
 
     // Step 3: End and chat modal, if one shows up.
@@ -241,14 +248,23 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       guard(token);
       if (snap.endChatModal) {
         modalSeen = true;
-        const due = clicks === 0 || (clicks < MODAL_MAX_CLICKS && port.now() - lastClickAt >= retryGapMs);
+        // No new click once the modal window is spent (a legacy click can take up to 4 s).
+        const inWindow = port.now() < modalDeadline;
+        const due =
+          inWindow && (clicks === 0 || (clicks < MODAL_MAX_CLICKS && port.now() - lastClickAt >= retryGapMs));
         if (due) {
           clicks += 1;
           lastClickAt = port.now();
+          if (clicks > 1) log(`end-and-chat retry ${clicks}/${MODAL_MAX_CLICKS}`);
           const hit = await port.clickEndAndChat();
           guard(token);
-          if (!hit.ok) throw new Fail("modal-stuck", hit.reason);
-          if (clicks > 1) log(`end-and-chat retry ${clicks}/${MODAL_MAX_CLICKS}`);
+          // The legacy start-voice-chat path clicks End and chat, waits up to 4 s for Start, and reports
+          // ok:false (start-not-available) when the modal stays open. That is a swallowed click, not a
+          // failure: the next snapshot decides, and only the modal deadline fails modal-stuck.
+          if (!hit.ok) {
+            if (hit.reason === "click-refused") throw new Fail("modal-stuck", hit.reason);
+            log(`end-and-chat click not confirmed ${hit.reason ?? "unknown"}; modal recheck`);
+          }
         }
       } else {
         clicks = 0;

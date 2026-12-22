@@ -457,23 +457,28 @@ try {
   }
   Add-Check "spoken mute hits popp and grok" ([bool]($muteUi -and $muteGrok)) "ui=$muteUi grok=$muteGrok"
   $titleMark = @(Read-Lines $deskLog).Count
+  $titleMock = @(Read-Lines $mockLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "chat-title"), "Homer")
-  $titleLine = $null
-  $titleDeadline = (Get-Date).AddSeconds(8)
-  while ((Get-Date) -lt $titleDeadline -and -not $titleLine) {
-    $titleLine = @(Read-Lines $deskLog) | Select-Object -Skip $titleMark | Where-Object { $_ -match "avatar homer" } | Select-Object -First 1
-    if (-not $titleLine) { Start-Sleep -Milliseconds 200 }
-  }
-  Add-Check "live chat title sets the avatar" ([bool]$titleLine) $(if ($titleLine) { $titleLine } else { "title Homer did not change the avatar" })
+  $titleSeen = Wait-After $mockLog " TITLE Homer$" $titleMock 5
+  Start-Sleep -Seconds 3
+  $titleLine = @(Read-Lines $deskLog) | Select-Object -Skip $titleMark | Where-Object { $_ -match "avatar homer" } | Select-Object -First 1
+  # 2.5.0: the avatar follows only verified transfers/wakes, manual picks and idle (avatar.ts), never the chat title.
+  Add-Check "live chat title does not move the avatar" ([bool]$titleSeen -and -not $titleLine) "title=$titleSeen avatar=$titleLine"
   $logged = @(Read-Lines $deskLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "blank-ui"), "1")
   Start-Sleep -Seconds 3
   $falseLive = @(Read-Lines $deskLog) | Select-Object -Skip $logged | Where-Object { $_ -match "call \S+->live" -or $_ -match "status live" -or $_ -match "unknown-no-start|assume-live" } | Select-Object -First 1
   Add-Check "never live without Hang up" (-not $falseLive) $(if ($falseLive) { $falseLive } else { "no live status without Hang up" })
-  $modalMark = @(Read-Lines $mockLog).Count
+  # 2.5.0: End and chat is handled only inside a transfer (transfer.ts step 3). Restart the stand-in into a live call
+  # with Hang up, arm the modal for the next sidebar click and transfer to Marge (not the current avatar, so no noop).
+  Copy-Item $mockLog (Join-Path $Evidence "mock.log") -Force -ErrorAction SilentlyContinue
   $modalDesk = @(Read-Lines $deskLog).Count
-  [System.IO.File]::WriteAllText((Join-Path $control "end-chat"), "1")
-  $modalLine = Wait-Line $mockLog " MODAL" 5
+  $modalReady = Start-Mock @()
+  $modalMark = @(Read-Lines $mockLog).Count
+  [System.IO.File]::WriteAllText((Join-Path $control "end-chat-on-open"), "1")
+  $modalLine = $null
+  if ($modalReady -and (Start-Transfer 86 "Marge")) { $modalLine = Wait-After $mockLog " MODAL$" $modalMark 20 }
+  $modalAt = Stamp $modalLine
   $endLine = $null
   $startAfter = $null
   $modalDeadline = (Get-Date).AddSeconds(12)
@@ -489,7 +494,8 @@ try {
   $hangupSeen = $null
   $liveDeadline = (Get-Date).AddSeconds(8)
   while ((Get-Date) -lt $liveDeadline -and (-not $liveAfter -or -not $hangupSeen)) {
-    $afterModal = @(Read-Lines $deskLog) | Select-Object -Skip $modalDesk
+    # Only lines after MODAL count: the restarted stand-in's startup Hang up made the old call live first.
+    $afterModal = @(Read-Lines $deskLog) | Select-Object -Skip $modalDesk | Where-Object { $modalAt -and (Stamp $_) -ge $modalAt }
     if (-not $liveAfter) { $liveAfter = $afterModal | Where-Object { $_ -match "call \S+->live" } | Select-Object -First 1 }
     if (-not $hangupSeen) { $hangupSeen = $afterModal | Where-Object { $_ -match "poll .*Hang up" } | Select-Object -First 1 }
     if (-not $liveAfter -or -not $hangupSeen) { Start-Sleep -Milliseconds 200 }
@@ -499,7 +505,7 @@ try {
   Add-Check "phase changes are logged" ($phaseLog.Count -ge 1) $(if ($phaseLog[0]) { $phaseLog[0] } else { "no phase log" })
 
   # ===== 2.5.0 scenarios (fresh stand-in per scenario; mock.log of the main flow is kept first) =====
-  Copy-Item $mockLog (Join-Path $Evidence "mock.log") -Force -ErrorAction SilentlyContinue
+  Copy-Item $mockLog (Join-Path $Evidence "mock-modal.log") -Force -ErrorAction SilentlyContinue
 
   # 1. --start-delay 600 and --hangup-lag 500
   Invoke-Scenario "2.5.0 start-delay and hangup-lag" {
@@ -510,7 +516,14 @@ try {
     $hang = Read-Lines $mockLog | Where-Object { $_ -match " HANGUP$" } | Select-Object -First 1
     $gone = Read-Lines $mockLog | Where-Object { $_ -match "HANGUP_REMOVED" } | Select-Object -First 1
     $st = Read-Lines $mockLog | Where-Object { $_ -match " START$" } | Select-Object -First 1
-    $liveL = Wait-After $deskLog "call \S+->live" $deskMark 8
+    # 2.5.0: the restarted stand-in shows Hang up at startup (old call goes live first); only a live at/after START is the new call.
+    $stAt = Stamp $st
+    $liveL = $null
+    $liveDeadline = (Get-Date).AddSeconds(8)
+    while ($stAt -and (Get-Date) -lt $liveDeadline -and -not $liveL) {
+      $liveL = @(Read-Lines $deskLog) | Select-Object -Skip $deskMark | Where-Object { $_ -match "call \S+->live" -and (Stamp $_) -ge $stAt } | Select-Object -First 1
+      if (-not $liveL) { Start-Sleep -Milliseconds 200 }
+    }
     Shot "11-250-delay-lag.png"
     $lag = Delta $hang $gone
     Add-Check "hangup-lag 500: Hang up outlives the click" ($lag -ge 0.4) "hangup=$hang removed=$gone lag=$lag"
@@ -523,8 +536,10 @@ try {
   # 2. --modal-first-click-ignored
   Invoke-Scenario "2.5.0 modal first click ignored" {
     if (-not (Start-Mock @("--modal-first-click-ignored"))) { Add-Check "2.5.0 first-click stand-in" $false "mock never READY"; return }
-    [System.IO.File]::WriteAllText((Join-Path $control "end-chat"), "1")
-    $modal = Wait-Line $mockLog " MODAL" 5
+    # 2.5.0: the modal is handled only inside a transfer, so arm it for the next sidebar click and transfer.
+    [System.IO.File]::WriteAllText((Join-Path $control "end-chat-on-open"), "1")
+    if (-not (Start-Transfer 102 "Marge")) { Add-Check "2.5.0 first-click call armed" $false "probe arm did not reach calling"; return }
+    $modal = Wait-Line $mockLog " MODAL" 20
     $ign = Wait-Line $mockLog "ENDCHAT_IGNORED" 12
     $end = Wait-Line $mockLog " ENDCHAT$" 12
     $st = Wait-Line $mockLog " START$" 12
@@ -537,14 +552,17 @@ try {
   Invoke-Scenario "2.5.0 modal never closes" {
     if (-not (Start-Mock @("--modal-never-closes"))) { Add-Check "2.5.0 never-closes stand-in" $false "mock never READY"; return }
     $deskMark = @(Read-Lines $deskLog).Count
-    [System.IO.File]::WriteAllText((Join-Path $control "end-chat"), "1")
-    $modal = Wait-Line $mockLog " MODAL" 5
+    # 2.5.0: modal inside a transfer (armed for the next sidebar click); only desk lines after the modal count.
+    [System.IO.File]::WriteAllText((Join-Path $control "end-chat-on-open"), "1")
+    if (-not (Start-Transfer 103 "Homer")) { Add-Check "2.5.0 never-closes call armed" $false "probe arm did not reach calling"; return }
+    $modal = Wait-Line $mockLog " MODAL" 20
+    $modalAt = Stamp $modal
     Start-Sleep -Seconds 12
     $lines = @(Read-Lines $mockLog)
     $stuck = @($lines | Where-Object { $_ -match "ENDCHAT_STUCK" })
     $closed = $lines | Where-Object { $_ -match " ENDCHAT$" } | Select-Object -First 1
     $st = $lines | Where-Object { $_ -match " START$" } | Select-Object -First 1
-    $liveL = @(Read-Lines $deskLog) | Select-Object -Skip $deskMark | Where-Object { $_ -match "call \S+->live" } | Select-Object -First 1
+    $liveL = @(Read-Lines $deskLog) | Select-Object -Skip $deskMark | Where-Object { $_ -match "call \S+->live" -and $modalAt -and (Stamp $_) -ge $modalAt } | Select-Object -First 1
     Shot "13-250-modal-stuck.png"
     Add-Check "Popp clicks End and chat while the modal is stuck" ([bool]$modal -and $stuck.Count -ge 1) "modal=$modal stuckClicks=$($stuck.Count)"
     Add-Check "stuck modal never closes or restarts a call" (-not $closed -and -not $st) "end=$closed start=$st"

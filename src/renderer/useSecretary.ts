@@ -31,6 +31,8 @@ const MIC_TAIL_MS = 800;
 const POLL_MS = 700;
 const TICK_MS = 250;
 const MAX_NOTICES = 4;
+/** A probe partial is one whole phrase. Its utterance is closed after the 1.2 s debounce plus two ticks. */
+const PROBE_END_MS = 1700;
 
 type Bridge = ReturnType<typeof getBridge>;
 type PollResult = Awaited<ReturnType<Bridge["secretaryPoll"]>>;
@@ -185,6 +187,7 @@ export function useSecretary(settings: Settings): {
   const connectedAtRef = useRef(0);
   const utteranceSeqRef = useRef(0);
   const utteranceRef = useRef("u0");
+  const probeSeqRef = useRef(0);
   const muteKeyRef = useRef("");
   const silenceRef = useRef<SilenceBookkeepingState>(initialSilenceState());
   const pollLogAt = useRef(0);
@@ -595,6 +598,17 @@ export function useSecretary(settings: Settings): {
       await handleFinalText(utteranceId, text);
     };
 
+    // Each probe partial is one whole phrase (like one VAD utterance), so it gets its own utterance id.
+    // Sharing utteranceRef ("u0" while the probe denies the mic) let the next phrase overwrite a held
+    // transfer before the 1.2 s debounce could commit it. After PROBE_END_MS the utterance is closed with a
+    // debouncer final, as a mic segment would close it (a commit already made is a duplicate; an unknown name reports a miss).
+    const probeTimers = new Set<ReturnType<typeof setTimeout>>();
+    const endProbeUtterance = (utteranceId: string, text: string) => {
+      if (selfMuteCommand(text) || statusRef.current === "muted") return;
+      if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") return;
+      debouncerRef.current?.onFinal(utteranceId, text, Date.now());
+    };
+
     const stopProbe = bridge.onTransferProbe((message) => {
       if (stopped) return;
       if (message.kind === "arm") {
@@ -607,7 +621,14 @@ export function useSecretary(settings: Settings): {
       setHeard((count) => count + 1);
       if (text) {
         setHeardLine(text);
-        handlePartialText(utteranceRef.current, text);
+        probeSeqRef.current += 1;
+        const utteranceId = `p${probeSeqRef.current}`;
+        handlePartialText(utteranceId, text);
+        const timer = setTimeout(() => {
+          probeTimers.delete(timer);
+          if (!stopped) endProbeUtterance(utteranceId, text);
+        }, PROBE_END_MS);
+        probeTimers.add(timer);
       }
     });
 
@@ -685,6 +706,7 @@ export function useSecretary(settings: Settings): {
     return () => {
       stopped = true;
       stopProbe();
+      for (const timer of probeTimers) clearTimeout(timer);
       clearInterval(pollTimer);
       clearInterval(tickTimer);
       runnerRef.current?.cancel();
