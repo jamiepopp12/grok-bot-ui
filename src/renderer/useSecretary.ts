@@ -616,9 +616,12 @@ export function useSecretary(settings: Settings): {
         return;
       }
       const result = debouncerRef.current?.onFinal(utteranceId, text, Date.now()) ?? "none";
-      // Spoken hang-up follows the mic final path. Transfers were already handled by the debouncer above.
+      // onFinal above already marked this utterance done, so handleFinalText would see "duplicate"
+      // and never reach its hang-up branch. Run the same hang-up action directly.
       if (result !== "none" || isMessageLine(text) || localIntent(text).type !== "hangup") return;
-      void handleFinalText(utteranceId, text);
+      if (statusRef.current === "idle") return;
+      bridge.deskLog("probe hangup delivered");
+      void runHangup("spoken");
     };
 
     const stopProbe = bridge.onTransferProbe((message) => {

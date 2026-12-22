@@ -24,15 +24,29 @@ public static class CoverWatch {
 
 $topmost = New-Object System.IntPtr -ArgumentList ([int]-1)
 $flags = [uint32]19
+# Process-name cache (cleared every 2 s). Get-Process per window per loop made the real loop far slower than 25 ms.
+$nameCache = @{}
+$cacheClock = [System.Diagnostics.Stopwatch]::StartNew()
+function Get-ProcName([int]$id) {
+  if ($script:nameCache.ContainsKey($id)) { return [string]$script:nameCache[$id] }
+  $found = ""
+  $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+  if ($p) { $found = $p.ProcessName }
+  $script:nameCache[$id] = $found
+  return $found
+}
 while ($true) {
   $name = ""
   try {
+    if ($cacheClock.ElapsedMilliseconds -gt 2000) {
+      $nameCache.Clear()
+      $cacheClock.Restart()
+    }
     $foreground = [CoverWatch]::GetForegroundWindow()
     $foregroundId = [uint32]0
     [void][CoverWatch]::GetWindowThreadProcessId($foreground, [ref]$foregroundId)
     if ($foregroundId -ne 0) {
-      $foregroundProc = Get-Process -Id $foregroundId -ErrorAction SilentlyContinue
-      if ($foregroundProc) { $name = $foregroundProc.ProcessName }
+      $name = Get-ProcName ([int]$foregroundId)
     }
     $handles = New-Object System.Collections.Generic.List[IntPtr]
     $callback = [CoverWatch+EnumProc]{
@@ -50,15 +64,14 @@ while ($true) {
     for ($i = 0; $i -lt $handles.Count; $i++) {
       $procId = [uint32]0
       [void][CoverWatch]::GetWindowThreadProcessId($handles[$i], [ref]$procId)
-      $proc = $null
-      if ($procId -ne 0) { $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue }
       $procName = ""
-      if ($proc) { $procName = $proc.ProcessName }
+      if ($procId -ne 0 -and $procId -ne [uint32]$PoppPid) { $procName = Get-ProcName ([int]$procId) }
       if ($grokIndex -lt 0 -and $procName -eq "Grok Bot") { $grokIndex = $i }
       if ($PoppPid -ne 0 -and $procId -eq [uint32]$PoppPid -and $poppIndex -lt 0) {
         $popp = $handles[$i]
         $poppIndex = $i
       }
+      if ($poppIndex -ge 0 -and $grokIndex -ge 0) { break }
     }
     if ($popp -ne [IntPtr]::Zero -and $grokIndex -ge 0 -and $grokIndex -lt $poppIndex) {
       [void][CoverWatch]::SetWindowPos($popp, $topmost, 0, 0, 0, 0, $flags)
