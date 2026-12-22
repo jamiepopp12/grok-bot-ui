@@ -273,6 +273,13 @@ namespace MockGrok
             activeBot = shortName;
             Log("SIDEBAR " + shortName);
             NameChat(title);
+            // The 200 ms tick may not have read "end-chat-on-open" yet: consume it here too so the arming cannot race the click.
+            string armFile = Path.Combine(controlDir, "end-chat-on-open");
+            if (!modalOnOpen && File.Exists(armFile))
+            {
+                try { File.Delete(armFile); } catch { }
+                modalOnOpen = true;
+            }
             if (!modalOnOpen) return;
             modalOnOpen = false;
             ShowEndChat();

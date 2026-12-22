@@ -5,6 +5,8 @@ try {
   Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Collections.Generic;
+using System.Diagnostics;
 public static class CoverWatch {
   public delegate bool EnumProc(IntPtr hwnd, IntPtr lparam);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, IntPtr lparam);
@@ -13,6 +15,65 @@ public static class CoverWatch {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, ref uint processId);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+  const uint SwpFlags = 19; // SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+  static readonly List<IntPtr> handles = new List<IntPtr>();
+  static readonly List<uint> pids = new List<uint>();
+  static readonly Stopwatch clock = Stopwatch.StartNew();
+  static readonly IntPtr HwndTopmost = new IntPtr(-1);
+  static readonly EnumProc collect = Collect;
+  static Dictionary<uint, string> names = new Dictionary<uint, string>();
+  static long refreshedAt = -1000000;
+  static bool Collect(IntPtr hwnd, IntPtr lparam) {
+    if (!IsWindowVisible(hwnd)) return true;
+    if (IsIconic(hwnd)) return true;
+    uint pid = 0;
+    GetWindowThreadProcessId(hwnd, ref pid);
+    handles.Add(hwnd);
+    pids.Add(pid);
+    return handles.Count < 80;
+  }
+  // One process snapshot fills the whole pid -> name map. Failed lookups are never cached.
+  static void Refresh(long now) {
+    Dictionary<uint, string> fresh = new Dictionary<uint, string>();
+    foreach (Process p in Process.GetProcesses()) {
+      try { fresh[(uint)p.Id] = p.ProcessName; } catch { } finally { p.Dispose(); }
+    }
+    names = fresh;
+    refreshedAt = now;
+  }
+  static string NameOf(uint pid) {
+    string n;
+    if (names.TryGetValue(pid, out n)) return n;
+    long now = clock.ElapsedMilliseconds;
+    if (now - refreshedAt < 100) return "";
+    Refresh(now);
+    return names.TryGetValue(pid, out n) ? n : "";
+  }
+  // One scan per call: returns the foreground process name and raises Popp windows that sit below the first Grok Bot window.
+  public static string Tick(uint poppPid) {
+    long now = clock.ElapsedMilliseconds;
+    if (now - refreshedAt > 2000) Refresh(now);
+    string fgName = "";
+    uint fgPid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), ref fgPid);
+    if (fgPid != 0) fgName = NameOf(fgPid);
+    handles.Clear();
+    pids.Clear();
+    EnumWindows(collect, IntPtr.Zero);
+    int grok = -1;
+    for (int i = 0; i < handles.Count && grok < 0; i++) {
+      uint pid = pids[i];
+      if (pid == 0 || pid == poppPid) continue;
+      if (NameOf(pid) == "Grok Bot") grok = i;
+    }
+    if (grok >= 0 && poppPid != 0) {
+      // Every visible Popp window below Grok, bottom first so their relative order is kept (not only the first one found).
+      for (int j = handles.Count - 1; j > grok; j--) {
+        if (pids[j] == poppPid) SetWindowPos(handles[j], HwndTopmost, 0, 0, 0, 0, SwpFlags);
+      }
+    }
+    return fgName;
+  }
 }
 '@
 } catch {
@@ -22,66 +83,30 @@ public static class CoverWatch {
   exit 1
 }
 
-$topmost = New-Object System.IntPtr -ArgumentList ([int]-1)
-$flags = [uint32]19
-# Process-name cache (cleared every 2 s). Get-Process per window per loop made the real loop far slower than 25 ms.
-$nameCache = @{}
-$cacheClock = [System.Diagnostics.Stopwatch]::StartNew()
-function Get-ProcName([int]$id) {
-  if ($script:nameCache.ContainsKey($id)) { return [string]$script:nameCache[$id] }
-  $found = ""
-  $p = Get-Process -Id $id -ErrorAction SilentlyContinue
-  if ($p) { $found = $p.ProcessName }
-  $script:nameCache[$id] = $found
-  return $found
-}
+# One C# call per loop does the whole scan (no per-window PowerShell callbacks, no Get-Process). Output is throttled:
+# a line when the foreground name changes, every 80 ms while it is Grok (main.ts raises Popp at >= 80 ms), else every 500 ms.
+$last = $null
+$sinceOut = [System.Diagnostics.Stopwatch]::StartNew()
+$sinceErr = [System.Diagnostics.Stopwatch]::StartNew()
 while ($true) {
   $name = ""
   try {
-    if ($cacheClock.ElapsedMilliseconds -gt 2000) {
-      $nameCache.Clear()
-      $cacheClock.Restart()
-    }
-    $foreground = [CoverWatch]::GetForegroundWindow()
-    $foregroundId = [uint32]0
-    [void][CoverWatch]::GetWindowThreadProcessId($foreground, [ref]$foregroundId)
-    if ($foregroundId -ne 0) {
-      $name = Get-ProcName ([int]$foregroundId)
-    }
-    $handles = New-Object System.Collections.Generic.List[IntPtr]
-    $callback = [CoverWatch+EnumProc]{
-      param($hwnd, $lparam)
-      if (-not [CoverWatch]::IsWindowVisible($hwnd)) { return $true }
-      if ([CoverWatch]::IsIconic($hwnd)) { return $true }
-      $script:handles.Add($hwnd)
-      return ($script:handles.Count -lt 80)
-    }
-    $script:handles = $handles
-    [void][CoverWatch]::EnumWindows($callback, [IntPtr]::Zero)
-    $popp = [IntPtr]::Zero
-    $poppIndex = -1
-    $grokIndex = -1
-    for ($i = 0; $i -lt $handles.Count; $i++) {
-      $procId = [uint32]0
-      [void][CoverWatch]::GetWindowThreadProcessId($handles[$i], [ref]$procId)
-      $procName = ""
-      if ($procId -ne 0 -and $procId -ne [uint32]$PoppPid) { $procName = Get-ProcName ([int]$procId) }
-      if ($grokIndex -lt 0 -and $procName -eq "Grok Bot") { $grokIndex = $i }
-      if ($PoppPid -ne 0 -and $procId -eq [uint32]$PoppPid -and $poppIndex -lt 0) {
-        $popp = $handles[$i]
-        $poppIndex = $i
-      }
-      if ($poppIndex -ge 0 -and $grokIndex -ge 0) { break }
-    }
-    if ($popp -ne [IntPtr]::Zero -and $grokIndex -ge 0 -and $grokIndex -lt $poppIndex) {
-      [void][CoverWatch]::SetWindowPos($popp, $topmost, 0, 0, 0, 0, $flags)
-    }
+    $name = [string][CoverWatch]::Tick([uint32]$PoppPid)
   } catch {
-    $detail = ("$_") -replace '[\r\n"]', ' '
-    if ($detail.Length -gt 240) { $detail = $detail.Substring(0, 240) }
-    Write-Output ('{"foreground":"","error":"' + $detail + '"}')
+    if ($sinceErr.ElapsedMilliseconds -ge 1000) {
+      $sinceErr.Restart()
+      $detail = ("$_") -replace '[\r\n"]', ' '
+      if ($detail.Length -gt 240) { $detail = $detail.Substring(0, 240) }
+      Write-Output ('{"foreground":"","error":"' + $detail + '"}')
+    }
   }
-  $safe = ($name -replace '"', '')
-  Write-Output ('{"foreground":"' + $safe + '"}')
+  $interval = 500
+  if ($name -match "grok") { $interval = 80 }
+  if ($name -ne $last -or $sinceOut.ElapsedMilliseconds -ge $interval) {
+    $last = $name
+    $sinceOut.Restart()
+    $safe = ($name -replace '"', '')
+    Write-Output ('{"foreground":"' + $safe + '"}')
+  }
   Start-Sleep -Milliseconds 25
 }
