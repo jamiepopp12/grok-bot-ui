@@ -15,6 +15,13 @@ public static class CoverWatch {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, ref uint processId);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+  public delegate void WinEventProc(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
+  [StructLayout(LayoutKind.Sequential)] public struct Msg { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptX; public int ptY; }
+  [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmod, WinEventProc proc, uint idProcess, uint idThread, uint flags);
+  [DllImport("user32.dll")] public static extern uint MsgWaitForMultipleObjects(uint count, IntPtr pHandles, bool waitAll, uint ms, uint wakeMask);
+  [DllImport("user32.dll")] public static extern bool PeekMessage(out Msg msg, IntPtr hwnd, uint min, uint max, uint remove);
+  [DllImport("user32.dll")] public static extern bool TranslateMessage(ref Msg msg);
+  [DllImport("user32.dll")] public static extern IntPtr DispatchMessage(ref Msg msg);
   const uint SwpFlags = 19; // SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
   static readonly List<IntPtr> handles = new List<IntPtr>();
   static readonly List<uint> pids = new List<uint>();
@@ -22,6 +29,13 @@ public static class CoverWatch {
   static readonly Stopwatch clock = Stopwatch.StartNew();
   static readonly IntPtr HwndTopmost = new IntPtr(-1);
   static readonly EnumProc collect = Collect;
+  const uint QsAllInput = 0x04FF; // QS_ALLINPUT
+  const uint PmRemove = 1; // PM_REMOVE
+  static readonly WinEventProc hookProc = OnWinEvent; // static field keeps the delegate rooted (no GC)
+  static readonly List<IntPtr> hooks = new List<IntPtr>();
+  static uint watchPid;
+  static bool scanning;
+  static string lastFg = "";
   static Dictionary<uint, string> names = new Dictionary<uint, string>();
   static long refreshedAt = -1000000;
   static bool Collect(IntPtr hwnd, IntPtr lparam) {
@@ -50,8 +64,8 @@ public static class CoverWatch {
     Refresh(now);
     return names.TryGetValue(pid, out n) ? n : "";
   }
-  // One scan per call: returns the foreground process name and raises Popp windows that sit below the first Grok Bot window.
-  public static string Tick(uint poppPid) {
+  // The scan itself: returns the foreground process name and raises Popp windows that sit below the first Grok Bot window.
+  static string ScanCore(uint poppPid) {
     long now = clock.ElapsedMilliseconds;
     if (now - refreshedAt > 2000) Refresh(now);
     string fgName = "";
@@ -76,6 +90,40 @@ public static class CoverWatch {
     }
     return fgName;
   }
+  // Shared by Tick (polling fallback) and the WinEvent callback. The guard stops a re-entrant scan.
+  static string Scan(uint poppPid) {
+    if (scanning) return lastFg;
+    scanning = true;
+    try { lastFg = ScanCore(poppPid); } finally { scanning = false; }
+    return lastFg;
+  }
+  public static string Tick(uint poppPid) {
+    return Scan(poppPid);
+  }
+  static void OnWinEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time) {
+    if (idObject != 0) return; // OBJID_WINDOW only
+    try { Scan(watchPid); } catch { }
+  }
+  // Hooks foreground change, minimize end and z-order reorder. Callbacks arrive on this thread only while Wait pumps messages.
+  public static bool Install(uint poppPid) {
+    watchPid = poppPid;
+    if (hooks.Count > 0) return true;
+    uint[] events = new uint[] { 0x0003, 0x0017, 0x8004 }; // FOREGROUND, MINIMIZEEND, REORDER
+    foreach (uint e in events) {
+      IntPtr h = SetWinEventHook(e, e, IntPtr.Zero, hookProc, 0, 0, 0); // WINEVENT_OUTOFCONTEXT
+      if (h != IntPtr.Zero) hooks.Add(h);
+    }
+    return hooks.Count > 0;
+  }
+  // Waits up to ms but wakes on pending messages, then dispatches them so hook callbacks run.
+  public static void Wait(uint ms) {
+    MsgWaitForMultipleObjects(0, IntPtr.Zero, false, ms, QsAllInput);
+    Msg msg;
+    while (PeekMessage(out msg, IntPtr.Zero, 0, 0, PmRemove)) {
+      TranslateMessage(ref msg);
+      DispatchMessage(ref msg);
+    }
+  }
 }
 '@
 } catch {
@@ -90,6 +138,9 @@ public static class CoverWatch {
 $last = $null
 $sinceOut = [System.Diagnostics.Stopwatch]::StartNew()
 $sinceErr = [System.Diagnostics.Stopwatch]::StartNew()
+# Event hooks re-raise Popp as soon as Grok changes state; the loop still ticks every 25 ms as a fallback.
+$hooked = $false
+try { $hooked = [CoverWatch]::Install([uint32]$PoppPid) } catch { $hooked = $false }
 while ($true) {
   $name = ""
   try {
@@ -110,5 +161,9 @@ while ($true) {
     $safe = ($name -replace '"', '')
     Write-Output ('{"foreground":"' + $safe + '"}')
   }
-  Start-Sleep -Milliseconds 25
+  if ($hooked) {
+    try { [CoverWatch]::Wait(25) } catch { Start-Sleep -Milliseconds 25 }
+  } else {
+    Start-Sleep -Milliseconds 25
+  }
 }

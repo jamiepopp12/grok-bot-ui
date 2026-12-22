@@ -13,6 +13,7 @@ public class Sample
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
 
     static readonly List<string> Rows = new List<string>();
 
@@ -29,8 +30,11 @@ public class Sample
 
     public static void Main()
     {
+        IntPtr fgNow = GetForegroundWindow();
+        int zCounter = 0;
         EnumProc proc = delegate(IntPtr hwnd, IntPtr lparam)
         {
+            int zi = zCounter++;
             if (!IsWindowVisible(hwnd) || Rows.Count >= 40) return true;
             StringBuilder title = new StringBuilder(512);
             GetWindowText(hwnd, title, title.Capacity);
@@ -40,7 +44,10 @@ public class Sample
             GetWindowThreadProcessId(hwnd, out pid);
             long style = GetWindowLongPtr(hwnd, -20).ToInt64();
             bool top = (style & 8L) != 0;
-            Rows.Add("{\"process\":\"" + Esc(ProcessName(pid)) + "\",\"title\":\"" + Esc(text) + "\",\"topmost\":" + (top ? "true" : "false") + "}");
+            Rows.Add("{\"process\":\"" + Esc(ProcessName(pid)) + "\",\"title\":\"" + Esc(text) + "\",\"topmost\":" + (top ? "true" : "false")
+                + ",\"hwnd\":\"0x" + hwnd.ToInt64().ToString("x") + "\",\"minimized\":" + (IsIconic(hwnd) ? "true" : "false")
+                + ",\"visible\":" + (IsWindowVisible(hwnd) ? "true" : "false") + ",\"foreground\":" + (hwnd == fgNow ? "true" : "false")
+                + ",\"z\":" + zi + "}");
             return true;
         };
         EnumWindows(proc, IntPtr.Zero);

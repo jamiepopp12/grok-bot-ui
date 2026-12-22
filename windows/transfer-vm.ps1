@@ -19,6 +19,7 @@ $deskLog = Join-Path $env:APPDATA "Grok UI\logs\desk.log"
 $probe = Join-Path $env:APPDATA "Grok UI\probe\in"
 $checks = New-Object System.Collections.Generic.List[object]
 $hops = New-Object System.Collections.Generic.List[object]
+$zdiag = New-Object System.Collections.Generic.List[object]
 $samples = New-Object System.Collections.Generic.List[string]
 $notes = New-Object System.Collections.Generic.List[string]
 $ffmpeg = $null
@@ -108,6 +109,22 @@ function Sample-Desktop {
   $raw = & $script:sampleExe
   $script:samples.Add($raw) | Out-Null
   return ($raw | ConvertFrom-Json)
+}
+
+function Add-ZDiag($sample, $index, $kind, $forceAt, $counted) {
+  try {
+    $wins = @()
+    foreach ($o in @($sample.order)) {
+      $t = [string]$o.title
+      $p = [string]$o.process
+      if ($p -eq "GrokBotUI" -or $p -eq "Grok Bot" -or $t -eq "Popp Bot" -or $t -eq "Grok Bot") {
+        $wins += [ordered]@{ hwnd = [string]$o.hwnd; title = $t; process = $p; minimized = $o.minimized; visible = $o.visible; foreground = $o.foreground; topmost = $o.topmost; z = $o.z }
+      }
+    }
+    $placed = Popp-Above $sample
+    $ms = [int]((Get-Date).ToUniversalTime() - $forceAt).TotalMilliseconds
+    $script:zdiag.Add([ordered]@{ index = [int]$index; kind = [string]$kind; ms = $ms; counted = [bool]$counted; above = [bool]$placed.above; foreground = [string]$sample.foreground; windows = @($wins) }) | Out-Null
+  } catch { }
 }
 
 function Popp-Above($sample) {
@@ -357,8 +374,10 @@ function Write-Report {
     hops = @($script:hops.ToArray())
     latency = $lat
     checks = $script:checks
+    zorderSamples = @($script:zdiag.ToArray())
   }
-  ($rep | ConvertTo-Json -Depth 6) | Set-Content -Path (Join-Path $Evidence "report.json") -Encoding utf8
+  try { $json = ($rep | ConvertTo-Json -Depth 6 -ErrorAction Stop) } catch { $rep.Remove("zorderSamples"); $json = ($rep | ConvertTo-Json -Depth 6) }
+  $json | Set-Content -Path (Join-Path $Evidence "report.json") -Encoding utf8
   $script:reportWritten = $true
 }
 
@@ -503,15 +522,18 @@ try {
   $fightDeadline = (Get-Date).AddSeconds(30)
   $shotForce = $false
   $shotRestore = $false
+  $zIdx = 0
   while ((Get-Date) -lt $fightDeadline) {
     $sample = Sample-Desktop
     $elapsed = ((Get-Date).ToUniversalTime() - $forceAt).TotalSeconds
     $fightFocus += [string]$sample.foreground
+    $zIdx++; Add-ZDiag $sample $zIdx "sample" $forceAt ($elapsed -ge 1.5)
     if ($elapsed -ge 1.5) {
       $placed = Popp-Above $sample
       if (-not $placed.above) {
         Start-Sleep -Milliseconds 200
         $sample = Sample-Desktop
+        $zIdx++; Add-ZDiag $sample $zIdx "resample" $forceAt $true
         $placed = Popp-Above $sample
       }
       $fightAbove += [bool]$placed.above
@@ -875,6 +897,7 @@ try {
   $timing += $transferSummary
   $timing += @($notes)
   $samples | Set-Content -Path (Join-Path $Evidence "z-order.jsonl") -Encoding utf8
+  try { @($script:zdiag.ToArray() | ForEach-Object { $_ | ConvertTo-Json -Depth 6 -Compress }) | Set-Content -Path (Join-Path $Evidence "z-order-diag.jsonl") -Encoding utf8 } catch { }
   $timing | Set-Content -Path (Join-Path $Evidence "timing.log") -Encoding utf8
   $offload = Join-Path $env:LOCALAPPDATA "Grok UI\offload"
   if (Test-Path $offload) {
@@ -888,6 +911,21 @@ try {
   }
   if ($failed.Count -gt 0) {
     $failed | ForEach-Object { Write-Output ("FAIL " + $_.name + " " + $_.detail) }
+    try {
+      if (@($failed | Where-Object { $_.name -eq "z-order for 30s of force and restore" }).Count -gt 0) {
+        $zl = @($script:zdiag.ToArray())
+        $want = @{}
+        for ($zi = 0; $zi -lt $zl.Count; $zi++) {
+          if ($zl[$zi].counted -and -not $zl[$zi].above) {
+            $want[$zi] = $true
+            if (($zi + 1) -lt $zl.Count -and $zl[$zi + 1].kind -eq "resample") { $want[$zi + 1] = $true }
+          }
+        }
+        for ($zi = 0; $zi -lt $zl.Count; $zi++) {
+          if ($want.ContainsKey($zi)) { Write-Output ("ZDIAG " + ($zl[$zi] | ConvertTo-Json -Depth 6 -Compress)) }
+        }
+      }
+    } catch { }
     Write-Output "----- desk.log (tail) -----"
     @(Read-Lines $deskLog) | Select-Object -Last 40 | ForEach-Object { Write-Output $_ }
     Write-Output "----- mock.log (tail) -----"
