@@ -4,7 +4,7 @@
     "file_webm": "emotes/idle.webm",
     "file_mp4": "emotes/idle.mp4",
     "loop": true,
-    "durationMs": 6000,
+    "durationMs": 4000,
     "state": "idle",
     "category": "core"
   },
@@ -13,7 +13,7 @@
     "file_webm": "emotes/listening.webm",
     "file_mp4": "emotes/listening.mp4",
     "loop": false,
-    "durationMs": 3934,
+    "durationMs": 4000,
     "state": "listening",
     "category": "core"
   },
@@ -22,7 +22,7 @@
     "file_webm": "emotes/talking.webm",
     "file_mp4": "emotes/talking.mp4",
     "loop": true,
-    "durationMs": 6000,
+    "durationMs": 4000,
     "state": "speaking",
     "category": "core"
   },
@@ -31,7 +31,7 @@
     "file_webm": "emotes/thinking.webm",
     "file_mp4": "emotes/thinking.mp4",
     "loop": false,
-    "durationMs": 4934,
+    "durationMs": 4000,
     "state": "thinking",
     "category": "core"
   },
@@ -76,7 +76,7 @@
     "file_webm": "emotes/dance-groove.webm",
     "file_mp4": "emotes/dance-groove.mp4",
     "loop": true,
-    "durationMs": 6000,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "dance"
   },
@@ -85,7 +85,7 @@
     "file_webm": "emotes/dance-robot.webm",
     "file_mp4": "emotes/dance-robot.mp4",
     "loop": true,
-    "durationMs": 5934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "dance"
   },
@@ -94,7 +94,7 @@
     "file_webm": "emotes/dance-shuffle.webm",
     "file_mp4": "emotes/dance-shuffle.mp4",
     "loop": true,
-    "durationMs": 5934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "dance"
   },
@@ -103,7 +103,7 @@
     "file_webm": "emotes/dance-spin.webm",
     "file_mp4": "emotes/dance-spin.mp4",
     "loop": false,
-    "durationMs": 3934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "dance"
   },
@@ -112,7 +112,7 @@
     "file_webm": "emotes/victory-celebrate.webm",
     "file_mp4": "emotes/victory-celebrate.mp4",
     "loop": false,
-    "durationMs": 4934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "gesture"
   },
@@ -121,7 +121,7 @@
     "file_webm": "emotes/fist-pump.webm",
     "file_mp4": "emotes/fist-pump.mp4",
     "loop": false,
-    "durationMs": 3934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "gesture"
   },
@@ -130,7 +130,7 @@
     "file_webm": "emotes/arm-swing.webm",
     "file_mp4": "emotes/arm-swing.mp4",
     "loop": false,
-    "durationMs": 4934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "dance"
   },
@@ -139,7 +139,7 @@
     "file_webm": "emotes/cool-pose.webm",
     "file_mp4": "emotes/cool-pose.mp4",
     "loop": false,
-    "durationMs": 3934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "dance"
   },
@@ -148,7 +148,7 @@
     "file_webm": "emotes/hype-jump.webm",
     "file_mp4": "emotes/hype-jump.mp4",
     "loop": false,
-    "durationMs": 3934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "gesture"
   },
@@ -157,7 +157,7 @@
     "file_webm": "emotes/salute.webm",
     "file_mp4": "emotes/salute.mp4",
     "loop": false,
-    "durationMs": 3934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "gesture"
   },
@@ -166,7 +166,7 @@
     "file_webm": "emotes/flex.webm",
     "file_mp4": "emotes/flex.mp4",
     "loop": false,
-    "durationMs": 3934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "gesture"
   },
@@ -175,7 +175,7 @@
     "file_webm": "emotes/hero-hover.webm",
     "file_mp4": "emotes/hero-hover.mp4",
     "loop": true,
-    "durationMs": 5934,
+    "durationMs": 4000,
     "state": "idle",
     "category": "hero"
   },
@@ -184,7 +184,7 @@
     "file_webm": "emotes/hero-blast.webm",
     "file_mp4": "emotes/hero-blast.mp4",
     "loop": false,
-    "durationMs": 3934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "hero"
   },
@@ -193,7 +193,7 @@
     "file_webm": "emotes/hero-powerup.webm",
     "file_mp4": "emotes/hero-powerup.mp4",
     "loop": false,
-    "durationMs": 4934,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "hero"
   },
@@ -202,7 +202,7 @@
     "file_webm": "emotes/hero-landing.webm",
     "file_mp4": "emotes/hero-landing.mp4",
     "loop": false,
-    "durationMs": 4534,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "hero"
   },
@@ -211,7 +211,7 @@
     "file_webm": "emotes/happy.webm",
     "file_mp4": "emotes/happy.mp4",
     "loop": false,
-    "durationMs": 2000,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "gesture"
   },
@@ -229,7 +229,7 @@
     "file_webm": "emotes/surprised.webm",
     "file_mp4": "emotes/surprised.mp4",
     "loop": false,
-    "durationMs": 2000,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "gesture"
   },
@@ -238,7 +238,7 @@
     "file_webm": "emotes/confused.webm",
     "file_mp4": "emotes/confused.mp4",
     "loop": false,
-    "durationMs": 2400,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "gesture"
   },
@@ -247,7 +247,7 @@
     "file_webm": "emotes/excited.webm",
     "file_mp4": "emotes/excited.mp4",
     "loop": false,
-    "durationMs": 1767,
+    "durationMs": 4000,
     "state": "gesture",
     "category": "gesture"
   },
