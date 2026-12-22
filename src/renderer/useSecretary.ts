@@ -610,8 +610,15 @@ export function useSecretary(settings: Settings): {
     const probeTimers = new Set<ReturnType<typeof setTimeout>>();
     const endProbeUtterance = (utteranceId: string, text: string) => {
       if (selfMuteCommand(text) || statusRef.current === "muted") return;
-      if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") return;
-      debouncerRef.current?.onFinal(utteranceId, text, Date.now());
+      if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
+        // Wake phrase while idle: behave like a mic segment final. Other idle probe phrases stay dropped.
+        if (!jobRef.current && poppAddress(text).matched) void handleFinalText(utteranceId, text);
+        return;
+      }
+      const result = debouncerRef.current?.onFinal(utteranceId, text, Date.now()) ?? "none";
+      // Spoken hang-up follows the mic final path. Transfers were already handled by the debouncer above.
+      if (result !== "none" || isMessageLine(text) || localIntent(text).type !== "hangup") return;
+      void handleFinalText(utteranceId, text);
     };
 
     const stopProbe = bridge.onTransferProbe((message) => {

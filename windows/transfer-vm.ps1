@@ -354,7 +354,7 @@ function Write-Report {
     replyBlocked = [bool]$script:blocked
     replySpoken = [bool]$script:reply
     recording = $script:recording
-    hops = @($script:hops)
+    hops = @($script:hops.ToArray())
     latency = $lat
     checks = $script:checks
   }
@@ -807,6 +807,36 @@ try {
     Add-Check "click-mute-toggle sets mute=off" ([bool]($clickedOff -and $unmuteL) -and $offState -eq "mute=off name=Mute") "mock=$unmuteL uia=$offState"
     $seen = @(Read-Lines $deskLog) | Select-Object -Skip $deskMark | Where-Object { $_ -match "mute" }
     $script:notes.Add("mute-desk " + ($seen -join " | ")) | Out-Null
+  }
+
+  # 6. Wake latency: hang up a live call, then say the wake phrase while idle (wake -> "latency wake->hangup ms=").
+  Invoke-Scenario "2.5.0 wake latency" {
+    if (-not (Start-Mock @())) { Add-Check "wake latency stand-in" $false "mock never READY"; return }
+    $armMark = @(Read-Lines $deskLog).Count
+    $armed = $null
+    $armDeadline = (Get-Date).AddSeconds(25)
+    while ((Get-Date) -lt $armDeadline -and -not $armed) {
+      Send-Probe @{ id = 1; kind = "arm" }
+      $armed = Wait-After $deskLog "probe arm status=live" $armMark 2
+    }
+    if (-not $armed) { Add-Check "wake latency call live" $false "probe arm never reported status=live"; return }
+    $hangMock = @(Read-Lines $mockLog).Count
+    $hangDesk = @(Read-Lines $deskLog).Count
+    Send-Probe @{ id = 120; kind = "partial"; text = "hang up" }
+    $idleLine = Wait-After $deskLog 'call \S+->idle|status idle' $hangDesk 15
+    $hangLine = Wait-After $mockLog " HANGUP$" $hangMock 15
+    if (-not ($idleLine -and $hangLine)) { Add-Check "wake latency call hung up" $false "idle=$idleLine hangup=$hangLine"; return }
+    $wakeMock = @(Read-Lines $mockLog).Count
+    $wakeDesk = @(Read-Lines $deskLog).Count
+    Send-Probe @{ id = 121; kind = "partial"; text = "Popp Bot" }
+    $heard = Wait-After $deskLog "wake phrase heard" $wakeDesk 20
+    $latLine = Wait-After $deskLog "latency wake->hangup ms=" $wakeDesk 20
+    $wakeStart = Wait-After $mockLog " START$" $wakeMock 20
+    $wakeLive = Wait-After $deskLog 'call \S+->live' $wakeDesk 20
+    Shot "16-250-wake.png"
+    Add-Check "wake phrase while idle opens the call" ([bool]($heard -and $latLine)) "heard=$heard latency=$latLine start=$wakeStart live=$wakeLive"
+    Add-Check "wake latency logged" ([bool]$latLine) $(if ($latLine) { $latLine } else { "no latency wake->hangup line after the wake phrase" })
+    $script:notes.Add("wake-latency " + $latLine) | Out-Null
   }
 
   $recording = "skipped"
