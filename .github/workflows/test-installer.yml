@@ -44,12 +44,19 @@ jobs:
       - name: Transfer against a stand-in Grok Bot
         shell: pwsh
         run: |
-          1..5 | ForEach-Object {
-            $n = $_
+          $failedRuns = @()
+          foreach ($n in 1..5) {
             Write-Output "stand-in run $n"
             pwsh -NoProfile -ExecutionPolicy Bypass -File windows/transfer-vm.ps1 -Evidence "release/transfer-evidence/run-$n"
-            if ($LASTEXITCODE -ne 0) { throw "stand-in run $n failed" }
+            $code = $LASTEXITCODE
+            Write-Output "stand-in run $n exit code $code"
+            if ($code -ne 0) { $failedRuns += $n }
           }
+          if ($failedRuns.Count -gt 0) {
+            Write-Output "stand-in runs failed: $($failedRuns -join ', ')"
+            throw "stand-in run(s) failed: $($failedRuns -join ', ')"
+          }
+          Write-Output "all 5 stand-in runs passed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

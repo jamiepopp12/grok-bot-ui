@@ -279,6 +279,100 @@ function Read-Mute {
   return "mute=" + $(if ($state -eq "On") { "on" } elseif ($state -eq "Off") { "off" } else { $state }) + " name=$label"
 }
 
+# ---- fix7 robustness helpers ----
+
+# "o" format with fallbacks; never throws.
+function Format-Iso($dt) {
+  try { return $dt.ToString("o") } catch { }
+  try { return ("{0:o}" -f $dt) } catch { }
+  try { return [string]$dt } catch { return $null }
+}
+
+# ISO-8601 "o" string or $null for a datetime, datetimeoffset, string or (nested) array/collection; never throws.
+function Format-Stamp($value, [int]$depth = 0) {
+  try {
+    if ($null -eq $value) { return $null }
+    if ($value -is [System.Management.Automation.PSObject]) { $value = $value.PSObject.BaseObject }
+    if ($value -is [datetime]) { return (Format-Iso $value) }
+    if ($value -is [datetimeoffset]) { return (Format-Iso $value.UtcDateTime) }
+    if ($value -is [string]) {
+      $parsed = [datetimeoffset]::MinValue
+      $styles = [System.Globalization.DateTimeStyles]::AssumeUniversal
+      if ([datetimeoffset]::TryParse($value, [System.Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$parsed)) {
+        return (Format-Iso $parsed.UtcDateTime)
+      }
+      return $value
+    }
+    if ($value -is [System.Collections.IEnumerable]) {
+      if ($depth -ge 8) { return $null }
+      $last = $null
+      foreach ($item in $value) { if ($null -ne $item) { $last = $item } }
+      if ($null -eq $last) { return $null }
+      return (Format-Stamp $last ($depth + 1))
+    }
+    return [string]$value.ToString()
+  } catch {
+    try { return [string]$value } catch { return $null }
+  }
+}
+
+# Wake / transfer latency stats parsed from desk.log (whole run).
+function Get-DeskLatency {
+  $wakeMs = New-Object System.Collections.Generic.List[int]
+  $transferMs = New-Object System.Collections.Generic.List[int]
+  $allMs = New-Object System.Collections.Generic.List[int]
+  foreach ($deskText in @(Read-Lines $deskLog)) {
+    $wm = [regex]::Match([string]$deskText, 'latency wake->hangup ms=(\d+)')
+    if ($wm.Success) {
+      $wakeMs.Add([int]$wm.Groups[1].Value) | Out-Null
+      $allMs.Add([int]$wm.Groups[1].Value) | Out-Null
+    }
+    $tm = [regex]::Match([string]$deskText, 'latency transfer->hangup ms=(\d+)')
+    if ($tm.Success) {
+      $transferMs.Add([int]$tm.Groups[1].Value) | Out-Null
+      $allMs.Add([int]$tm.Groups[1].Value) | Out-Null
+    }
+  }
+  return [ordered]@{
+    wake = Get-LatencyStats $wakeMs.ToArray()
+    transfer = Get-LatencyStats $transferMs.ToArray()
+    all = Get-LatencyStats $allMs.ToArray()
+  }
+}
+
+# Builds and writes report.json from whatever state exists (script-scope variables).
+function Write-Report {
+  $failedNow = @($script:checks | Where-Object { -not $_.pass })
+  $lat = $script:latency
+  if ($null -eq $lat) { $lat = Get-DeskLatency }
+  $rep = [ordered]@{
+    pass = ($failedNow.Count -eq 0)
+    phraseAt = Format-Stamp $script:phraseAt
+    uiAt = Format-Stamp $script:uiAt
+    hangupAt = Format-Stamp $script:hangupAt
+    startAt = Format-Stamp $script:startAt
+    replyBlocked = [bool]$script:blocked
+    replySpoken = [bool]$script:reply
+    recording = $script:recording
+    hops = @($script:hops)
+    latency = $lat
+    checks = $script:checks
+  }
+  ($rep | ConvertTo-Json -Depth 6) | Set-Content -Path (Join-Path $Evidence "report.json") -Encoding utf8
+  $script:reportWritten = $true
+}
+
+# State the finally block needs to build a report even if the body throws early.
+$script:reportWritten = $false
+$phraseAt = $null
+$uiAt = $null
+$hangupAt = $null
+$startAt = $null
+$blocked = $null
+$reply = $null
+$recording = "not reached"
+$latency = $null
+
 $script:probeSeq = 0
 $script:sampleExe = Join-Path $work "Sample.exe"
 try {
@@ -727,46 +821,14 @@ try {
   Add-Check "screen recording" ($recording -eq "saved" -or $recording -eq "skipped") $recording
 
   # ---- latency summary from desk.log (whole run, all scenarios) ----
-  $wakeMs = New-Object System.Collections.Generic.List[int]
-  $transferMs = New-Object System.Collections.Generic.List[int]
-  $allMs = New-Object System.Collections.Generic.List[int]
-  foreach ($deskText in @(Read-Lines $deskLog)) {
-    $wm = [regex]::Match([string]$deskText, 'latency wake->hangup ms=(\d+)')
-    if ($wm.Success) {
-      $wakeMs.Add([int]$wm.Groups[1].Value) | Out-Null
-      $allMs.Add([int]$wm.Groups[1].Value) | Out-Null
-    }
-    $tm = [regex]::Match([string]$deskText, 'latency transfer->hangup ms=(\d+)')
-    if ($tm.Success) {
-      $transferMs.Add([int]$tm.Groups[1].Value) | Out-Null
-      $allMs.Add([int]$tm.Groups[1].Value) | Out-Null
-    }
-  }
-  $latency = [ordered]@{
-    wake = Get-LatencyStats $wakeMs.ToArray()
-    transfer = Get-LatencyStats $transferMs.ToArray()
-    all = Get-LatencyStats $allMs.ToArray()
-  }
+  $latency = Get-DeskLatency
   $wakeSummary = Format-Latency "wake" $latency["wake"]
   $transferSummary = Format-Latency "transfer" $latency["transfer"]
   Write-Output $wakeSummary
   Write-Output $transferSummary
 
   $failed = @($checks | Where-Object { -not $_.pass })
-  $report = [ordered]@{
-    pass = ($failed.Count -eq 0)
-    phraseAt = $phraseAt.ToString("o")
-    uiAt = $(if ($uiAt) { $uiAt.ToString("o") } else { $null })
-    hangupAt = $(if ($hangupAt) { $hangupAt.ToString("o") } else { $null })
-    startAt = $(if ($startAt) { $startAt.ToString("o") } else { $null })
-    replyBlocked = [bool]$blocked
-    replySpoken = [bool]$reply
-    recording = $recording
-    hops = @($hops)
-    latency = $latency
-    checks = $checks
-  }
-  ($report | ConvertTo-Json -Depth 6) | Set-Content -Path (Join-Path $Evidence "report.json") -Encoding utf8
+  Write-Report
   $timing = @()
   $timing += "phrase $phraseAt"
   $timing += "ui $uiLine"
@@ -800,7 +862,23 @@ try {
     throw "transfer vm failed"
   }
   Write-Output "transfer vm passed"
+} catch {
+  # Unexpected error before the report was written: record it as a failed check so report.json still explains the run.
+  if (-not $script:reportWritten) {
+    $errLine = ""; if ($_.InvocationInfo) { $errLine = " (script line " + $_.InvocationInfo.ScriptLineNumber + ")" }
+    $errText = $_.Exception.Message + $errLine
+    Add-Check "harness completed" $false $errText
+    Write-Output ("FAIL harness completed " + $errText)
+  }
+  throw
 } finally {
+  # report.json is always written, even when the body threw before reaching the normal report.
+  if (-not $script:reportWritten) {
+    try { Write-Report } catch {
+      Write-Output ("report.json write failed: " + $_.Exception.Message)
+      try { '{"pass":false,"error":"report write failed"}' | Set-Content -Path (Join-Path $Evidence "report.json") -Encoding utf8 } catch { }
+    }
+  }
   # mock.log (main flow) is saved before the 2.5.0 scenarios; this is the last scenario's log.
   Copy-Item $mockLog (Join-Path $Evidence "mock-last.log") -Force -ErrorAction SilentlyContinue
   if (-not (Test-Path (Join-Path $Evidence "mock.log"))) { Copy-Item $mockLog (Join-Path $Evidence "mock.log") -Force -ErrorAction SilentlyContinue }
