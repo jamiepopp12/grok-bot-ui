@@ -226,8 +226,9 @@ export function settledHandoff(pose: { x: number; y: number; scale: number }): {
 /**
  * Listening and talking stay on the idle body.
  * Jamie's voice is the mic wave. Popp Bot's voice is the mouth. The body clip does not swap.
+ * While a call is live or muted, "listening" uses the listening body clip. Idle keeps the idle body.
  */
-export function bodyEmote(face: string): string {
-  if (face === "listening") return "idle";
+export function bodyEmote(face: string, status?: import("./call-signals").GrokCallStatus): string {
+  if (face === "listening") return status === "live" || status === "muted" ? "listening" : "idle";
   return face;
 }

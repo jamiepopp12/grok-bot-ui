@@ -89,7 +89,7 @@ describe("desk view", () => {
     expect(view({ reaction: "wave", micTalking: true }).face).toBe("wave");
 
     const asleep = view({ dozing: true });
-    expect(asleep.badge).toEqual({ id: "sleeping", label: "Idle..." });
+    expect(asleep.badge).toEqual({ id: "sleeping", label: "Sleeping" });
     expect(asleep.face).toBe("sleep");
     expect(view({ dozing: true, reaction: "wave", micTalking: true }).face).toBe("sleep");
   });

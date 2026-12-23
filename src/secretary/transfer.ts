@@ -359,11 +359,29 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     // poll() reads a snapshot immediately (no sleep before the first check), so the verify
     // starts the moment the Start click returns.
     job.stage = "verifying";
-    const live = await poll(
+    const verifyStartedAt = port.now();
+    const startRetryAfterMs = 3000; // Start still visible this long after the click: retry once.
+    let live = await poll(
       token,
-      verifyTimeoutMs,
+      Math.min(startRetryAfterMs, verifyTimeoutMs),
       (snap) => snap.hangup && (hangupAbsentSeen || snap.seq > startSeq),
     );
+    if (!live && !ready.hangup) {
+      // We clicked Start but it did not take. Click it one more time, then keep verifying.
+      const stuck = await readSnapshot();
+      guard(token);
+      if (!stuck.hangup && stuck.start) {
+        log("start retry");
+        const again = await port.clickStartVoiceChat();
+        guard(token);
+        if (!again.ok) log(`start retry failed: ${again.reason ?? "unknown"}`);
+      }
+      live = await poll(
+        token,
+        Math.max(0, verifyTimeoutMs - (port.now() - verifyStartedAt)),
+        (snap) => snap.hangup && (hangupAbsentSeen || snap.seq > startSeq),
+      );
+    }
     if (!live) throw new Fail("no-hangup", "Hang up never appeared");
     hangupAlreadyClicked = false;
 
@@ -447,6 +465,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
   ): Promise<{ ok: boolean; toggled: boolean; mute: GrokMuteState; reason?: string }> {
     return enqueue(async () => {
       const snap = await readSnapshot();
+      if (!snap.hangup) return { ok: false, toggled: false, mute: "unknown" as const, reason: "no-call" };
       const plan = muteTogglePlan(readMute(snap), wanted);
       if (!plan.needsToggle) return { ok: true, toggled: false, mute: snap.mute };
 

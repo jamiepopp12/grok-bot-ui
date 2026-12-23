@@ -1364,7 +1364,7 @@ body:has(.popbot-shell[data-sleep="side"]),
   object-fit: contain;
   object-position: center center;
   image-rendering: auto;
-  background: #000000;
+  background: transparent;
 }
 
 .popbot-native-emote .emote-stage {
@@ -1389,7 +1389,7 @@ body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
 .popbot-shell:not([data-roam="on"]):has(.popbot-native-emote),
 .popbot-shell:not([data-roam="on"]):has(.popbot-native-emote) .popbot-titlebar,
 .popbot-shell:not([data-roam="on"]):has(.popbot-native-emote) .popbot-stage {
-  background: #000000;
+  /* background now comes from the RoomStage backdrop (room-stage.css). */
 }
 
 .popbot-shell:not([data-roam="on"]):has(.popbot-native-emote)::before {

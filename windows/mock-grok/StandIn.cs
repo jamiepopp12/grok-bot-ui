@@ -26,6 +26,8 @@ namespace MockGrok
     //   --modal-first-click-ignored   first click on "End and chat" is ignored, second dismisses
     //   --modal-never-closes          "End and chat" never dismisses the modal
     //   --hangup-stuck                Hang up stays mounted after being clicked
+    //   --start-ignored-once          first Start voice chat click is ignored, logs START_IGNORED (control file start-ignored-once does the same)
+    //   --hide-mute-on-idle           Mute button removed while idle, logs MUTE_REMOVED (control file hide-mute-on-idle does the same)
     public class StandInOptions
     {
         public int StartDelayMs;
@@ -33,6 +35,8 @@ namespace MockGrok
         public bool ModalFirstClickIgnored;
         public bool ModalNeverCloses;
         public bool HangupStuck;
+        public bool StartIgnoredOnce;
+        public bool HideMuteOnIdle;
 
         public static StandInOptions Parse(string[] args, int firstIndex)
         {
@@ -60,6 +64,12 @@ namespace MockGrok
                         break;
                     case "--modal-never-closes":
                         o.ModalNeverCloses = true;
+                        break;
+                    case "--start-ignored-once":
+                        o.StartIgnoredOnce = true;
+                        break;
+                    case "--hide-mute-on-idle":
+                        o.HideMuteOnIdle = true;
                         break;
                     case "--hangup-stuck":
                         o.HangupStuck = true;
@@ -161,7 +171,7 @@ namespace MockGrok
             start.Text = "Start voice chat";
             start.AccessibleName = "Start voice chat";
             start.Bounds = new System.Drawing.Rectangle(24, 180, 220, 48);
-            start.Click += delegate { OnStart(); };
+            start.Click += delegate { if (ConsumeStartIgnore()) { Log("START_IGNORED"); return; } OnStart(); };
 
             cancel = new Button();
             cancel.Text = "Cancel";
@@ -395,9 +405,60 @@ namespace MockGrok
             if (Controls.Contains(start)) Controls.Remove(start);
         }
 
+        bool startIgnoreDone;
+        bool hideMuteOnIdle;
+        Button removedMute;
+
+        bool ConsumeStartIgnore()
+        {
+            if (opts.StartIgnoredOnce && !startIgnoreDone)
+            {
+                startIgnoreDone = true;
+                return true;
+            }
+            string flag = Path.Combine(controlDir, "start-ignored-once");
+            if (!File.Exists(flag)) return false;
+            try { File.Delete(flag); } catch { }
+            return true;
+        }
+
+        void HideMuteIfIdle()
+        {
+            string hideFlag = Path.Combine(controlDir, "hide-mute-on-idle");
+            if (opts.HideMuteOnIdle) hideMuteOnIdle = true;
+            if (File.Exists(hideFlag))
+            {
+                try { File.Delete(hideFlag); } catch { }
+                hideMuteOnIdle = true;
+            }
+            if (!hideMuteOnIdle) return;
+            // Idle = the Start voice chat button is showing. The real Grok Bot app has no Mute button then.
+            if (Controls.Contains(start))
+            {
+                Button muteBtn = null;
+                foreach (Control c in Controls)
+                {
+                    Button b = c as Button;
+                    if (b != null && (b.AccessibleName == "Mute" || b.AccessibleName == "Unmute")) muteBtn = b;
+                }
+                if (muteBtn != null)
+                {
+                    removedMute = muteBtn;
+                    Controls.Remove(muteBtn);
+                    Log("MUTE_REMOVED");
+                }
+            }
+            else if (removedMute != null)
+            {
+                if (!Controls.Contains(removedMute)) Controls.Add(removedMute);
+                removedMute = null;
+            }
+        }
+
         void OnTick()
         {
             tick += 1;
+            HideMuteIfIdle();
             string titled = Path.Combine(controlDir, "chat-title");
             if (File.Exists(titled))
             {

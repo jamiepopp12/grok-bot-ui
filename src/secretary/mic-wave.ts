@@ -2,7 +2,7 @@
 export const MIC_BAR_COUNT = 16;
 const MIN_PX = 3;
 const MAX_PX = 22;
-const TALK_FLOOR = 0.015;
+const TALK_FLOOR = 0.08;
 
 /**
  * Bar heights for the microphone wave.

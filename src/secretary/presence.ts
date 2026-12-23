@@ -11,7 +11,7 @@ export interface TransferJobView {
 export interface DeskView {
   badge: {
     id: "idle" | "sleeping" | "live" | "muted";
-    label: "Idle" | "Idle..." | "Live" | "Muted";
+    label: "Idle" | "Sleeping" | "Live" | "Muted";
   };
   caption: string | null;
   avatarBotId: string;
@@ -31,7 +31,7 @@ export function deriveDeskView(input: {
 
   let badge: DeskView["badge"];
   if (status === "idle") {
-    badge = dozing ? { id: "sleeping", label: "Idle..." } : { id: "idle", label: "Idle" };
+    badge = dozing ? { id: "sleeping", label: "Sleeping" } : { id: "idle", label: "Idle" };
   } else if (status === "live") {
     badge = { id: "live", label: "Live" };
   } else {

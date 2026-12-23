@@ -2,20 +2,126 @@ import { resampleLinear } from "../../audio/resample";
 import { EnergyVad } from "../../audio/vad";
 import { VOICE_VOLUME_DEFAULT, applyRoboticEffect, playbackSink, renderPlayback, shapeSample } from "../../core/popp-voice";
 
+/** Hard minimum mic gate. The effective gate never drops below this, whatever the settings say. */
+export const MIN_MIC_GATE = 0.08;
+
+const SPEECH_HP_HZ = 300;
+const SPEECH_LP_HZ = 3400;
+const SPEECH_RATIO_MIN = 0.42;
+const FLOOR_ALPHA = 0.04;
+const FLOOR_MULT = 2.2;
+const FLOOR_OFFSET = 0.025;
+/** Ambient floor is refreshed about every 50 ms of audio, so alpha does not depend on frame size. */
+const FLOOR_UPDATE_SAMPLES = 800;
+/** Keep passing real audio to the VAD this long after the last voiced frame so pauses between words stay in the segment. */
+const VOICE_HOLD_MS = 350;
+const VAD_RATE = 16000;
+/** Rolling analysis window (samples at 16 kHz, about 32 ms) used for the voice gate. */
+const GATE_WINDOW = 512;
+
+/**
+ * Pure helper: full-band RMS plus RMS after a 1-pole high-pass (~300 Hz) and 1-pole low-pass (~3400 Hz).
+ * speechRatio is speechRms / rms (0 when the signal is effectively silent).
+ */
+export function speechBandMetrics(
+  samples: Float32Array,
+  sampleRate: number,
+): { rms: number; speechRms: number; speechRatio: number } {
+  const count = samples.length;
+  if (count === 0 || !(sampleRate > 0)) return { rms: 0, speechRms: 0, speechRatio: 0 };
+  const dt = 1 / sampleRate;
+  const hpRc = 1 / (2 * Math.PI * SPEECH_HP_HZ);
+  const hpAlpha = hpRc / (hpRc + dt);
+  const lpRc = 1 / (2 * Math.PI * SPEECH_LP_HZ);
+  const lpAlpha = dt / (lpRc + dt);
+  let full = 0;
+  let band = 0;
+  let prevIn = Number.isFinite(samples[0]) ? samples[0] : 0;
+  let hp = 0;
+  let lp = 0;
+  for (let i = 0; i < count; i += 1) {
+    const raw = samples[i];
+    const x = Number.isFinite(raw) ? raw : 0;
+    full += x * x;
+    hp = hpAlpha * (hp + x - prevIn);
+    prevIn = x;
+    lp += lpAlpha * (hp - lp);
+    band += lp * lp;
+  }
+  const rms = Math.sqrt(full / count);
+  const speechRms = Math.sqrt(band / count);
+  return { rms, speechRms, speechRatio: rms > 1e-6 ? speechRms / rms : 0 };
+}
+
 export class MicLoop {
   private context: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private paused = false;
-  private vad = new EnergyVad({ sampleRate: 16000, partialEveryMs: 280, absoluteStart: 0.08 });
+  private configuredGate = MIN_MIC_GATE;
+  private ambientFloor = 0;
+  private floorSamples = 0;
+  private holdMs = 0;
+  private window = new Float32Array(GATE_WINDOW);
+  private vad = this.makeVad();
+
+  private baseGate(): number {
+    return Math.max(MIN_MIC_GATE, this.configuredGate);
+  }
+
+  private effectiveGate(): number {
+    return Math.max(this.baseGate(), this.ambientFloor * FLOOR_MULT + FLOOR_OFFSET);
+  }
+
+  private makeVad(): EnergyVad {
+    return new EnergyVad({ sampleRate: VAD_RATE, partialEveryMs: 280, absoluteStart: this.baseGate() });
+  }
+
+  private resetGate(): void {
+    this.window.fill(0);
+    this.holdMs = 0;
+    this.floorSamples = 0;
+    this.vad.reset();
+  }
+
+  /** True only for human-voice-like energy: speech-band RMS over the gate and enough of the signal in the speech band. */
+  private isVoice(metrics: { speechRms: number; speechRatio: number }): boolean {
+    return metrics.speechRms >= this.effectiveGate() && metrics.speechRatio >= SPEECH_RATIO_MIN;
+  }
+
+  /** Returns the audio to feed the VAD: real audio while voice is active (plus a short hold), silence otherwise. */
+  private gatePcm(pcm: Float32Array): Float32Array {
+    const count = pcm.length;
+    if (count === 0) return pcm;
+    if (count >= GATE_WINDOW) {
+      this.window.set(pcm.subarray(count - GATE_WINDOW));
+    } else {
+      this.window.copyWithin(0, count);
+      this.window.set(pcm, GATE_WINDOW - count);
+    }
+    const metrics = speechBandMetrics(this.window, VAD_RATE);
+    const voice = this.isVoice(metrics);
+    if (voice) this.holdMs = VOICE_HOLD_MS;
+    else if (this.holdMs > 0) this.holdMs = Math.max(0, this.holdMs - (count / VAD_RATE) * 1000);
+    const speaking = voice || this.holdMs > 0;
+    if (!speaking) {
+      this.floorSamples += count;
+      if (this.floorSamples >= FLOOR_UPDATE_SAMPLES) {
+        this.ambientFloor += FLOOR_ALPHA * (metrics.speechRms - this.ambientFloor);
+        this.floorSamples = 0;
+      }
+    }
+    return speaking ? pcm : new Float32Array(count);
+  }
 
   setGate(level: number): void {
-    const gate = Math.max(0.01, Math.min(0.3, level));
-    this.vad = new EnergyVad({ sampleRate: 16000, partialEveryMs: 280, absoluteStart: gate });
+    const requested = Number.isFinite(level) ? level : MIN_MIC_GATE;
+    this.configuredGate = Math.max(0.01, Math.min(0.3, requested));
+    this.vad = this.makeVad();
   }
 
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (paused) this.vad.reset();
+    if (paused) this.resetGate();
   }
 
   async start(
@@ -43,21 +149,18 @@ export class MicLoop {
     if (context.state === "suspended") await context.resume();
     const source = context.createMediaStreamSource(stream);
     const analyser = context.createAnalyser();
-    analyser.fftSize = 512;
+    analyser.fftSize = 1024;
     source.connect(analyser);
     this.context = context;
     this.stream = stream;
-    const wave = new Uint8Array(analyser.fftSize);
+    const wave = new Float32Array(analyser.fftSize);
     let meter = 0;
     const tick = () => {
       if (this.context !== context) return;
-      analyser.getByteTimeDomainData(wave);
-      let sum = 0;
-      for (const value of wave) {
-        const sample = (value - 128) / 128;
-        sum += sample * sample;
-      }
-      const level = Math.min(1, Math.sqrt(sum / wave.length) * 3.2);
+      analyser.getFloatTimeDomainData(wave);
+      const metrics = speechBandMetrics(wave, context.sampleRate);
+      // Voice-gated level: background noise below the gate, or outside the speech band, reports 0.
+      const level = this.isVoice(metrics) ? Math.min(1, metrics.speechRms * 3.2) : 0;
       if (!this.paused) handlers.onLevel(level);
       meter = requestAnimationFrame(tick);
     };
@@ -65,11 +168,11 @@ export class MicLoop {
 
     const consume = (frame: Float32Array) => {
       if (this.paused) {
-        this.vad.reset();
+        this.resetGate();
         return;
       }
-      const pcm = resampleLinear(frame, context.sampleRate, 16000);
-      for (const event of this.vad.push(pcm)) {
+      const pcm = resampleLinear(frame, context.sampleRate, VAD_RATE);
+      for (const event of this.vad.push(this.gatePcm(pcm))) {
         if (event.type === "start") handlers.onStart();
         if (event.type === "partial") handlers.onPartial?.(event.segment);
         if (event.type === "end") handlers.onSegment(event.segment);
@@ -102,7 +205,8 @@ export class MicLoop {
       await this.context.close().catch(() => undefined);
       this.context = null;
     }
-    this.vad.reset();
+    this.ambientFloor = 0;
+    this.resetGate();
   }
 }
 

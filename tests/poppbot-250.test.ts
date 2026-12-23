@@ -466,9 +466,9 @@ describe("deriveDeskView + avatar binding", () => {
     expect(deriveDeskView({ ...base, status: "idle", confirmedBotId: "" }).avatarBotId).toBe("popp-bot");
   });
 
-  it("sleep/idle caption is 'Idle...' with no baked zzz", () => {
+  it("sleep/idle caption is 'Sleeping' with no baked zzz", () => {
     const view = deriveDeskView({ ...base, status: "idle", dozing: true, confirmedBotId: "popp-bot" });
-    expect(view.badge).toEqual({ id: "sleeping", label: "Idle..." });
+    expect(view.badge).toEqual({ id: "sleeping", label: "Sleeping" });
     expect(view.caption).toBeNull();
     expect(JSON.stringify(view).toLowerCase()).not.toContain("zzz");
     expect(view.badge.label).not.toMatch(/z/i);

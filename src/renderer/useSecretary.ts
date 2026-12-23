@@ -18,7 +18,7 @@ import { deepLinkUrl } from "../secretary/drive";
 import { createTransferRunner, type TransferOutcome, type TransferRunner, type UiaPort } from "../secretary/transfer";
 import { createUtteranceDebouncer, type UtteranceCommit, type UtteranceDebouncer } from "../secretary/utterance";
 import { sidebarQueries } from "../secretary/sidebar";
-import { initialAvatarBinding, nextAvatarBinding, type AvatarBinding, type AvatarEvent } from "../secretary/avatar";
+import { initialAvatarBinding, liveBotFromLabels, nextAvatarBinding, type AvatarBinding, type AvatarEvent } from "../secretary/avatar";
 import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../secretary/notices";
 import { deriveDeskView, type DeskView, type TransferJobView as DeskJob } from "../secretary/presence";
 import { initialSilenceState, stepSilenceBookkeeping, type SilenceBookkeepingState } from "../secretary/machine";
@@ -32,6 +32,8 @@ const MIC_TAIL_MS = 800;
 const POLL_MS = 700;
 const TICK_MS = 250;
 const MAX_NOTICES = 4;
+/** An idle partial wakes only on a near-certain name match. The final threshold (0.82) is unchanged. */
+const WAKE_PARTIAL_SCORE = 0.95;
 /** A probe partial is one whole phrase. Its utterance is closed after the 1.2 s debounce plus two ticks. */
 const PROBE_END_MS = 1700;
 
@@ -197,6 +199,11 @@ export function useSecretary(settings: Settings): {
   const muteGateRef = useRef(createMuteLogGate());
   const runnerRef = useRef<TransferRunner | null>(null);
   const prevPhaseRef = useRef<SecretaryViewState["phase"]>("idle");
+  const lastJobTargetRef = useRef<string | null>(null);
+  const lastFailedStartRef = useRef<{ botId: string; kind: "wake" | "transfer"; at: number } | null>(null);
+  const latestSnapRef = useRef<GrokUiState | null>(null);
+  const muteRunningRef = useRef(false);
+  const queuedMuteRef = useRef<"on" | "off" | null>(null);
 
   const setJob = (next: DeskJob | null) => {
     jobRef.current = next;
@@ -216,19 +223,24 @@ export function useSecretary(settings: Settings): {
   const setAvatar = (event: AvatarEvent) => {
     const next = nextAvatarBinding(avatarRef.current, event);
     if (next === avatarRef.current) return;
+    if (next.confirmedBotId !== avatarRef.current.confirmedBotId) bridge.deskLog(`avatar ${next.confirmedBotId} ${event.type}`);
     avatarRef.current = next;
     setBinding(next);
   };
 
   /** Back to Popp Bot only when idle and nothing is in flight. A transfer's brief idle must not flicker the avatar. */
   const syncIdleAvatar = () => {
-    if (statusRef.current === "idle" && !jobRef.current && pendingRef.current === 0) setAvatar({ type: "status-idle" });
+    if (statusRef.current === "idle" && !jobRef.current && pendingRef.current === 0) {
+      lastJobTargetRef.current = null;
+      setAvatar({ type: "status-idle" });
+    }
   };
 
   const ingest = (snap: GrokUiState, poll: PollResult) => {
     const now = Date.now();
     const next = deriveCallStatus(snap);
     const prev = statusRef.current;
+    latestSnapRef.current = snap;
 
     if (!polledRef.current) {
       polledRef.current = true;
@@ -259,6 +271,23 @@ export function useSecretary(settings: Settings): {
       }
     }
 
+    if (prev === "idle" && next !== "idle") {
+      const failed = lastFailedStartRef.current;
+      if (failed && now - failed.at <= 30_000 && !jobRef.current) {
+        lastFailedStartRef.current = null;
+        setAvatar({ type: "job-verified", botId: failed.botId });
+        bridge.deskLog(`${failed.kind} verified ${failed.botId} late`);
+        commitNotices(noticesRef.current.filter((n) => n.text !== "Couldn't start call"));
+      } else if (!jobRef.current) {
+        const observed = liveBotFromLabels(poll.titles ?? [], [...(poll.candidates ?? []), ...(poll.signals ?? [])]);
+        const target = observed ?? lastJobTargetRef.current;
+        if (target && target !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: target });
+      }
+    } else if (next !== "idle" && !jobRef.current) {
+      const observed = liveBotFromLabels(poll.titles ?? [], [...(poll.candidates ?? []), ...(poll.signals ?? [])]);
+      if (observed && observed !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: observed });
+    }
+
     const busy = jobRef.current !== null || (poll.windows ?? 0) === 0;
     if (busy) {
       const key = `${poll.windows ?? 0}|${next}|${snap.hangup}|${snap.mute}|${snap.start}|${snap.endChatModal}|${poll.note ?? ""}`;
@@ -277,7 +306,9 @@ export function useSecretary(settings: Settings): {
 
   /** One read of the real Grok Bot UI. Used by both the poll loop and the transfer runner. */
   const refresh = async (): Promise<GrokUiState> => {
+    const t0 = Date.now();
     const poll = await bridge.secretaryPoll();
+    if (Date.now() - t0 > 1000) bridge.deskLog(`poll ms=${Date.now() - t0}`);
     seqRef.current += 1;
     const snap = pollToGrokUiState(poll, seqRef.current);
     ingest(snap, poll);
@@ -285,8 +316,9 @@ export function useSecretary(settings: Settings): {
   };
 
   const makePort = (): UiaPort => {
-    const drive = async (actions: Parameters<Bridge["secretaryDrive"]>[0]) => {
+    const drive = async (actions: Array<{ type: string; [key: string]: unknown }>) => {
       const report = await bridge.secretaryDrive(actions);
+      bridge.deskLog(`drive ${actions.map((a) => a.type).join(",")} ok=${report.ok}${report.error ? ` error=${report.error}` : ""}`);
       return { ok: report.ok, reason: report.error };
     };
     return {
@@ -306,10 +338,9 @@ export function useSecretary(settings: Settings): {
       clickEndAndChat: () => drive([{ type: "start-voice-chat" }]),
       clickStartVoiceChat: () => drive([{ type: "start-voice-chat" }]),
       clickMuteToggle: async () => {
-        // muteGrok(true) mutes, muteGrok(false) opens the mic. Flip whatever the last real read said.
         try {
-          await bridge.muteGrok(statusRef.current !== "muted");
-          return { ok: true };
+          const res = await bridge.muteGrok(statusRef.current !== "muted");
+          return { ok: res.ok, reason: (res as { reason?: string }).reason };
         } catch (error) {
           return { ok: false, reason: error instanceof Error ? error.message : "mute-click-failed" };
         }
@@ -339,6 +370,8 @@ export function useSecretary(settings: Settings): {
       return;
     }
     const id = (jobSeqRef.current += 1);
+    lastJobTargetRef.current = bot.id;
+    lastFailedStartRef.current = null;
     setJob({ kind, targetBotId: bot.id, targetName: bot.name, step: "queued" });
     if (kind === "wake") setResting(false);
     const currentBotId = statusRef.current === "idle" ? null : avatarRef.current.confirmedBotId;
@@ -366,6 +399,7 @@ export function useSecretary(settings: Settings): {
     } else {
       bridge.deskLog(`transfer error ${outcome.reason} at ${outcome.stage}${outcome.detail ? ` ${outcome.detail}` : ""}`);
       const startFailed = outcome.reason === "start-not-available" || outcome.reason === "no-hangup";
+      if (startFailed) lastFailedStartRef.current = { botId: bot.id, kind, at: Date.now() };
       addNotice(kind === "wake" || startFailed ? "Couldn't start call" : `Transfer to ${bot.name} failed`);
     }
     syncIdleAvatar();
@@ -397,23 +431,41 @@ export function useSecretary(settings: Settings): {
   const runMute = async (wanted: "on" | "off") => {
     const runner = runnerRef.current;
     if (!runner) return;
-    pendingRef.current += 1;
-    const result = await runner.setMute(wanted).catch((error) => ({
-      ok: false,
-      toggled: false,
-      mute: "unknown" as const,
-      reason: error instanceof Error ? error.message : String(error),
-    }));
-    pendingRef.current -= 1;
-    if (!result.ok) {
-      bridge.deskLog(`mute error ${result.reason ?? "failed"}`);
-      addNotice("Couldn't change mute");
+    if (muteRunningRef.current) {
+      queuedMuteRef.current = wanted;
+      return;
+    }
+    try {
+      muteRunningRef.current = true;
+      pendingRef.current += 1;
+      const result = await runner.setMute(wanted).catch((error) => ({
+        ok: false,
+        toggled: false,
+        mute: "unknown" as const,
+        reason: error instanceof Error ? error.message : String(error),
+      }));
+      pendingRef.current -= 1;
+      if (!result.ok) {
+        if (result.reason === "no-call") {
+          bridge.deskLog("mute skipped no-call");
+          addNotice("No call to mute", "info");
+        } else {
+          bridge.deskLog(`mute error ${result.reason ?? "failed"}`);
+          addNotice("Couldn't change mute", "error");
+        }
+      }
+    } finally {
+      muteRunningRef.current = false;
+      const q = queuedMuteRef.current;
+      queuedMuteRef.current = null;
+      if (q) void runMute(q);
     }
   };
 
   const pressMute = (press: MutePress) => {
-    if (statusRef.current === "idle") {
+    if (statusRef.current === "idle" || (latestSnapRef.current !== null && !latestSnapRef.current.hangup)) {
       bridge.deskLog("mute ignored no call");
+      addNotice("No call to mute", "info");
       return;
     }
     const wanted = nextMute(statusRef.current === "muted", press) ? "on" : "off";
@@ -470,7 +522,17 @@ export function useSecretary(settings: Settings): {
       return;
     }
     muteGateRef.current.shouldLog(now, false);
-    if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") return;
+    if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
+      // Idle partial: wake right away only on a near-certain match. Otherwise wait for the final.
+      if (!jobRef.current) {
+        const addr = poppAddress(text);
+        if (addr.matched && addr.score >= WAKE_PARTIAL_SCORE) {
+          bridge.deskLog("wake phrase heard (partial)");
+          void startJob("wake", "popp-bot");
+        }
+      }
+      return;
+    }
     debouncerRef.current?.onPartial(utteranceId, text, now);
   };
 
@@ -489,12 +551,16 @@ export function useSecretary(settings: Settings): {
     muteGateRef.current.shouldLog(now, false);
 
     if (current === "idle") {
-      if (!jobRef.current && poppAddress(text).matched) {
+      const addr = poppAddress(text);
+      if (!jobRef.current && addr.matched) {
         bridge.deskLog("wake phrase heard");
         void startJob("wake", "popp-bot");
       } else if (jobRef.current?.kind === "transfer") {
         debouncerRef.current?.onFinal(utteranceId, text, now);
       } else {
+        if (addr.score > 0 && !addr.matched) {
+          bridge.deskLog(`wake near-miss score=${addr.score.toFixed(2)} text=${text.slice(0, 80)}`);
+        }
         bridge.deskLog(intentLog("final", text, { type: "none" }, "matcher"));
       }
       return;
@@ -568,7 +634,7 @@ export function useSecretary(settings: Settings): {
     const onPartial = async (pcm: Float32Array) => {
       if (stopped) return;
       noteSpeech();
-      if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") return; // wake is final-only
+      if (statusRef.current === "idle" && jobRef.current && jobRef.current.kind !== "transfer") return; // idle partials are transcribed only to catch a >=0.95 wake
       if (partialBusy) {
         queuedPartial = pcm;
         return;
@@ -601,7 +667,11 @@ export function useSecretary(settings: Settings): {
       } catch {
         return;
       }
-      if (stopped || !text) return;
+      if (stopped) return;
+      if (!text) {
+        bridge.deskLog("heard empty");
+        return;
+      }
       await handleFinalText(utteranceId, text);
     };
 

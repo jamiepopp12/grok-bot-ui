@@ -11,13 +11,18 @@ export function initialAvatarBinding(defaultBotId = "popp-bot"): AvatarBinding {
 export type AvatarEvent =
   | { type: "job-verified"; botId: string }
   | { type: "status-idle"; defaultBotId?: string }
-  | { type: "manual-select"; botId: string };
+  | { type: "manual-select"; botId: string }
+  | { type: "live-observed"; botId: string };
 
 /**
  * The avatar follows a verified transfer/wake job, an explicit manual pick, or the return to idle.
  * Nothing else changes it, so a live window label can never pull a transferred call back to Popp Bot.
  */
 export function nextAvatarBinding(current: AvatarBinding, event: AvatarEvent): AvatarBinding {
+  if (event.type === "live-observed") {
+    const botId = event.botId || "popp-bot";
+    return botId === current.confirmedBotId ? current : { confirmedBotId: botId };
+  }
   let target: string;
   if (event.type === "status-idle") target = event.defaultBotId || "popp-bot";
   else target = event.botId;

@@ -491,7 +491,7 @@ describe("avatar frame, motion, and the hang-up race", () => {
     );
     expect(outcome).toMatchObject({ ok: true, botId: "comic-book-guy" });
     expect(outcome.ok && outcome.noop).toBeFalsy();
-    expect(fake.calls).toEqual(["hangup", "open:grokbot://chat/comic-book-guy", "start"]);
+    expect(fake.calls).toEqual(["hangup", "open:grokbot://chat/comic-book-guy", "start", "start"]);
     // The old call is hung up first, and nothing else is clicked until it is gone.
     expect(fake.times.hangup).toBeGreaterThanOrEqual(20_722);
     expect(fake.times.open).toBeGreaterThanOrEqual(21_652);

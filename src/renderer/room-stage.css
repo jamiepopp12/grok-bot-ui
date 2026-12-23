@@ -1,0 +1,232 @@
+/*
+ * room-stage.css
+ * RoomStage backdrop, JARVIS/HUD polish, mic-speaking glow and V1 sleep sizing.
+ * Imported from SecretaryOverlay.tsx ("../room-stage.css").
+ * Selectors that must beat older rules in styles.css use extra specificity
+ * (not !important), so import order does not matter.
+ */
+
+/* ---------- Room stage (full-bleed scene behind the actor) ---------- */
+
+.room-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  background: #050b14; /* shown only until the SVG backdrop paints */
+}
+
+.room-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: brightness(0.94) saturate(1);
+  transition: filter 480ms ease;
+}
+
+.room-stage[data-room-state="sleeping"] .room-backdrop {
+  filter: brightness(0.55) saturate(0.7);
+}
+
+.room-stage[data-room-state="live"] .room-backdrop {
+  filter: brightness(1.1) saturate(1.22);
+}
+
+/* Soft grounded shadow on the perspective floor, under the actor. */
+.room-contact-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 6%;
+  z-index: 1;
+  width: 30%;
+  height: 4.5%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.3) 45%,
+    rgba(0, 0, 0, 0) 72%
+  );
+  filter: blur(3px);
+  transition: width 480ms ease, height 480ms ease, opacity 480ms ease;
+}
+
+/* Sleeping Popp lies lower and wider: wider, softer shadow. */
+.room-stage[data-clip="sleep"] .room-contact-shadow,
+.room-stage:has(.popbot-native-emote[data-clip="sleep"]) .room-contact-shadow {
+  width: 52%;
+  height: 6.5%;
+  bottom: 4%;
+  opacity: 0.85;
+  filter: blur(7px);
+}
+
+/* The actor layer fills the stage; the actor's own box decides its size.
+ * No z-index / isolation here: a stacking context would stop mix-blend-mode
+ * on the emote from blending with .room-backdrop behind it. */
+.room-actor {
+  position: absolute;
+  inset: 0;
+  z-index: auto;
+  isolation: auto;
+  pointer-events: none;
+}
+
+/* Bot swap: short portal flash plus crossfade. Runs when the veil mounts or is marked active. */
+.room-swap-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 62%,
+    rgba(127, 231, 255, 0.55) 0%,
+    rgba(40, 120, 190, 0.28) 38%,
+    rgba(4, 12, 24, 0.9) 100%
+  );
+  animation: room-swap-veil 480ms ease-in-out both;
+}
+
+.room-swap-veil[data-active="false"] {
+  animation: none;
+}
+
+@keyframes room-swap-veil {
+  0% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+  45% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-backdrop,
+  .room-contact-shadow {
+    transition: none;
+  }
+
+  .room-swap-veil {
+    animation: room-swap-fade 480ms linear both;
+  }
+
+  @keyframes room-swap-fade {
+    0% {
+      opacity: 0;
+    }
+    50% {
+      opacity: 0.35;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+}
+
+/* Native emote and shell backgrounds must not paint black over the room. */
+.popbot-shell .popbot-native-emote .emote-stage,
+.popbot-shell .popbot-native-emote .emote-video,
+.popbot-shell .popbot-native-emote .emote-still {
+  background: transparent;
+}
+
+/* The native emote itself must not create its own stacking context,
+ * so its blend mode can reach .room-backdrop. */
+.popbot-shell .popbot-native-emote {
+  z-index: auto;
+  isolation: auto;
+}
+
+/* Standing clips (idle.webm etc.) are encoded with an opaque #000000 background.
+ * Lighten knocks pure black out over the dark navy room while keeping the
+ * navy/gold/cyan colors of the actor. */
+.popbot-shell .popbot-native-emote:not([data-clip="sleep"]) {
+  mix-blend-mode: lighten;
+}
+
+.popbot-shell .popbot-native-emote:not([data-clip="sleep"]) .emote-video,
+.popbot-shell .popbot-native-emote:not([data-clip="sleep"]) .emote-still {
+  mix-blend-mode: lighten;
+}
+
+/* Sleep clip (restored 2.4.3 sleep.webm) has real VP9 alpha, so it must not blend. */
+.popbot-shell .popbot-native-emote[data-clip="sleep"] {
+  mix-blend-mode: normal;
+}
+
+.popbot-shell .popbot-native-emote[data-clip="sleep"] .emote-video {
+  mix-blend-mode: normal;
+}
+
+/* ---------- JARVIS / HUD polish ---------- */
+
+.popbot-shell:not([data-roam="on"]) .popbot-titlebar.popbot-titlebar,
+.popbot-shell:not([data-roam="on"]):has(.popbot-native-emote) .popbot-titlebar.popbot-titlebar {
+  background: rgba(6, 14, 28, 0.72);
+  border-bottom: 1px solid rgba(127, 231, 255, 0.22);
+  box-shadow: 0 1px 0 rgba(127, 231, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
+}
+
+/* Crisp status readout text. */
+.popbot-shell .popbot-titlebar,
+.popbot-shell .popbot-caption {
+  letter-spacing: 0.04em;
+  font-feature-settings: "tnum" 1;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+
+.popbot-shell .popbot-caption {
+  color: #bff3ff;
+  text-shadow: 0 0 8px rgba(127, 231, 255, 0.35);
+}
+
+/* Mic glow only while Jamie is actually speaking (data-speaking set from the overlay tick). */
+.popbot-mic-control[data-speaking="true"] .mic-bars {
+  border-color: #7fe7ff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 14px rgba(127, 231, 255, 0.55);
+}
+
+.popbot-mic-control[data-speaking="true"] .mic-bars span {
+  background: #7fe7ff;
+  box-shadow: 0 0 6px rgba(127, 231, 255, 0.85), 0 0 14px rgba(127, 231, 255, 0.45);
+}
+
+/* ---------- V1 sleep sizing (no stretching) ---------- */
+/* Anchored on the floor; height-driven so the clip keeps its aspect ratio. */
+
+.popbot-shell .popbot-native-emote[data-clip="sleep"] {
+  top: auto;
+  right: auto;
+  bottom: 5%;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 48%;
+  width: auto;
+  max-width: 82%;
+}
+
+.popbot-shell .popbot-native-emote[data-clip="sleep"] .emote-stage,
+.popbot-shell .popbot-native-emote[data-clip="sleep"] .emote-video,
+.popbot-shell .popbot-native-emote[data-clip="sleep"] .emote-still {
+  width: auto;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+}

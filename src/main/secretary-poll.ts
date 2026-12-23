@@ -214,7 +214,7 @@ export async function toggleGrokMuteViaHost(
   on: boolean,
   fallback: () => Promise<{ ok: boolean; method: MuteMethod }>,
   log: (line: string) => void,
-): Promise<{ ok: boolean; method: MuteMethod }> {
+): Promise<{ ok: boolean; method: MuteMethod; reason?: string }> {
   const wanted: "on" | "off" = on ? "on" : "off";
 
   const useFallback = async (why: string): Promise<{ ok: boolean; method: MuteMethod }> => {
@@ -235,6 +235,10 @@ export async function toggleGrokMuteViaHost(
   if (snapshot.ok !== true) return useFallback(snapshot.error ?? "snapshot-failed");
 
   const fields = fieldsOf(snapshot);
+  if (!optBool(fields, "hangup") && !str(fields, "hangupName")) {
+    log(`grok mute wanted=${wanted} skipped no-call`);
+    return { ok: false, method: "invoke", reason: "no-call" };
+  }
   const current = muteOf(fields);
   if (current === "unknown") return useFallback("mute-unknown");
 

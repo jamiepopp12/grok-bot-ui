@@ -15,7 +15,7 @@ import { localIntent } from "../../secretary/intent";
 import type { GrokCallStatus } from "../../secretary/call-signals";
 import { deriveDeskView, type TransferJobView } from "../../secretary/presence";
 import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../../secretary/notices";
-import { dozeDue } from "../../secretary/doze";
+import { dozeDue, sustainedAboveGate } from "../../secretary/doze";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { useSecretary } from "../useSecretary";
@@ -26,8 +26,15 @@ import { MIC_BAR_COUNT, micBarHeights } from "../../secretary/mic-wave";
 import { initialMotion, motionMode, stepMotion, type MotionState } from "../avatar-motion";
 import { funnyFromLine } from "../../secretary/funny";
 import { SettingsDialog } from "./SettingsDialog";
+import { RoomStage } from "./RoomStage";
+import "../room-stage.css";
 
 const MAX_VISIBLE_NOTICES = 3;
+const SPEECH_GATE = 0.08;
+const DOZE_LEVEL_HOLD_MS = 1000;
+const DOZE_MIC_LIVE_MAX_MS = 15_000;
+const DOZE_HOLD_LOG_MS = 30_000;
+type DozeHoldReason = "heard" | "micLive" | "level" | "phase";
 
 /**
  * Reads an optional transfer job (with target name) if useSecretary exposes one.
@@ -74,7 +81,6 @@ export function SecretaryOverlay({
   const [notices, setNotices] = useState<DeskNotice[]>([]);
   const activityRef = useRef(Date.now());
   const asleepRef = useRef(false);
-  const heardMark = useRef(0);
   const botMark = useRef(desk.state.botId);
   const faceMark = useRef("");
   const noteMark = useRef("");
@@ -105,9 +111,10 @@ export function SecretaryOverlay({
           line: "",
           dozing: asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking"),
         });
+  const bodyKey = bodyEmote(face, desk.status);
   const popbotClipRaw = picked && !asleep && !wakeClip && !reaction
     ? resolveClipById(library.manifest, picked, library.urls)
-    : resolveClip(library.manifest, bodyEmote(face), library.urls);
+    : resolveClip(library.manifest, bodyKey, library.urls);
   const popbotClip = reaction ? { ...popbotClipRaw, loop: false } : popbotClipRaw;
   const sleepClip = { ...resolveClip(library.manifest, "sleep", library.urls), loop: true };
   const resting = asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
@@ -124,6 +131,14 @@ export function SecretaryOverlay({
     reaction: null,
   });
 
+  const stageBotId = demo === "other" ? "homer" : view.avatarBotId;
+  const showPoppVideo = stageBotId === POPP_BOT_ID;
+  const stageKind = showPoppVideo ? "video" : "gif";
+  const shownClip = isMuted ? sleepClip : popbotClip;
+  const bodyShown = !(picked && !asleep && !wakeClip && !reaction);
+  const isSleep = isMuted || (bodyShown && bodyKey === "sleep") || (shownClip as { id?: string }).id === "sleep";
+  const stageClip: string = isSleep ? "sleep" : bodyShown ? String(bodyKey) : String(picked);
+
   const avatar = transferredAvatar(view.avatarBotId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   const portrait = avatar.src;
   const ringRef = useRef<HTMLDivElement>(null);
@@ -134,6 +149,12 @@ export function SecretaryOverlay({
   const funnyUntil = useRef(0);
   const statusMark = useRef("");
   const statusWas = useRef<GrokCallStatus>(callStatus);
+  const stageMark = useRef("");
+  const micControlRef = useRef<HTMLDivElement>(null);
+  const levelSinceRef = useRef<number | null>(null);
+  const micLiveSinceRef = useRef<number | null>(null);
+  const heardLineMark = useRef("");
+  const holdLogAt = useRef(0);
 
   // Errors clear on a status change that does not land on idle (see notices.ts).
   useEffect(() => {
@@ -171,6 +192,13 @@ export function SecretaryOverlay({
     statusMark.current = key;
     bridge.deskLog(`status ${view.badge.id} ${view.badge.label}`);
   }, [bridge, view.badge.id, view.badge.label]);
+
+  useEffect(() => {
+    const key = `${stageKind}|${stageBotId}|${stageClip}|${view.badge.id}`;
+    if (stageMark.current === key) return;
+    stageMark.current = key;
+    bridge.deskLog(`stage ${stageKind} bot=${stageBotId} clip=${stageClip} badge=${view.badge.id}`);
+  }, [bridge, stageKind, stageBotId, stageClip, view.badge.id]);
 
   useEffect(() => {
     let frame = 0;
@@ -230,8 +258,9 @@ export function SecretaryOverlay({
       const fittedH = Math.round(Math.min(height * 0.86, width * 0.72, 760));
       const fittedW = Math.round(fittedH * (240 / 320));
       motionRef.current = stepMotion(current, now, width, height, fittedW, fittedH);
-      const jamieTalking = (desk.micLive || demo === "listen") && !(desk.muted || demo === "mute");
-      const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : Math.max(desk.levelRef.current, 0.2)) : 0;
+      const liveLevel = desk.levelRef.current;
+      const jamieTalking = (demo === "listen" || (desk.micLive && liveLevel >= SPEECH_GATE)) && !(desk.muted || demo === "mute");
+      const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : liveLevel) : 0;
       const node = ringRef.current;
       if (node) {
         node.style.width = `${fittedW}px`;
@@ -241,6 +270,8 @@ export function SecretaryOverlay({
         node.style.transform = "none";
         node.dataset.motion = motionRef.current.mode;
       }
+      const micControl = micControlRef.current;
+      if (micControl) micControl.dataset.speaking = jamieTalking ? "true" : "false";
       const heights = micBarHeights(micLevel, now, jamieTalking);
       heights.forEach((height, index) => {
         const bar = barRefs.current[index];
@@ -297,23 +328,58 @@ export function SecretaryOverlay({
     return () => window.clearTimeout(timer);
   }, [wakeClip]);
 
+  // Doze clock: desk.heard alone is not activity. Only a new non-empty heard line counts.
   useEffect(() => {
-    if (desk.heard === heardMark.current) return;
-    heardMark.current = desk.heard;
-    activityRef.current = Date.now();
+    const line = desk.heardLine.trim();
+    if (!line || line === heardLineMark.current) return;
+    heardLineMark.current = line;
+    const now = Date.now();
+    micLiveSinceRef.current = desk.micLive ? now : null;
+    if (!asleepRef.current && now - holdLogAt.current >= DOZE_HOLD_LOG_MS) {
+      holdLogAt.current = now;
+      bridge.deskLog(`doze hold reason=heard idleFor=${Math.round((now - activityRef.current) / 1000)}s`);
+    }
+    activityRef.current = now;
     if (!asleepRef.current) return;
     asleepRef.current = false;
     setAsleep(false);
     setWakeClip(true);
     bridge.deskLog("doze wake");
-  }, [bridge, desk.heard]);
+  }, [bridge, desk.heardLine, desk.micLive]);
+
+  // Continuous mic-live time only counts as activity while backed by real level (see interval below).
+  useEffect(() => {
+    micLiveSinceRef.current = desk.micLive ? Date.now() : null;
+  }, [desk.micLive]);
+
+  useEffect(() => {
+    const touch = () => {
+      activityRef.current = Date.now();
+    };
+    window.addEventListener("pointerdown", touch, { passive: true });
+    window.addEventListener("pointermove", touch, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", touch);
+      window.removeEventListener("pointermove", touch);
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
+      const now = Date.now();
       const phase = desk.state.phase;
-      const mic = desk.levelRef.current > 0.08 || desk.micLive;
-      if (phase !== "idle" || mic) {
-        activityRef.current = Date.now();
+      const level = desk.levelRef.current;
+      const gate = sustainedAboveGate(levelSinceRef.current, level, SPEECH_GATE, now, DOZE_LEVEL_HOLD_MS);
+      levelSinceRef.current = gate.since;
+      const micSince = micLiveSinceRef.current;
+      const micBacked = desk.micLive && level >= SPEECH_GATE && micSince !== null && now - micSince <= DOZE_MIC_LIVE_MAX_MS;
+      const reason: DozeHoldReason | null = phase !== "idle" ? "phase" : gate.active ? "level" : micBacked ? "micLive" : null;
+      if (reason) {
+        if (!asleepRef.current && now - holdLogAt.current >= DOZE_HOLD_LOG_MS) {
+          holdLogAt.current = now;
+          bridge.deskLog(`doze hold reason=${reason} idleFor=${Math.round((now - activityRef.current) / 1000)}s`);
+        }
+        activityRef.current = now;
         if (asleepRef.current) {
           asleepRef.current = false;
           setAsleep(false);
@@ -322,14 +388,14 @@ export function SecretaryOverlay({
         }
         return;
       }
-      if (dozeDue(activityRef.current, Date.now(), settings.dozeAfterSec, phase) && !asleepRef.current) {
+      if (dozeDue(activityRef.current, now, settings.dozeAfterSec, phase) && !asleepRef.current) {
         asleepRef.current = true;
         setAsleep(true);
         bridge.deskLog("doze asleep");
       }
     }, 400);
     return () => window.clearInterval(timer);
-  }, [desk.levelRef, desk.micLive, desk.state.phase, settings.dozeAfterSec]);
+  }, [bridge, desk.levelRef, desk.micLive, desk.state.phase, settings.dozeAfterSec]);
 
   useEffect(() => {
     const line = desk.heardLine.trim();
@@ -480,6 +546,7 @@ export function SecretaryOverlay({
         </div>
         <div
           className="popbot-mic-control"
+          ref={micControlRef}
           data-testid="mic-wave"
           data-talking={desk.micLive || demo === "listen" ? "true" : "false"}
           data-muted={desk.muted || demo === "mute" ? "true" : "false"}
@@ -551,45 +618,66 @@ export function SecretaryOverlay({
         </div>
       ) : null}
       <section className="popbot-stage" onClick={closeMenus}>
-        {desk.state.botId === POPP_BOT_ID && demo !== "other" ? (
-          <div
-            className={`popbot-native-emote${desk.muted || demo === "mute" ? " is-sleep" : ""}`}
-            data-frame="none"
-            data-testid="avatar-popp"
-            data-pose={desk.muted || demo === "mute" ? "sleep" : "stand"}
-            data-media="video"
-            onContextMenu={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              menuOpenedAt.current = Date.now();
-              setMenuOpen(false);
-              const width = 300;
-              const height = 360;
-              const x = Math.max(12, Math.min(event.clientX, window.innerWidth - width - 12));
-              const maxY = Math.min(window.innerHeight - height - 12, window.innerHeight - height - 150);
-              const y = Math.max(64, Math.min(event.clientY, maxY));
-              setContextAt({ x, y });
-            }}
-          >
-            <EmotePlayer
-              clip={desk.muted || demo === "mute" ? sleepClip : popbotClip}
-              label={APP_VISIBLE_NAME}
-              volume={settings.voiceVolume}
-              onEnded={() => {
-                setReaction((current) => {
-                  if (!current) return null;
-                  if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
-                  return null;
-                });
-                setPicked(null);
+        <RoomStage
+          botId={stageBotId}
+          badgeId={view.badge.id}
+          clip={stageClip}
+          speakingLevel={desk.micLive ? desk.levelRef.current : 0}
+        >
+          {showPoppVideo ? (
+            <div
+              className={`popbot-native-emote${isSleep ? " is-sleep" : ""}`}
+              data-frame="none"
+              data-testid="avatar-popp"
+              data-pose={isSleep ? "sleep" : "stand"}
+              data-clip={isSleep ? "sleep" : stageClip}
+              data-media="video"
+              onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                menuOpenedAt.current = Date.now();
+                setMenuOpen(false);
+                const width = 300;
+                const height = 360;
+                const x = Math.max(12, Math.min(event.clientX, window.innerWidth - width - 12));
+                const maxY = Math.min(window.innerHeight - height - 12, window.innerHeight - height - 150);
+                const y = Math.max(64, Math.min(event.clientY, maxY));
+                setContextAt({ x, y });
               }}
-            />
-          </div>
-        ) : (
-          <div className="popbot-gif-stage" data-frame="none" data-testid="avatar-other" data-bot={demo === "other" ? "homer" : view.avatarBotId}>
-            <img className={`secretary-portrait${popping ? " is-pop" : ""}`} src={demo === "other" ? PORTRAITS.homer : portrait} alt={name} />
-          </div>
-        )}
+            >
+              <EmotePlayer
+                clip={shownClip}
+                label={APP_VISIBLE_NAME}
+                volume={settings.voiceVolume}
+                onEnded={() => {
+                  setReaction((current) => {
+                    if (!current) return null;
+                    if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
+                    return null;
+                  });
+                  setPicked(null);
+                }}
+              />
+            </div>
+          ) : (
+            <div className="popbot-gif-stage" data-frame="none" data-testid="avatar-other" data-bot={stageBotId}>
+              <img
+                key={stageBotId}
+                className={`secretary-portrait${popping ? " is-pop" : ""}`}
+                src={demo === "other" ? PORTRAITS.homer : portrait}
+                alt={name}
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  bridge.deskLog(`avatar load failed ${stageBotId} ${img.src}`);
+                  if (img.dataset.fallback === "1") return;
+                  img.dataset.fallback = "1";
+                  const assetSrc = `/assets/characters/${stageBotId}/avatar.jpg`;
+                  img.src = img.src.endsWith(assetSrc) ? PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent) : assetSrc;
+                }}
+              />
+            </div>
+          )}
+        </RoomStage>
         <StatusPill id={view.badge.id} label={view.badge.label} />
         {view.caption ? (
           <p className="popbot-caption" data-testid="transfer-caption" aria-live="polite">

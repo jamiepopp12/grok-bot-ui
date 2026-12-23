@@ -812,6 +812,20 @@ try {
     Add-Check "Popp still running after stuck Hang up" ([bool](Get-Process -Name "GrokBotUI" -ErrorAction SilentlyContinue)) "GrokBotUI process"
   }
 
+  # 2.5.0 fix17: shared happy-path log assertion (no start/mute error text, avatar naturalWidth > 0 where logged).
+  function Assert-HappyLogs([string]$Label, [int]$Mark) {
+    $lines = @(@(Read-Lines $deskLog) | Select-Object -Skip $Mark)
+    $bad = @($lines | Where-Object { $_ -match 'Couldn.t start call|Couldn.t change mute' })
+    Add-Check "$Label has no call or mute error text" ($bad.Count -eq 0) $(if ($bad.Count -gt 0) { $bad[0] } else { "none" })
+    $avatar = @($lines | Where-Object { $_ -match 'naturalWidth[=: ]+\d+' })
+    if ($avatar.Count -gt 0) {
+      $zero = @($avatar | Where-Object { $_ -match 'naturalWidth[=: ]+0(\D|$)' })
+      Add-Check "$Label avatar naturalWidth > 0" ($zero.Count -eq 0) $(if ($zero.Count -gt 0) { $zero[0] } else { $avatar[0] })
+    } else {
+      $script:notes.Add("$Label avatar naturalWidth not logged") | Out-Null
+    }
+  }
+
   # 5. Mute/Unmute TogglePattern sync: mute="off"/"on" via UIA click-mute-toggle
   Invoke-Scenario "2.5.0 mute toggle sync" {
     if (-not (Start-Mock @())) { Add-Check "2.5.0 mute stand-in" $false "mock never READY"; return }
@@ -832,6 +846,99 @@ try {
     Add-Check "click-mute-toggle sets mute=off" ([bool]($clickedOff -and $unmuteL) -and $offState -eq "mute=off name=Mute") "mock=$unmuteL uia=$offState"
     $seen = @(Read-Lines $deskLog) | Select-Object -Skip $deskMark | Where-Object { $_ -match "mute" }
     $script:notes.Add("mute-desk " + ($seen -join " | ")) | Out-Null
+    Assert-HappyLogs "mute toggle" $deskMark
+  }
+
+  # 7. start-ignored-once: the first Start click is swallowed, Popp's 3s Start retry must click again.
+  Invoke-Scenario "2.5.0 start ignored once" {
+    if (-not (Start-Mock @())) { Add-Check "2.5.0 start-ignored stand-in" $false "mock never READY"; return }
+    $deskMark = @(Read-Lines $deskLog).Count
+    [System.IO.File]::WriteAllText((Join-Path $control "start-ignored-once"), "1")
+    if (-not (Start-Transfer 104 "Marge")) { Add-Check "2.5.0 start-ignored call armed" $false "probe arm did not reach calling"; return }
+    $ign = Wait-Line $mockLog "START_IGNORED" 20
+    $st = Wait-Line $mockLog " START$" 20
+    $stAt = Stamp $st
+    $liveL = $null
+    $liveDeadline = (Get-Date).AddSeconds(20)
+    while ($stAt -and (Get-Date) -lt $liveDeadline -and -not $liveL) {
+      $liveL = @(Read-Lines $deskLog) | Select-Object -Skip $deskMark | Where-Object { $_ -match "call \S+->live" -and (Stamp $_) -ge $stAt } | Select-Object -First 1
+      if (-not $liveL) { Start-Sleep -Milliseconds 200 }
+    }
+    Shot "16-250-start-ignored.png"
+    Add-Check "first Start click was ignored" ([bool]$ign) $(if ($ign) { $ign } else { "mock never logged START_IGNORED" })
+    Add-Check "Popp retried Start after about 3s" ([bool]($ign -and $st) -and (Delta $ign $st) -ge 2.5) "ignored=$ign start=$st"
+    Add-Check "call goes live after the Start retry" ([bool]$liveL) $(if ($liveL) { $liveL } else { "no live status after the retried Start" })
+    $startErr = @(@(Read-Lines $deskLog) | Select-Object -Skip $deskMark | Where-Object { $_ -match 'Couldn.t start call' })
+    Add-Check "no Couldn't start call after the retry" ($startErr.Count -eq 0) $(if ($startErr.Count -gt 0) { $startErr[0] } else { "none" })
+    Wait-After $deskLog 'transfer verified marge|transfer error' $deskMark 12 | Out-Null
+    Assert-HappyLogs "start-ignored" $deskMark
+    Remove-Item (Join-Path $control "start-ignored-once") -Force -ErrorAction SilentlyContinue
+  }
+
+  # 8. Call ends while muted and the Mute button disappears (like the real Grok Bot app); a later mute click must not error.
+  Invoke-Scenario "2.5.0 call ends while muted" {
+    if (-not (Start-Mock @())) { Add-Check "2.5.0 muted-end stand-in" $false "mock never READY"; return }
+    $armMark = @(Read-Lines $deskLog).Count
+    $armed = $null
+    $armDeadline = (Get-Date).AddSeconds(25)
+    while ((Get-Date) -lt $armDeadline -and -not $armed) {
+      Send-Probe @{ id = 1; kind = "arm" }
+      $armed = Wait-After $deskLog "probe arm status=live" $armMark 2
+    }
+    if (-not $armed) { Add-Check "muted-end call live" $false "probe arm never reported status=live"; return }
+    $clicked = Click-MuteToggle
+    $muteL = Wait-Line $mockLog " MUTE$" 5
+    Add-Check "call is muted before it ends" ([bool]($clicked -and $muteL)) "clicked=$clicked mock=$muteL"
+    [System.IO.File]::WriteAllText((Join-Path $control "hide-mute-on-idle"), "1")
+    Start-Sleep -Milliseconds 600
+    $hangMock = @(Read-Lines $mockLog).Count
+    $hangDesk = @(Read-Lines $deskLog).Count
+    Send-Probe @{ id = 130; kind = "partial"; text = "hang up" }
+    $hangLine = Wait-After $mockLog " HANGUP$" $hangMock 15
+    $idleLine = Wait-After $deskLog 'call \S+->idle|status idle' $hangDesk 15
+    $removed = Wait-After $mockLog "MUTE_REMOVED" $hangMock 10
+    Add-Check "call ended while muted" ([bool]($hangLine -and $idleLine)) "hangup=$hangLine idle=$idleLine"
+    Add-Check "Mute button removed when the call ends" ([bool]$removed) $(if ($removed) { $removed } else { "mock never logged MUTE_REMOVED" })
+    try { $null = Click-MuteToggle } catch { }
+    Start-Sleep -Seconds 3
+    $muteErr = @(@(Read-Lines $deskLog) | Select-Object -Skip $hangDesk | Where-Object { $_ -match 'mute error|Couldn.t change mute|toast.*(error|red)' })
+    Shot "17-250-mute-removed.png"
+    Add-Check "mute click after the call ended raises no mute error or red toast" ($muteErr.Count -eq 0) $(if ($muteErr.Count -gt 0) { $muteErr[0] } else { "none" })
+    Remove-Item (Join-Path $control "hide-mute-on-idle") -Force -ErrorAction SilentlyContinue
+  }
+
+  # 9. Doze: after a call ends, noisy mic onsets (short bursts that never hold above the speech gate) must not keep Popp awake.
+  Invoke-Scenario "2.5.0 doze asleep after call end" {
+    if (-not (Start-Mock @())) { Add-Check "2.5.0 doze stand-in" $false "mock never READY"; return }
+    $dozeWaitSeconds = 75   # must exceed the app's doze idle timeout; confirm against the DOZE_* constants in SecretaryOverlay.tsx
+    $armMark = @(Read-Lines $deskLog).Count
+    $armed = $null
+    $armDeadline = (Get-Date).AddSeconds(25)
+    while ((Get-Date) -lt $armDeadline -and -not $armed) {
+      Send-Probe @{ id = 1; kind = "arm" }
+      $armed = Wait-After $deskLog "probe arm status=live" $armMark 2
+    }
+    if (-not $armed) { Add-Check "doze call live" $false "probe arm never reported status=live"; return }
+    $hangDesk = @(Read-Lines $deskLog).Count
+    Send-Probe @{ id = 140; kind = "partial"; text = "hang up" }
+    $idleLine = Wait-After $deskLog 'call \S+->idle|status idle' $hangDesk 15
+    if (-not $idleLine) { Add-Check "doze call ended" $false "call never went idle"; return }
+    $noiseId = 300
+    $sleepLine = $null
+    $dozeDeadline = (Get-Date).AddSeconds($dozeWaitSeconds)
+    while ((Get-Date) -lt $dozeDeadline -and -not $sleepLine) {
+      $noiseId += 1
+      Send-Probe @{ id = $noiseId; kind = "mic-onset"; level = 0.2; ms = 150 }
+      Start-Sleep -Milliseconds 1500
+      $sleepLine = @(Read-Lines $deskLog) | Select-Object -Skip $hangDesk | Where-Object { $_ -match 'doze (sleep|asleep)' } | Select-Object -First 1
+    }
+    $afterDoze = @(@(Read-Lines $deskLog) | Select-Object -Skip $hangDesk)
+    $held = @($afterDoze | Where-Object { $_ -match 'doze hold reason=level' })
+    $badge = $afterDoze | Where-Object { $_ -match 'Sleeping' } | Select-Object -First 1
+    Shot "18-250-doze-asleep.png"
+    Add-Check "Popp dozes asleep after the call ends despite noisy mic onsets" ([bool]$sleepLine) $(if ($sleepLine) { $sleepLine } else { "no doze sleep line within $dozeWaitSeconds s" })
+    Add-Check "noisy onsets never hold doze awake" ($held.Count -eq 0) $(if ($held.Count -gt 0) { $held[0] } else { "none" })
+    if ($badge) { Add-Check "Sleeping badge text is logged" $true $badge } else { $script:notes.Add("doze: no Sleeping badge text in desk.log") | Out-Null }
   }
 
   # 6. Wake latency: hang up a live call, then say the wake phrase while idle (wake -> "latency wake->hangup ms=").
