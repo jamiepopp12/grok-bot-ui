@@ -41,7 +41,7 @@ describe("fix18: actorFootprintHalfWidth", () => {
 });
 
 describe("fix18: ballPlayFrame", () => {
-  const frameAt = (t: number): AnyRec => (ballPlayFrame as unknown as (t: number) => AnyRec)(t);
+  const frameAt = (t: number): AnyRec => ballPlayFrame(t, 0.5, 0.75, 1) as unknown as AnyRec;
   const samples: Array<{ t: number; f: AnyRec }> = [];
   for (let t = 0; t <= 6.0001; t += 0.02) samples.push({ t, f: frameAt(Math.min(t, 6)) });
 
@@ -98,19 +98,24 @@ describe("fix18: DEFAULT_EMOTE_SLOTS", () => {
 
 const NOW = 1_000_000_000;
 
-/** Single place that knows the canPlayCatMeow argument shape (guess; adjust if needed). */
+/** Single place that knows the canPlayCatMeow argument shape (CatMeowGateInput). */
 function meowArgs(o: AnyRec = {}): AnyRec {
+  // Map the old test vocabulary onto the real input: kind -> trigger,
+  // lastClickAt/lastPounceAt -> lastPlayedAt (0 means "never played").
+  const { kind, lastClickAt, lastPounceAt, ...rest } = o;
+  const trigger = kind ?? "click";
+  const lastPlayedAt =
+    trigger === "pounce" ? (lastPounceAt ?? lastClickAt ?? 0) : (lastClickAt ?? lastPounceAt ?? 0);
   return {
-    kind: "click",
     enabled: true,
     inCall: false,
     micListening: false,
     sleeping: false,
+    trigger,
+    lastPlayedAt,
     now: NOW,
-    lastClickAt: 0,
-    lastPounceAt: 0,
     rng: () => 0.1,
-    ...o,
+    ...rest,
   };
 }
 const canMeow = (o: AnyRec = {}): boolean =>
@@ -198,14 +203,9 @@ describe("fix19: shadowStyleForHeight", () => {
   });
 });
 
-/** Single place that knows the actorElevationForClip argument shape (guess). */
+/** Single place that knows the actorElevationForClip argument shape (positional booleans). */
 function elev(clip: string, o: AnyRec = {}): number {
-  return (actorElevationForClip as unknown as (c: string, o: AnyRec) => number)(clip, {
-    flipActive: false,
-    hopActive: false,
-    demoElevation: undefined,
-    ...o,
-  });
+  return actorElevationForClip(clip, !!o.flipActive, !!o.hopActive, o.demoElevation);
 }
 
 describe("fix19: actorElevationForClip", () => {
@@ -230,19 +230,15 @@ describe("fix19: actorElevationForClip", () => {
 /* fix19: cat clips                                                    */
 /* ------------------------------------------------------------------ */
 
-/** Single place that knows the catClipForMode argument shape (guess). */
+/** Single place that knows the catClipForMode argument shape (positional booleans). */
 function clipFor(mode: string, o: AnyRec = {}): string {
-  return (catClipForMode as unknown as (m: string, o: AnyRec) => string)(mode, {
-    sleeping: false,
-    inCall: false,
-    ...o,
-  });
+  return catClipForMode(mode as Parameters<typeof catClipForMode>[0], !!o.sleeping, !!o.inCall);
 }
 
 describe("fix19: catClipForMode", () => {
   const expected: Record<string, string> = {
     wander: "walk",
-    follow: "walk",
+    follow: "trot",
     trot: "trot",
     sit: "sit",
     groom: "groom",

@@ -5,6 +5,45 @@ import {
   useState,
 } from "react";
 import type { CSSProperties, ReactNode } from "react";
+import {
+  demoLifePose,
+  depthToFloorY,
+  depthToScale,
+  depthZIndex,
+  initialLifeScheduler,
+  interruptReturnPose,
+  routinePoseAt,
+  stepLifeScheduler,
+} from "../stage-life";
+import type { LifeDemo, LifeRoutineId } from "../stage-life";
+
+const STAGE_CLIP_GLOB = import.meta.glob("../../../assets/popbot/stage/*.webm", {
+  eager: true,
+  import: "default",
+}) as Record<string, string>;
+
+interface LifeView {
+  x: number;
+  depth: number;
+  clip: string;
+  opacity: number;
+  drink: number;
+  routine: LifeRoutineId | null;
+}
+
+interface ReturnTween {
+  fromX: number;
+  fromDepth: number;
+  startAt: number;
+}
+
+/** fix19 stage-life routines are unfinished (stage clip sizing, drink while walking, shadow offset at depth). Kept off until fixed. */
+const STAGE_LIFE_ENABLED = false;
+
+function stageClipUrl(clip: string): string | undefined {
+  const key = Object.keys(STAGE_CLIP_GLOB).find((k) => k.endsWith(`/${clip}.webm`));
+  return key ? STAGE_CLIP_GLOB[key] : undefined;
+}
 
 export interface ActorPose {
   x: number; // normalized room X, [0.34, 0.66], center 0.5
@@ -23,6 +62,11 @@ export interface LivingActorProps {
   flipActive?: boolean;
   hopActive?: boolean;
   kickActive?: boolean;
+  wanderPaused?: boolean;
+  /** Visual-only: suppress stage-life routines while the desk is busy. */
+  lifeBusy?: boolean;
+  lifeDemo?: LifeDemo;
+  lifeDemoRun?: LifeRoutineId;
   /** Normalized elevation in [0, 1], e.g. 0.85 for a mid-hop screenshot. */
   demoElevation?: number;
   onPoseChange?: (pose: { x: number; y: number }) => void;
@@ -58,8 +102,8 @@ const CLIP_FADE_MS = 280;
 const SHADOW_FLOOR: ShadowMetrics = {
   scaleX: 1,
   scaleY: 1,
-  opacity: 0.92,
-  blurPx: 4,
+  opacity: 0.96,
+  blurPx: 2.5,
 };
 const SHADOW_PEAK: ShadowMetrics = {
   scaleX: 0.56,
@@ -191,7 +235,9 @@ const LIVING_ACTOR_CSS = `
   --shadow-blur: 4px;
   --speech-glow: 0;
   --actor-move-ms: ${MOVE_MS}ms;
+  --life-opacity: 1;
   position: relative;
+  z-index: var(--life-z, auto);
   width: 100%;
   height: 100%;
 }
@@ -224,7 +270,7 @@ const LIVING_ACTOR_CSS = `
 .living-actor-lift {
   position: absolute;
   inset: 0;
-  transform: translateY(calc(var(--actor-lift) * -15%));
+  transform: translateY(calc(var(--actor-lift) * -26%));
   transform-origin: 50% 95%;
   transition: transform 260ms cubic-bezier(0.22, 0.85, 0.36, 1);
 }
@@ -280,9 +326,9 @@ const LIVING_ACTOR_CSS = `
     filter 260ms ease;
 }
 .living-shadow {
-  top: calc((var(--actor-y) + 0.145) * 100%);
-  width: 28%;
-  height: 6.4%;
+  top: calc((var(--actor-y) + 0.07) * 100%);
+  width: 38%;
+  height: 9.5%;
   transform:
     translate(-50%, -50%)
     scale(
@@ -291,9 +337,12 @@ const LIVING_ACTOR_CSS = `
     );
   background: radial-gradient(
     ellipse at center,
-    rgba(0, 0, 0, 0.92) 0%,
-    rgba(2, 6, 18, 0.64) 48%,
-    rgba(0, 0, 0, 0) 78%
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0.98) 42%,
+    rgba(0, 0, 0, 0.85) 58%,
+    rgba(40, 150, 200, 0.55) 70%,
+    rgba(40, 150, 200, 0.22) 80%,
+    rgba(40, 150, 200, 0) 92%
   );
   opacity: var(--shadow-opacity);
   filter: blur(var(--shadow-blur));
@@ -324,6 +373,31 @@ const LIVING_ACTOR_CSS = `
 .living-actor[data-demo-elevation="true"] .living-shadow,
 .living-actor[data-demo-elevation="true"] .living-reflection {
   transition: none;
+}
+
+.living-actor[data-life="on"] .living-actor-mover,
+.living-actor[data-life="on"] .living-shadow,
+.living-actor[data-life="on"] .living-reflection {
+  transition: none;
+}
+.living-actor[data-life="on"] .living-actor-mover {
+  opacity: var(--life-opacity);
+}
+.living-actor[data-life="on"] .living-shadow {
+  opacity: calc(var(--shadow-opacity) * var(--life-opacity));
+}
+.living-actor[data-life="on"] .living-reflection {
+  opacity: calc((0.35 + var(--shadow-opacity) * 0.5) * var(--life-opacity));
+}
+.living-stage-clip {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  height: 100%;
+  width: auto;
+  transform: translateX(-50%);
+  object-fit: contain;
+  pointer-events: none;
 }
 
 @keyframes livingBreathe {
@@ -412,6 +486,10 @@ export function LivingActor(props: LivingActorProps) {
     hopActive,
     kickActive,
     demoElevation,
+    wanderPaused,
+    lifeBusy,
+    lifeDemo,
+    lifeDemoRun,
     onPoseChange,
     children,
   } = props;
@@ -439,9 +517,119 @@ export function LivingActor(props: LivingActorProps) {
     if (cb) cb({ x: CENTER_POSE.x, y: CENTER_POSE.y });
   }, []);
 
+  // ---- Stage life: autonomous routines (visual only; never blocks anything) ----
+  const [lifeView, setLifeView] = useState<LifeView | null>(null);
+  const viewRef = useRef<LifeView | null>(null);
+  const routineRef = useRef<{ id: LifeRoutineId; startedAt: number } | null>(null);
+  const returnRef = useRef<ReturnTween | null>(null);
+  const schedRef = useRef<ReturnType<typeof initialLifeScheduler> | null>(null);
+  const loopRef = useRef<boolean>(false);
+  const rafRef = useRef<number | null>(null);
+  const interrupted = Boolean(lifeBusy || sleeping || talking || listening);
+
+  const showView = useCallback((v: LifeView | null): void => {
+    viewRef.current = v;
+    setLifeView(v);
+    const cb = onPoseChangeRef.current;
+    if (!cb) return;
+    const p = poseRef.current;
+    cb(v ? { x: v.x, y: depthToFloorY(v.depth) } : { x: p.x, y: p.y });
+  }, []);
+
+  const frame = useCallback((): void => {
+    rafRef.current = null;
+    const now = performance.now();
+    const r = routineRef.current;
+    const ret = returnRef.current;
+    if (r) {
+      let p = routinePoseAt(r.id, now - r.startedAt);
+      if (p.done && loopRef.current) {
+        r.startedAt = now;
+        p = routinePoseAt(r.id, 0);
+      }
+      if (p.done) {
+        routineRef.current = null;
+        showView(null);
+        return;
+      }
+      showView({ x: p.x, depth: p.depth, clip: p.clip, opacity: p.opacity, drink: p.drink, routine: r.id });
+    } else if (ret) {
+      const p = interruptReturnPose(ret, now);
+      if (p.done) {
+        returnRef.current = null;
+        showView(null);
+        return;
+      }
+      showView({ x: p.x, depth: p.depth, clip: "normal", opacity: 1, drink: 0, routine: null });
+    } else {
+      return;
+    }
+    rafRef.current = requestAnimationFrame(frame);
+  }, [showView]);
+
+  const startRoutine = useCallback((id: LifeRoutineId): void => {
+    routineRef.current = { id, startedAt: performance.now() };
+    returnRef.current = null;
+    if (rafRef.current === null) rafRef.current = requestAnimationFrame(frame);
+  }, [frame]);
+
+  // Scheduler: cheap 1 s tick; routines only start when the stage is calm.
+  const canLife = STAGE_LIFE_ENABLED && active && !reducedMotion && !interrupted && !wanderPaused && !lifeDemo && !lifeDemoRun;
+  useEffect(() => {
+    if (!canLife) return undefined;
+    schedRef.current = initialLifeScheduler(performance.now());
+    const timer = setInterval(() => {
+      if (!schedRef.current) return;
+      const res = stepLifeScheduler({
+        now: performance.now(),
+        state: schedRef.current,
+        busy: false,
+        routineActive: routineRef.current !== null || returnRef.current !== null,
+      });
+      schedRef.current = res.state;
+      if (res.start) startRoutine(res.start);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [canLife, startRoutine]);
+
+  // Interrupt: cancel instantly, glide home (<= 400 ms), drink vanishes at once.
+  useEffect(() => {
+    if (!interrupted || !routineRef.current) return;
+    const v = viewRef.current;
+    routineRef.current = null;
+    loopRef.current = false;
+    returnRef.current = { fromX: v ? v.x : poseRef.current.x, fromDepth: v ? v.depth : 0, startAt: performance.now() };
+    if (rafRef.current === null) rafRef.current = requestAnimationFrame(frame);
+  }, [interrupted, frame]);
+
+  // Demo hooks for screenshots: static pose, or a looping routine.
+  useEffect(() => {
+    if (!STAGE_LIFE_ENABLED || !lifeDemo) return undefined;
+    const d = demoLifePose(lifeDemo);
+    showView({ x: d.x, depth: d.depth, clip: d.clip, opacity: d.opacity, drink: d.drink, routine: null });
+    return () => showView(null);
+  }, [lifeDemo, showView]);
+  useEffect(() => {
+    if (!STAGE_LIFE_ENABLED || !lifeDemoRun) return undefined;
+    loopRef.current = true;
+    startRoutine(lifeDemoRun);
+    return () => {
+      loopRef.current = false;
+      routineRef.current = null;
+      showView(null);
+    };
+  }, [lifeDemoRun, startRoutine, showView]);
+  useEffect(
+    () => () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    },
+    [],
+  );
+
   // Return smoothly to center when talking, sleeping, or reduced motion.
   useEffect(() => {
-    if (!(talking || sleeping || reducedMotion)) return;
+    if (!(talking || sleeping || reducedMotion || wanderPaused)) return;
     const p = poseRef.current;
     if (
       p.x !== CENTER_POSE.x ||
@@ -450,10 +638,10 @@ export function LivingActor(props: LivingActorProps) {
     ) {
       commit(CENTER_POSE);
     }
-  }, [talking, sleeping, reducedMotion, commit]);
+  }, [talking, sleeping, reducedMotion, wanderPaused, commit]);
 
   // Occasional tasteful wandering.
-  const canWander = active && !sleeping && !talking && !reducedMotion;
+  const canWander = active && !sleeping && !talking && !reducedMotion && !wanderPaused;
   useEffect(() => {
     if (!canWander) return undefined;
 
@@ -517,10 +705,19 @@ export function LivingActor(props: LivingActorProps) {
   );
   const shadow = shadowStyleForHeight(elevation);
 
+  const lv = lifeView;
+  const floorY = lv ? depthToFloorY(lv.depth) : pose.y;
+  const scaleOut = round4(pose.scale * (lv ? depthToScale(lv.depth) : 1));
+  const stageUrl = lv && lv.clip !== "normal" ? stageClipUrl(lv.clip) : undefined;
+  const drinkMix = lv && lv.clip === "idle-drink" ? clamp(lv.drink, 0, 1) : 1;
+  const bodyOpacity = stageUrl ? 1 - drinkMix : 1;
+
   const style = {
-    "--actor-x": pose.x,
-    "--actor-y": pose.y,
-    "--actor-scale": pose.scale,
+    "--actor-x": lv ? lv.x : pose.x,
+    "--actor-y": floorY,
+    "--actor-scale": scaleOut,
+    "--life-opacity": lv ? lv.opacity : 1,
+    "--life-z": lv ? depthZIndex(floorY) : "auto",
     "--actor-tilt": `${pose.tiltDeg}deg`,
     "--actor-lift": elevation,
     "--shadow-sx": shadow.scaleX,
@@ -539,11 +736,15 @@ export function LivingActor(props: LivingActorProps) {
       data-demo-elevation={hasDemo ? "true" : "false"}
       data-elevation={round2(elevation)}
       data-reduced-motion={reducedMotion ? "true" : "false"}
+      data-life={lv ? "on" : "off"}
+      data-life-routine={lv?.routine ?? "none"}
+      data-life-depth={lv ? round2(lv.depth) : 0}
+      data-life-clip={lv ? lv.clip : "normal"}
       style={style}
     >
       <style>{LIVING_ACTOR_CSS}</style>
       <div className="living-reflection" aria-hidden="true" />
-      <div
+            <div
         className="living-shadow"
         data-shadow-scale={shadow.scaleX}
         aria-hidden="true"
@@ -551,7 +752,14 @@ export function LivingActor(props: LivingActorProps) {
       <div className="living-actor-mover">
         <div className="living-actor-flip">
           <div className="living-actor-lift">
-            <div className="living-actor-body">
+            <div
+              className="living-actor-body"
+              style={
+                lv
+                  ? { opacity: bodyOpacity, transition: "filter 120ms linear, opacity 150ms linear" }
+                  : undefined
+              }
+            >
               <div
                 className={fading ? "living-clip living-clip-fade" : "living-clip"}
                 data-fade-phase={fadeToken % 2 === 0 ? "a" : "b"}
@@ -559,6 +767,19 @@ export function LivingActor(props: LivingActorProps) {
                 {children}
               </div>
             </div>
+            {stageUrl ? (
+              <video
+                key={lv?.clip}
+                className="living-stage-clip"
+                src={stageUrl}
+                style={{ opacity: drinkMix }}
+                muted
+                loop
+                autoPlay
+                playsInline
+                aria-hidden="true"
+              />
+            ) : null}
           </div>
         </div>
       </div>

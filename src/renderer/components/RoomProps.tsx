@@ -267,8 +267,20 @@ export function stepCatBehavior(
   }
 
   c.y = clamp(c.y, FLOOR_MIN_Y, FLOOR_MAX_Y);
-  if (c.mode !== "sit") steerOutside(c, actorX, gap, step);
+  // steerOutside is a no-op when the cat is already outside the footprint, so a sitting cat
+  // outside stays put; a sitting cat inside Popp Bot is steered out gently.
+  steerOutside(c, actorX, gap, step);
   c.x = clamp(c.x, BALL_MIN_X, BALL_MAX_X);
+  // Hard per-frame cap on total displacement (advance + steering + clamps): never jump.
+  const maxMove = CAT_MAX_SPEED * step;
+  const mvx = c.x - cat.x;
+  const mvy = c.y - cat.y;
+  const moved = Math.hypot(mvx, mvy);
+  if (moved > maxMove) {
+    const k = maxMove / moved;
+    c.x = cat.x + mvx * k;
+    c.y = cat.y + mvy * k;
+  }
   return c;
 }
 
@@ -291,12 +303,12 @@ const demoBall = (x: number, height: number): BallFrame => ({
 
 function demoPose(scene: DemoScene, actorX: number, actorY: number, ballT: number): ViewPose {
   switch (scene) {
-    case "cat-walk-1": return { cat: makeCat(0.3, "wander"), ball: null, spin: 0, lift: 0, seek: 0.25 };
-    case "cat-walk-2": return { cat: makeCat(0.38, "wander"), ball: null, spin: 0, lift: 0, seek: 1.15 };
+    case "cat-walk-1": return { cat: makeCat(0.16, "wander"), ball: null, spin: 0, lift: 0, seek: 0.25 };
+    case "cat-walk-2": return { cat: makeCat(0.25, "wander"), ball: null, spin: 0, lift: 0, seek: 1.15 };
     case "cat-chase":
-      return { cat: makeCat(0.58, "chase"), ball: demoBall(0.77, 0.09), spin: 0.6, lift: 0, seek: 1.4 };
+      return { cat: makeCat(0.74, "chase"), ball: demoBall(0.86, 0.09), spin: 0.6, lift: 0, seek: 1.4 };
     case "cat-pounce":
-      return { cat: makeCat(0.65, "pounce"), ball: demoBall(0.74, 0.02), spin: 0.6, lift: 0.6, seek: 1.35 };
+      return { cat: makeCat(0.76, "pounce"), ball: demoBall(0.86, 0.02), spin: 0.6, lift: 0.6, seek: 1.35 };
     case "sleep": return { cat: makeCat(0.18, "sit"), ball: null, spin: 0, lift: 0, seek: null };
     case "ball": {
       const dir: 1 | -1 = actorX < 0.5 ? 1 : -1;
@@ -330,6 +342,27 @@ const softEllipse = (
 });
 
 const REFLECTION_BG = "radial-gradient(ellipse at center, rgba(120,225,255,0.30) 0%, rgba(80,190,255,0.12) 50%, rgba(0,0,0,0) 75%)";
+
+/** Darker, tighter-core contact shadow used under the cat and the ball. */
+const SHADOW_BG = "radial-gradient(ellipse at center, rgba(0,0,0,0.98) 0%, rgba(0,0,0,0.92) 35%, rgba(0,0,0,0.55) 60%, rgba(0,0,0,0) 82%)";
+
+/** Sleeping-cat "Zzz": small pale-blue z letters (SVG user units, viewBox 0 0 40 60), higher = larger. */
+const CAT_ZZZ_LETTERS: ReadonlyArray<{ x: number; y: number; size: number; delay: number }> = [
+  { x: 8, y: 54, size: 12, delay: 0 },
+  { x: 13, y: 38, size: 16, delay: 0.55 },
+  { x: 18, y: 20, size: 21, delay: 1.1 },
+];
+const CAT_ZZZ_CSS = `
+@keyframes room-cat-zzz-float {
+  0% { opacity: 0; transform: translateY(6px); }
+  25% { opacity: 0.95; }
+  75% { opacity: 0.8; }
+  100% { opacity: 0; transform: translateY(-8px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-cat-zzz-letter { animation: none !important; opacity: 0.85 !important; }
+}
+`;
 
 function EnergyBall({ spin }: { spin: number }) {
   const deg = (spin * 180) / Math.PI;
@@ -383,7 +416,7 @@ interface BallCycle {
 const INITIAL_CAT: CatState = makeCat(0.24, "sit");
 
 export function RoomPropsLayer(props: RoomPropsLayerProps) {
-  const { visible, actorX, actorY, sleeping, inCall = false, demoScene, demoBallElapsedSec, onCatClick } = props;
+  const { visible, actorX, actorY, sleeping, inCall = false, reducedMotion = false, demoScene, demoBallElapsedSec, onCatClick } = props;
 
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -544,9 +577,9 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
         className="room-cat-shadow"
         data-testid="cat-shadow"
         style={softEllipse(
-          cat.x, cat.y, 11 * catShadowScale, 2.6 * catShadowScale,
-          "radial-gradient(ellipse at center, rgba(0,0,0,0.9) 0%, rgba(2,6,18,0.6) 48%, rgba(0,0,0,0) 78%)",
-          2.5, 1 - 0.35 * lift,
+          cat.x, cat.y, 13 * catShadowScale, 3.2 * catShadowScale,
+          SHADOW_BG,
+          1.5, 1 - 0.35 * lift,
         )}
       />
 
@@ -565,9 +598,9 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
             className="room-ball-shadow"
             data-testid="ball-shadow"
             style={softEllipse(
-              ball.x, ball.floorY, 5.2 * ball.scale * (1 - 0.5 * hn), 1.8 * ball.scale * (1 - 0.5 * hn),
-              "radial-gradient(ellipse at center, rgba(0,0,0,0.92) 0%, rgba(2,6,18,0.62) 48%, rgba(0,0,0,0) 78%)",
-              2, ball.opacity * (1 - 0.6 * hn),
+              ball.x, ball.floorY, 6 * ball.scale * (1 - 0.5 * hn), 2.1 * ball.scale * (1 - 0.5 * hn),
+              SHADOW_BG,
+              1.5, ball.opacity * (1 - 0.6 * hn),
             )}
           />
         </>
@@ -604,6 +637,50 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
           style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", pointerEvents: "none" }}
         />
       </div>
+
+      {/* cat Zzz (only while curled up asleep) */}
+      {clipId === "sleep" && (
+        <div
+          className="room-cat-zzz"
+          data-testid="cat-zzz"
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            left: `${cat.x * 100}%`,
+            top: `${cat.y * 100}%`,
+            width: "15.5%",
+            aspectRatio: "1 / 1",
+            transform: "translate(-50%, -92%)",
+            pointerEvents: "none",
+            zIndex: 2 + Math.round(cat.y * 1000),
+          }}
+        >
+          <style>{CAT_ZZZ_CSS}</style>
+          <svg
+            viewBox="0 0 40 60"
+            style={{ position: "absolute", left: "-4%", top: "-26%", width: "42%", height: "63%", overflow: "visible" }}
+          >
+            {CAT_ZZZ_LETTERS.map((z, i) => (
+              <text
+                key={i}
+                className="room-cat-zzz-letter"
+                x={z.x}
+                y={z.y}
+                fontSize={z.size}
+                fontWeight={700}
+                fontFamily="system-ui, sans-serif"
+                fill="#a9d6ff"
+                style={{
+                  animation: reducedMotion ? "none" : `room-cat-zzz-float 2.6s ease-in-out ${z.delay}s infinite both`,
+                  opacity: reducedMotion ? 0.85 : undefined,
+                }}
+              >
+                z
+              </text>
+            ))}
+          </svg>
+        </div>
+      )}
 
       {/* ball */}
       {showBall && ball && (

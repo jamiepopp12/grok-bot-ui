@@ -165,6 +165,16 @@ export function SecretaryOverlay({
     const match = /[#&?]demo=(idle|sleep|cat-walk-1|cat-walk-2|cat-chase|cat-pounce|ball|hop)(?:&|$)/.exec(window.location.hash);
     return match ? (match[1] as DemoScene) : undefined;
   })();
+  const lifeDemo = (() => {
+    if (typeof window === "undefined") return undefined;
+    const m = /[#&?]demo=(far-back|mid-walk|drink-entry|run-up-close)(?:&|$)/.exec(window.location.hash);
+    return m ? (m[1] as "far-back" | "mid-walk" | "drink-entry" | "run-up-close") : undefined;
+  })();
+  const lifeDemoRun = (() => {
+    if (typeof window === "undefined") return undefined;
+    const m = /[#&?]demo=(stroll-back|drink-trip|run-up)(?:&|$)/.exec(window.location.hash);
+    return m ? (m[1] as "stroll-back" | "drink-trip" | "run-up") : undefined;
+  })();
   const lastMeowAtRef = useRef(0);
   const [kickActive, setKickActive] = useState(false);
   const kickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -754,6 +764,10 @@ export function SecretaryOverlay({
               flipActive={flipActive}
               kickActive={kickActive}
               demoElevation={demoScene === "hop" ? 0.85 : undefined}
+              lifeBusy={desk.status !== "idle" || (desk.micLive && !isMuted)}
+              lifeDemo={lifeDemo}
+              lifeDemoRun={lifeDemoRun}
+              wanderPaused={demoScene !== undefined || lifeDemo !== undefined || lifeDemoRun !== undefined}
               onPoseChange={setActorPose}
             >
               <div
