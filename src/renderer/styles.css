@@ -203,20 +203,52 @@ select {
   }
 }
 
+@keyframes popbotPanelIn {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.985;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
 .settings-sheet {
   width: min(680px, calc(100vw - 1.5rem));
   background:
-    radial-gradient(480px 220px at 50% -10%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 70%),
-    linear-gradient(180deg, rgba(10, 28, 44, 0.94), rgba(6, 10, 16, 0.96));
-  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+    radial-gradient(480px 220px at 50% -10%, rgba(127, 231, 255, 0.18), transparent 70%),
+    linear-gradient(165deg, rgba(8, 22, 38, 0.88), rgba(4, 12, 24, 0.93));
+  border-color: rgba(127, 231, 255, 0.28);
+  backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow:
+    0 26px 70px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(216, 180, 100, 0.35),
+    0 0 28px rgba(127, 231, 255, 0.1);
+  animation: popbotPanelIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .settings-panel {
   border-radius: 1.35rem;
-  border: 1px solid color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.08));
-  background: linear-gradient(180deg, rgba(61, 220, 255, 0.08), rgba(255, 255, 255, 0.03));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(127, 231, 255, 0.2);
+  background: linear-gradient(180deg, rgba(127, 231, 255, 0.07), rgba(255, 255, 255, 0.025));
+  box-shadow: inset 0 1px 0 rgba(216, 180, 100, 0.18);
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
   padding: 1rem 1rem 1.05rem;
+}
+
+.settings-panel:hover {
+  border-color: rgba(127, 231, 255, 0.38);
+  background: linear-gradient(180deg, rgba(127, 231, 255, 0.11), rgba(255, 255, 255, 0.035));
+  box-shadow: inset 0 1px 0 rgba(216, 180, 100, 0.28), 0 0 18px rgba(127, 231, 255, 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-sheet {
+    animation: none;
+  }
 }
 
 .field {
@@ -1226,7 +1258,7 @@ body:has(.popbot-shell[data-sleep="side"]),
   background: transparent;
   color: var(--pb-ink);
   cursor: pointer;
-  transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+  transition: background 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
 .popbot-menu-btn {
@@ -1250,8 +1282,17 @@ body:has(.popbot-shell[data-sleep="side"]),
 .popbot-window-controls button:hover,
 .popbot-winbtn:hover,
 .popbot-action:hover {
-  border-color: rgba(127, 231, 255, 0.4);
-  background: rgba(127, 231, 255, 0.1);
+  border-color: rgba(127, 231, 255, 0.5);
+  background: rgba(127, 231, 255, 0.14);
+  box-shadow: 0 0 14px rgba(127, 231, 255, 0.18), inset 0 0 10px rgba(127, 231, 255, 0.08);
+}
+
+.popbot-menu-btn:focus-visible,
+.popbot-window-controls button:focus-visible,
+.popbot-winbtn:focus-visible,
+.popbot-action:focus-visible {
+  outline: 2px solid rgba(127, 231, 255, 0.85);
+  outline-offset: 2px;
 }
 
 .popbot-window-controls {
@@ -1404,6 +1445,7 @@ body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
 .popbot-window-controls .is-close:hover {
   border-color: transparent;
   background: #c4474a;
+  box-shadow: 0 0 14px rgba(196, 71, 74, 0.45);
 }
 
 .popbot-overlay-root {
@@ -1433,13 +1475,19 @@ body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
   min-width: 300px;
   padding: 8px;
   pointer-events: auto;
-  border: 1px solid rgba(127, 231, 255, 0.34);
+  border: 1px solid rgba(127, 231, 255, 0.3);
   border-radius: 18px;
-  background: rgba(8, 22, 36, 0.94);
-  backdrop-filter: blur(22px) saturate(1.25);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 32px rgba(127, 231, 255, 0.12);
-  animation: popbot-rise 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: linear-gradient(165deg, rgba(8, 22, 38, 0.9), rgba(4, 12, 24, 0.94));
+  backdrop-filter: blur(20px);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(216, 180, 100, 0.14) inset, 0 0 24px rgba(127, 231, 255, 0.12);
+  animation: popbotPanelIn 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
   transform: translateZ(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popbot-menu {
+    animation: none;
+  }
 }
 
 .popbot-menu button {
@@ -1454,6 +1502,8 @@ body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
   font-size: 14px;
   text-align: left;
   cursor: pointer;
+  box-shadow: inset 2px 0 0 transparent, 0 0 0 transparent;
+  transition: background 160ms ease, box-shadow 160ms ease, color 160ms ease;
 }
 
 .popbot-menu button span:nth-of-type(1) {
@@ -1466,7 +1516,15 @@ body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
 }
 
 .popbot-menu button:hover {
-  background: rgba(127, 231, 255, 0.18);
+  background: rgba(127, 231, 255, 0.13);
+  box-shadow: inset 2px 0 0 #d8b464, 0 0 16px rgba(127, 231, 255, 0.1);
+}
+
+.popbot-menu button:focus-visible {
+  outline: 2px solid rgba(127, 231, 255, 0.85);
+  outline-offset: -2px;
+  background: rgba(127, 231, 255, 0.13);
+  box-shadow: inset 2px 0 0 #d8b464, 0 0 16px rgba(127, 231, 255, 0.1);
 }
 
 .popbot-menu .is-quit,
@@ -1476,6 +1534,7 @@ body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
 
 .popbot-menu .is-quit:hover {
   background: rgba(196, 71, 74, 0.28);
+  box-shadow: inset 2px 0 0 #ff8f8f;
 }
 
 .popbot-switch {
@@ -1502,6 +1561,7 @@ body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
 .popbot-switch[data-on="true"] {
   border-color: transparent;
   background: #7fe7ff;
+  box-shadow: 0 0 12px rgba(127, 231, 255, 0.65), 0 0 0 1px rgba(216, 180, 100, 0.22);
 }
 
 .popbot-switch[data-on="true"] span {
@@ -1613,12 +1673,12 @@ body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
   flex-direction: column;
   overflow: hidden;
   pointer-events: auto;
-  border: 1px solid rgba(228, 194, 122, 0.4);
+  border: 1px solid rgba(127, 231, 255, 0.3);
   border-radius: 28px;
-  background: rgba(8, 22, 36, 0.94);
-  backdrop-filter: blur(22px) saturate(1.2);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
-  animation: popbot-rise 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: linear-gradient(165deg, rgba(8, 22, 38, 0.9), rgba(4, 12, 24, 0.94));
+  backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(216, 180, 100, 0.14) inset, inset 0 1px 0 rgba(216, 180, 100, 0.3), 0 0 28px rgba(127, 231, 255, 0.1);
+  animation: popbotPanelIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
   transform: translateZ(0);
 }
 
@@ -1629,9 +1689,16 @@ body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
   left: 50%;
   width: min(440px, calc(100% - 48px));
   padding: 28px;
-  background: rgba(8, 22, 36, 0.96);
+  background: linear-gradient(165deg, rgba(8, 22, 38, 0.94), rgba(4, 12, 24, 0.97));
   transform: translate3d(-50%, -42%, 0);
   animation: popbot-fade 180ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popbot-sheet,
+  .popbot-sheet.is-about {
+    animation: none;
+  }
 }
 
 .popbot-sheet-head,

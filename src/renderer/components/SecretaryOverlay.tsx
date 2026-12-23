@@ -613,6 +613,19 @@ export function SecretaryOverlay({
     setContextAt(null);
   };
 
+  useEffect(() => {
+    if (!menuOpen && !contextAt && !emotesOpen && !aboutOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMenuOpen(false);
+      setContextAt(null);
+      setEmotesOpen(false);
+      setAboutOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen, contextAt, emotesOpen, aboutOpen]);
+
   return (
     <main
       className="popbot-shell"
@@ -639,6 +652,8 @@ export function SecretaryOverlay({
           className="popbot-menu-btn"
           aria-label="Menu"
           aria-expanded={menuOpen}
+          aria-haspopup="menu"
+          title={menuOpen ? "Close menu (Esc)" : "Open menu"}
           data-testid="app-menu"
           onClick={() => {
             setContextAt(null);
@@ -690,13 +705,13 @@ export function SecretaryOverlay({
           </button>
         </div>
         <div className="popbot-window-controls">
-          <button type="button" aria-label="Minimize" data-testid="minimize" onClick={() => void bridge.windowControl("minimize")}>
+          <button type="button" aria-label="Minimize" title="Minimize window" data-testid="minimize" onClick={() => void bridge.windowControl("minimize")}>
             –
           </button>
-          <button type="button" aria-label="Maximize" data-testid="maximize" onClick={() => void bridge.windowControl("maximize")}>
+          <button type="button" aria-label="Maximize" title="Maximize or restore window" data-testid="maximize" onClick={() => void bridge.windowControl("maximize")}>
             □
           </button>
-          <button type="button" className="is-close" aria-label="Close" data-testid="close-window" onClick={() => void bridge.windowControl("close")}>
+          <button type="button" className="is-close" aria-label="Close" title="Close window" data-testid="close-window" onClick={() => void bridge.windowControl("close")}>
             ×
           </button>
         </div>
@@ -972,8 +987,28 @@ export function SecretaryOverlay({
 }
 
 function AppMenu(props: MenuProps) {
+  const menuRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    menuRef.current?.querySelector<HTMLButtonElement>('button[role^="menuitem"]')?.focus();
+  }, []);
+
+  const handleKeyDown = (event: { key: string; preventDefault: () => void; currentTarget: HTMLElement }) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]'));
+    if (!items.length) return;
+    event.preventDefault();
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const last = items.length - 1;
+    let next = 0;
+    if (event.key === "End") next = last;
+    else if (event.key === "ArrowDown") next = current >= last ? 0 : current + 1;
+    else if (event.key === "ArrowUp") next = current <= 0 ? last : current - 1;
+    items[next].focus();
+  };
+
   return (
-    <nav className="popbot-menu" role="menu" data-testid="app-menu-panel">
+    <nav ref={menuRef} className="popbot-menu" role="menu" data-testid="app-menu-panel" onKeyDown={handleKeyDown}>
       <MenuList {...props} />
     </nav>
   );
@@ -993,47 +1028,52 @@ interface MenuProps {
 function MenuList({ settings, onSettings, onKey, onEmotes, onAbout, onScans, onPatch, onQuit }: MenuProps) {
   return (
     <>
-      <button type="button" role="menuitem" onClick={onSettings}>
+      <button type="button" role="menuitem" title="Open settings" onClick={onSettings}>
         <MenuIcon name="settings" />
         <span>Settings</span>
       </button>
-      <button type="button" role="menuitem" data-testid="menu-scans" onClick={onScans}>
+      <button type="button" role="menuitem" data-testid="menu-scans" title="Open scans" onClick={onScans}>
         <MenuIcon name="scans" />
         <span>Scans</span>
       </button>
-      <button type="button" role="menuitem" data-testid="menu-key" onClick={onKey}>
+      <button type="button" role="menuitem" data-testid="menu-key" title="Set or change your xAI API key" onClick={onKey}>
         <MenuIcon name="key" />
         <span>xAI key</span>
       </button>
-      <button type="button" role="menuitem" data-testid="menu-emotes" onClick={onEmotes}>
+      <button type="button" role="menuitem" data-testid="menu-emotes" title="Browse and preview emotes" onClick={onEmotes}>
         <MenuIcon name="emotes" />
         <span>Emotes</span>
       </button>
-      <button type="button" role="menuitemcheckbox" aria-checked={settings.alwaysOnTop} onClick={() => onPatch({ alwaysOnTop: !settings.alwaysOnTop })}>
+      <button type="button" role="menuitemcheckbox" aria-checked={settings.alwaysOnTop} title="Keep this window above other windows" onClick={() => onPatch({ alwaysOnTop: !settings.alwaysOnTop })}>
         <MenuIcon name="pin" />
         <span>Always on top</span>
         <Switch on={settings.alwaysOnTop} />
       </button>
-      <button type="button" role="menuitemcheckbox" aria-checked={settings.stayAboveGrok} onClick={() => onPatch({ stayAboveGrok: !settings.stayAboveGrok })}>
+      <button type="button" role="menuitemcheckbox" aria-checked={settings.stayAboveGrok} title="Keep Popp Bot above Grok Bot" onClick={() => onPatch({ stayAboveGrok: !settings.stayAboveGrok })}>
         <MenuIcon name="pin" />
         <span>Keep Popp Bot above Grok Bot</span>
         <Switch on={settings.stayAboveGrok} />
       </button>
-      <button type="button" role="menuitemcheckbox" aria-checked={settings.launchAtStartup} onClick={() => onPatch({ launchAtStartup: !settings.launchAtStartup })}>
+      <button type="button" role="menuitemcheckbox" aria-checked={settings.launchAtStartup} title="Launch Popp Bot when Windows starts" onClick={() => onPatch({ launchAtStartup: !settings.launchAtStartup })}>
         <MenuIcon name="windows" />
         <span>Start with Windows</span>
         <Switch on={settings.launchAtStartup} />
       </button>
-      <button type="button" role="menuitemcheckbox" aria-checked={settings.funEmotes} onClick={() => onPatch({ funEmotes: !settings.funEmotes })}>
+      <button type="button" role="menuitemcheckbox" aria-checked={settings.funEmotes} title="Occasionally play a random fun emote while idle" onClick={() => onPatch({ funEmotes: !settings.funEmotes })}>
         <MenuIcon name="spark" />
         <span>Random fun emote while idle</span>
         <Switch on={settings.funEmotes} />
       </button>
-      <button type="button" role="menuitem" data-testid="menu-about" onClick={onAbout}>
+      <button type="button" role="menuitemcheckbox" data-testid="menu-cat-meow" aria-checked={settings.catMeow !== false} title="Play a soft robotic meow when the cat pounces or is clicked" onClick={() => onPatch({ catMeow: settings.catMeow === false })}>
+        <MenuIcon name="cat" />
+        <span>Robot cat meow</span>
+        <Switch on={settings.catMeow !== false} />
+      </button>
+      <button type="button" role="menuitem" data-testid="menu-about" title="About Popp Bot" onClick={onAbout}>
         <MenuIcon name="about" />
         <span>About</span>
       </button>
-      <button type="button" role="menuitem" className="is-quit" onClick={onQuit}>
+      <button type="button" role="menuitem" className="is-quit" title="Quit Popp Bot" onClick={onQuit}>
         <MenuIcon name="quit" />
         <span>Quit</span>
       </button>
@@ -1049,7 +1089,7 @@ function Switch({ on }: { on: boolean }) {
   );
 }
 
-function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "pin" | "windows" | "spark" | "about" | "quit" }) {
+function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "pin" | "windows" | "spark" | "about" | "quit" | "cat" }) {
   const common = {
     width: 16,
     height: 16,
@@ -1122,6 +1162,14 @@ function MenuIcon({ name }: { name: "settings" | "scans" | "key" | "emotes" | "p
       <svg {...common}>
         <circle cx="12" cy="12" r="8" />
         <path d="M12 11v5M12 8h.01" />
+      </svg>
+    );
+  }
+  if (name === "cat") {
+    return (
+      <svg {...common}>
+        <path d="M5 18V7l3.6 3h4.8L17 7v11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z" />
+        <path d="M9 14h.01M13 14h.01M20 10a3.4 3.4 0 0 1 0 5" />
       </svg>
     );
   }
