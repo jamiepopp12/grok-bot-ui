@@ -20,6 +20,7 @@ export interface RoomPropsLayerProps {
   actorY: number;
   sleeping: boolean;
   inCall?: boolean;
+  paused?: boolean;
   reducedMotion?: boolean;
   ballPlayKey?: number;
   demoBallElapsedSec?: number;
@@ -27,6 +28,14 @@ export interface RoomPropsLayerProps {
   onCatClick?: () => void;
   onCatPounce?: () => void;
   onBallKick?: () => void;
+}
+
+/** Target frame interval for the props simulation (~15 fps). */
+export const PROPS_FRAME_MS = 66;
+
+/** True when the props sim and cat video should be fully stopped. */
+export function shouldPauseProps(input: { inCall?: boolean; paused?: boolean; waking?: boolean; transferring?: boolean }): boolean {
+  return Boolean(input.inCall || input.paused || input.waking || input.transferring);
 }
 
 /* ---------- constants (all positions are fractions of the room stage) ---------- */
@@ -326,7 +335,7 @@ function demoPose(scene: DemoScene, actorX: number, actorY: number, ballT: numbe
 /* ---------- rendering pieces ---------- */
 
 const softEllipse = (
-  x: number, y: number, wPct: number, hPct: number, background: string, blurPx: number, opacity: number,
+  x: number, y: number, wPct: number, hPct: number, background: string, _blurPx: number, opacity: number,
 ): CSSProperties => ({
   position: "absolute",
   left: `${x * 100}%`,
@@ -335,7 +344,6 @@ const softEllipse = (
   height: `${hPct}%`,
   transform: "translate(-50%, -50%)",
   background,
-  filter: `blur(${blurPx}px)`,
   opacity,
   pointerEvents: "none",
   zIndex: 0,
@@ -367,7 +375,7 @@ const CAT_ZZZ_CSS = `
 function EnergyBall({ spin }: { spin: number }) {
   const deg = (spin * 180) / Math.PI;
   return (
-    <svg viewBox="0 0 64 64" width="100%" height="100%" style={{ overflow: "visible", filter: "drop-shadow(0 0 5px rgba(80,220,255,0.8))" }}>
+    <svg viewBox="0 0 64 64" width="100%" height="100%" style={{ overflow: "visible" }}>
       <defs>
         <radialGradient id="room-ball-body" cx="36%" cy="30%" r="75%">
           <stop offset="0" stopColor="#8df3ff" />
@@ -416,7 +424,7 @@ interface BallCycle {
 const INITIAL_CAT: CatState = makeCat(0.24, "sit");
 
 export function RoomPropsLayer(props: RoomPropsLayerProps) {
-  const { visible, actorX, actorY, sleeping, inCall = false, reducedMotion = false, demoScene, demoBallElapsedSec, onCatClick } = props;
+  const { visible, actorX, actorY, sleeping, inCall = false, paused = false, reducedMotion = false, demoScene, demoBallElapsedSec, onCatClick } = props;
 
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -430,11 +438,13 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
   const [sim, setSim] = useState<ViewPose>({ cat: INITIAL_CAT, ball: null, spin: 0, lift: 0, seek: null });
 
   const isDemo = demoScene !== undefined;
+  const propsPaused = shouldPauseProps({ inCall, paused });
 
   useEffect(() => {
-    if (isDemo || !visible) return;
+    if (isDemo || !visible || propsPaused) return undefined;
     let raf = 0;
     let last = performance.now();
+    let lastDraw = 0;
 
     const startBall = (cy: BallCycle, now: number): void => {
       const p = propsRef.current;
@@ -454,6 +464,11 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
     };
 
     const tick = (now: number): void => {
+      if (now - lastDraw < PROPS_FRAME_MS) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      lastDraw = now;
       const p = propsRef.current;
       const dt = (now - last) / 1000;
       last = now;
@@ -531,7 +546,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [isDemo, visible]);
+  }, [isDemo, visible, propsPaused]);
 
   const view: ViewPose = isDemo
     ? demoPose(demoScene as DemoScene, actorX, actorY, demoBallElapsedSec ?? 2.6)
@@ -542,7 +557,10 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
 
   useEffect(() => {
     const v = videoRef.current;
-    if (!v || seek == null) return;
+    if (!v) return undefined;
+    if (propsPaused) v.pause();
+    else if (seek == null) void v.play()?.catch(() => undefined);
+    if (seek == null) return undefined;
     const apply = (): void => {
       try { v.pause(); v.currentTime = seek; } catch { /* seek not ready yet */ }
     };
@@ -553,7 +571,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       v.removeEventListener("loadeddata", apply);
       v.removeEventListener("canplay", apply);
     };
-  }, [clipId, url, seek]);
+  }, [clipId, url, seek, propsPaused]);
 
   if (!visible) return null;
 
@@ -565,6 +583,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
     <div
       className="room-props-layer"
       data-testid="room-props-layer"
+      data-props-paused={propsPaused ? "true" : "false"}
       style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden" }}
     >
       {/* cat contact shadow + reflection */}
@@ -629,7 +648,8 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
           key={clipId}
           ref={videoRef}
           src={url}
-          autoPlay
+          autoPlay={!propsPaused}
+          preload={propsPaused ? "none" : "metadata"}
           loop
           muted
           playsInline

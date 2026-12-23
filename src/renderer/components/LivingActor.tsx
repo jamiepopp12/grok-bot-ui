@@ -270,7 +270,7 @@ const LIVING_ACTOR_CSS = `
 .living-actor-lift {
   position: absolute;
   inset: 0;
-  transform: translateY(calc(var(--actor-lift) * -26%));
+  transform: translateY(calc(var(--actor-lift) * -12%));
   transform-origin: 50% 95%;
   transition: transform 260ms cubic-bezier(0.22, 0.85, 0.36, 1);
 }
@@ -286,9 +286,6 @@ const LIVING_ACTOR_CSS = `
   inset: 0;
   transform-origin: 50% 95%;
   animation: livingBreathe 4.2s ease-in-out infinite;
-  filter:
-    drop-shadow(0 0 calc(var(--speech-glow) * 18px)
-      rgba(90, 225, 255, calc(var(--speech-glow) * 0.85)));
   transition: filter 120ms linear;
 }
 .living-actor[data-living-state="listen"] .living-actor-body {
@@ -296,9 +293,15 @@ const LIVING_ACTOR_CSS = `
 }
 .living-actor[data-living-state="talk"] .living-actor-body {
   animation: livingBreatheTalk 2.6s ease-in-out infinite;
+  filter:
+    drop-shadow(0 0 calc(var(--speech-glow) * 18px)
+      rgba(90, 225, 255, calc(var(--speech-glow) * 0.85)));
 }
 .living-actor[data-living-state="sleep"] .living-actor-body {
   animation: livingSettle 6.5s ease-in-out infinite;
+}
+.living-actor[data-stage-paused="true"] .living-actor-body {
+  animation-play-state: paused;
 }
 
 .living-clip {
@@ -345,7 +348,6 @@ const LIVING_ACTOR_CSS = `
     rgba(40, 150, 200, 0) 92%
   );
   opacity: var(--shadow-opacity);
-  filter: blur(var(--shadow-blur));
 }
 .living-actor[data-living-state="sleep"] .living-shadow {
   width: 48%;
@@ -364,7 +366,6 @@ const LIVING_ACTOR_CSS = `
     rgba(120, 220, 255, calc(0.10 + var(--speech-glow) * 0.18)) 0%,
     rgba(120, 220, 255, 0) 70%
   );
-  filter: blur(6px);
   opacity: calc(0.35 + var(--shadow-opacity) * 0.5);
 }
 .living-actor[data-living-state="sleep"] .living-reflection {
@@ -741,6 +742,7 @@ export function LivingActor(props: LivingActorProps) {
       data-life-routine={lv?.routine ?? "none"}
       data-life-depth={lv ? round2(lv.depth) : 0}
       data-life-clip={lv ? lv.clip : "normal"}
+      data-stage-paused={interrupted ? "true" : "false"}
       style={style}
     >
       <style>{LIVING_ACTOR_CSS}</style>
@@ -778,6 +780,7 @@ export function LivingActor(props: LivingActorProps) {
                 loop
                 autoPlay
                 playsInline
+                preload="none"
                 aria-hidden="true"
               />
             ) : null}
