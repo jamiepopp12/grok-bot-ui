@@ -261,7 +261,6 @@ function startForegroundWatch(): void {
   let buffer = "";
   let grokForeground = false;
   let lastRaise = 0;
-  let lastRaiseLog = 0;
   child.stdout.on("data", (chunk: string) => {
     buffer += chunk;
     const lines = buffer.split(/\r?\n/);
@@ -271,18 +270,6 @@ function startForegroundWatch(): void {
       const name = match?.[1] ?? "";
       const failure = line.match(/"error"\s*:\s*"([^"]*)"/);
       if (failure?.[1]) log(`foreground watch ${failure[1].slice(0, 240)}`);
-      if (line.includes('"raise"')) {
-        try {
-          const failed = /"ok"\s*:\s*false/.test(line) || /"stillBelow"\s*:\s*true/.test(line) || /"err"\s*:\s*(?!0\b)\d+/.test(line);
-          const stamp = Date.now();
-          if (failed || stamp - lastRaiseLog >= 250) {
-            lastRaiseLog = stamp;
-            log(`foreground watch raise ${line.slice(0, 300)}`);
-          }
-        } catch {
-          // Raise logging must never break foreground handling.
-        }
-      }
       if (name) foregroundWatchFailures = 0;
       const grok = foregroundIsGrok(name) && readSettings().stayAboveGrok;
       const now = Date.now();

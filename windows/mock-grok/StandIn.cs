@@ -455,14 +455,12 @@ namespace MockGrok
             {
                 WindowState = FormWindowState.Normal;
                 minimized = false;
-                TopMost = true;
                 ForceForeground();
                 Log("RESTORE");
                 return;
             }
             if (!minimized && tick % 5 == 0)
             {
-                TopMost = true;
                 ForceForeground();
                 Log("FORCE");
             }

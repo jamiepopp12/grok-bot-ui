@@ -14,23 +14,16 @@ public static class CoverWatch {
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, ref uint processId);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
-  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
   const uint SwpFlags = 19; // SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
-  const uint GwHwndPrev = 3; // GW_HWNDPREV
   static readonly List<IntPtr> handles = new List<IntPtr>();
   static readonly List<uint> pids = new List<uint>();
   static readonly List<bool> icons = new List<bool>();
   static readonly Stopwatch clock = Stopwatch.StartNew();
   static readonly IntPtr HwndTopmost = new IntPtr(-1);
-  static readonly IntPtr HwndNoTopmost = new IntPtr(-2);
   static readonly EnumProc collect = Collect;
   static Dictionary<uint, string> names = new Dictionary<uint, string>();
   static long refreshedAt = -1000000;
-  static long raisedAt = -1000000;
-  static string pendingRaise = "";
-  static int rzCount, rzErr;
-  static bool rzOk, rzBelow, rzRetried, rzRetryOk;
   static bool Collect(IntPtr hwnd, IntPtr lparam) {
     if (!IsWindowVisible(hwnd)) return true;
     uint pid = 0;
@@ -57,43 +50,8 @@ public static class CoverWatch {
     Refresh(now);
     return names.TryGetValue(pid, out n) ? n : "";
   }
-  // True when the first Grok window is still above the Popp window (walks GW_HWNDPREV toward the top of the z-order).
-  static bool IsBelow(IntPtr popp, IntPtr grokHwnd) {
-    IntPtr w = popp;
-    for (int n = 0; n < 200; n++) {
-      w = GetWindow(w, GwHwndPrev);
-      if (w == IntPtr.Zero) return false;
-      if (w == grokHwnd) return true;
-    }
-    return false;
-  }
-  // Raises one Popp window, re-checks its z-order, and flips only that window when it is still below Grok.
-  static void Raise(IntPtr popp, IntPtr grokHwnd) {
-    rzCount++;
-    bool ok = SetWindowPos(popp, HwndTopmost, 0, 0, 0, 0, SwpFlags);
-    int err = ok ? 0 : Marshal.GetLastWin32Error();
-    if (!ok) { rzOk = false; if (rzErr == 0) rzErr = err; }
-    if (!IsBelow(popp, grokHwnd)) return;
-    rzBelow = true;
-    rzRetried = true;
-    bool a = SetWindowPos(popp, HwndNoTopmost, 0, 0, 0, 0, SwpFlags);
-    int errA = a ? 0 : Marshal.GetLastWin32Error();
-    bool b = SetWindowPos(popp, HwndTopmost, 0, 0, 0, 0, SwpFlags);
-    int errB = b ? 0 : Marshal.GetLastWin32Error();
-    if (!a || !b || IsBelow(popp, grokHwnd)) {
-      rzRetryOk = false;
-      if (rzErr == 0) rzErr = errA != 0 ? errA : errB;
-    }
-  }
-  // Queues a raise report, at most one per 250 ms; the PowerShell loop drains it with TakeRaise.
-  static void PublishRaise() {
-    long now = clock.ElapsedMilliseconds;
-    if (now - raisedAt < 250) return;
-    raisedAt = now;
-    pendingRaise = "\"raise\":{\"ok\":" + (rzOk ? "true" : "false") + ",\"err\":" + rzErr + ",\"stillBelow\":" + (rzBelow ? "true" : "false") + ",\"retried\":" + (rzRetried ? "true" : "false") + ",\"retryOk\":" + (rzRetried && rzRetryOk ? "true" : "false") + "}";
-  }
-  // The scan itself: returns the foreground process name and raises Popp windows that sit below the first Grok Bot window.
-  static string ScanCore(uint poppPid) {
+  // One scan per call: returns the foreground process name and raises Popp windows that sit below the first Grok Bot window.
+  public static string Tick(uint poppPid) {
     long now = clock.ElapsedMilliseconds;
     if (now - refreshedAt > 2000) Refresh(now);
     string fgName = "";
@@ -112,21 +70,11 @@ public static class CoverWatch {
     }
     if (grok >= 0 && poppPid != 0) {
       // Every visible, non-minimized Popp window below the first Grok window (a minimized Grok counts too: the sampler lists it), bottom first so their order is kept.
-      rzCount = 0; rzOk = true; rzErr = 0; rzBelow = false; rzRetried = false; rzRetryOk = true;
       for (int j = handles.Count - 1; j > grok; j--) {
-        if (pids[j] == poppPid && !icons[j]) Raise(handles[j], handles[grok]);
+        if (pids[j] == poppPid && !icons[j]) SetWindowPos(handles[j], HwndTopmost, 0, 0, 0, 0, SwpFlags);
       }
-      if (rzCount > 0) PublishRaise();
     }
     return fgName;
-  }
-  public static string Tick(uint poppPid) {
-    return ScanCore(poppPid);
-  }
-  public static string TakeRaise() {
-    string s = pendingRaise;
-    pendingRaise = "";
-    return s;
   }
 }
 '@
@@ -144,10 +92,8 @@ $sinceOut = [System.Diagnostics.Stopwatch]::StartNew()
 $sinceErr = [System.Diagnostics.Stopwatch]::StartNew()
 while ($true) {
   $name = ""
-  $raise = ""
   try {
     $name = [string][CoverWatch]::Tick([uint32]$PoppPid)
-    $raise = [string][CoverWatch]::TakeRaise()
   } catch {
     if ($sinceErr.ElapsedMilliseconds -ge 1000) {
       $sinceErr.Restart()
@@ -158,12 +104,11 @@ while ($true) {
   }
   $interval = 500
   if ($name -match "grok") { $interval = 80 }
-  if ($raise -ne "" -or $name -ne $last -or $sinceOut.ElapsedMilliseconds -ge $interval) {
+  if ($name -ne $last -or $sinceOut.ElapsedMilliseconds -ge $interval) {
     $last = $name
     $sinceOut.Restart()
     $safe = ($name -replace '"', '')
-    if ($raise -ne "") { Write-Output ('{"foreground":"' + $safe + '",' + $raise + '}') }
-    else { Write-Output ('{"foreground":"' + $safe + '"}') }
+    Write-Output ('{"foreground":"' + $safe + '"}')
   }
   Start-Sleep -Milliseconds 25
 }
