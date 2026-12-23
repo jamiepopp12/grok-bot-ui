@@ -21,6 +21,7 @@ import {
 } from "../secretary/call-signals";
 import { deepLinkUrl } from "../secretary/drive";
 import { createTransferRunner, type TransferOutcome, type TransferRunner, type UiaPort } from "../secretary/transfer";
+import { guardPort } from "../secretary/transfer-guard";
 import { createUtteranceDebouncer, type UtteranceCommit, type UtteranceDebouncer } from "../secretary/utterance";
 import { sidebarQueries } from "../secretary/sidebar";
 import { initialAvatarBinding, liveBotFromLabels, nextAvatarBinding, type AvatarBinding, type AvatarEvent } from "../secretary/avatar";
@@ -365,7 +366,7 @@ export function useSecretary(settings: Settings): {
     };
   };
 
-  if (!runnerRef.current) runnerRef.current = createTransferRunner(makePort());
+  if (!runnerRef.current) runnerRef.current = createTransferRunner(guardPort(makePort(), (line) => bridge.deskLog(line)));
 
   const startJob = async (kind: "wake" | "transfer", botId: string) => {
     const runner = runnerRef.current;
