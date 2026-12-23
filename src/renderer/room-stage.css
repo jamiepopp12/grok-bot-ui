@@ -345,11 +345,16 @@
 
   pointer-events: none;
   /* Visor / speech aura. */
-  filter: drop-shadow(0 0 calc(2px + var(--speech-glow) * 16px) rgba(127, 231, 255, calc(var(--speech-glow) * 0.85)))
-    drop-shadow(0 0 calc(var(--speech-glow) * 30px) rgba(127, 231, 255, calc(var(--speech-glow) * 0.4)));
   /* Breathing uses the individual translate/scale properties so it never fights
    * the wander transform set by LivingActor.tsx. */
   animation: living-breathe 4.2s ease-in-out infinite;
+}
+
+/* Speech aura only while talking/listening: no filter layer at idle (perf). */
+.living-actor[data-living-state="talk"],
+.living-actor[data-living-state="listen"] {
+  filter: drop-shadow(0 0 calc(2px + var(--speech-glow) * 16px) rgba(127, 231, 255, calc(var(--speech-glow) * 0.85)))
+    drop-shadow(0 0 calc(var(--speech-glow) * 30px) rgba(127, 231, 255, calc(var(--speech-glow) * 0.4)));
 }
 
 @keyframes living-breathe {

@@ -189,3 +189,20 @@ export function demoLifePose(demo: LifeDemo): LifePose {
 export function isInterruptingDeskState(s: { inCall?: boolean; micListening?: boolean; sleeping?: boolean; transferring?: boolean; wakeTriggered?: boolean }): boolean {
   return Boolean(s.inCall || s.micListening || s.sleeping || s.transferring || s.wakeTriggered);
 }
+
+
+export interface StageBusyInput {
+  /** desk.status !== "idle" or the call is live */
+  inCall?: boolean;
+  /** desk.state.phase, e.g. "idle" | "waking" | "calling" | "transferring" | "hanging-up" */
+  phase?: string;
+  /** wake clip / wake word reaction showing */
+  waking?: boolean;
+  /** a transfer job is running */
+  transferring?: boolean;
+}
+/** True while a wake, transfer, hang-up or call is in progress: room props, stage-life routines and body animations pause. */
+export function isStageBusy(s: StageBusyInput): boolean {
+  const phase = typeof s.phase === "string" ? s.phase : "idle";
+  return Boolean(s.inCall || s.waking || s.transferring || (phase !== "" && phase !== "idle"));
+}

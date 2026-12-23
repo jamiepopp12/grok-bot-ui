@@ -33,6 +33,7 @@ import type { DemoScene } from "./RoomProps";
 import { canPlayCatMeow, playCatMeow, CAT_MEOW_VOLUME } from "../../secretary/cat-meow";
 import catMeowUrl from "../../../assets/popbot/cat/meow.ogg";
 import { createEmoteRegistry, nextIdleDelayMs, stepIdleEmoteScheduler } from "../../secretary/emote-registry";
+import { isStageBusy } from "../stage-life";
 import "../room-stage.css";
 
 const MAX_VISIBLE_NOTICES = 3;
@@ -127,6 +128,12 @@ export function SecretaryOverlay({
 
   const isMuted = desk.muted || demo === "mute";
   const callStatus: GrokCallStatus = isMuted ? "muted" : desk.state.phase === "calling" ? "live" : "idle";
+  const stageBusy = isStageBusy({
+    inCall: desk.status !== "idle",
+    phase: desk.state.phase,
+    waking: wakeClip,
+    transferring: desk.state.phase === "transferring",
+  });
   const stageBotKey = demo === "other" ? "homer" : desk.state.botId;
   const botNameForStage = demo === "other" ? "Homer" : stageBotKey && stageBotKey !== POPP_BOT_ID ? stageBotKey.split(/[-_\s]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") : undefined;
   const view = deriveDeskView({
@@ -763,6 +770,7 @@ export function SecretaryOverlay({
             ballPlayKey={ballPlayKey}
             demoBallElapsedSec={demoBallElapsedSec}
             inCall={desk.status !== "idle"}
+            paused={stageBusy}
             demoScene={demoScene}
             onCatClick={() => triggerCatMeow("click")}
             onCatPounce={() => triggerCatMeow("pounce")}
@@ -779,7 +787,7 @@ export function SecretaryOverlay({
               flipActive={flipActive}
               kickActive={kickActive}
               demoElevation={demoScene === "hop" ? 0.85 : undefined}
-              lifeBusy={desk.status !== "idle" || (desk.micLive && !isMuted)}
+              lifeBusy={stageBusy || (desk.micLive && !isMuted)}
               lifeDemo={lifeDemo}
               lifeDemoRun={lifeDemoRun}
               wanderPaused={demoScene !== undefined || lifeDemo !== undefined || lifeDemoRun !== undefined}
