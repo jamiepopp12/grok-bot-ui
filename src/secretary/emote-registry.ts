@@ -24,6 +24,8 @@ export interface EmoteSlot {
   durationMs: number;
 }
 
+export const FIX20_EMOTE_IDS = ["backflip", "dance-floss", "victory-pump", "pet-cat", "jetpack-hover", "holo-wave"] as const;
+
 /*
  * NOTE: durationMs for the bundled clips below are reasonable placeholders.
  * Adjust them to the real clip lengths if they differ.
@@ -70,6 +72,13 @@ export const DEFAULT_EMOTE_SLOTS: readonly EmoteSlot[] = [
     weight: 1.0,
     durationMs: 4000,
   },
+  // FIX20 real-alpha emotes (matched to the manifest by id or clipFile stem)
+  { id: "backflip", label: "Backflip", category: "acrobatic", clipFile: "backflip.webm", weight: 0.7, durationMs: 3050 },
+  { id: "dance-floss", label: "Floss Dance", category: "dance", clipFile: "dance-floss.webm", weight: 0.7, durationMs: 3050 },
+  { id: "victory-pump", label: "Victory Fist Pump", category: "celebration", clipFile: "victory-pump.webm", weight: 0.6, durationMs: 3050 },
+  { id: "pet-cat", label: "Pet the Cat", category: "idle-fun", clipFile: "pet-cat.webm", weight: 0.6, durationMs: 3050 },
+  { id: "jetpack-hover", label: "Jetpack Hover", category: "acrobatic", clipFile: "jetpack-hover.webm", weight: 0.6, durationMs: 3050 },
+  { id: "holo-wave", label: "Holo Wave", category: "idle-fun", clipFile: "holo-wave.webm", weight: 0.7, durationMs: 3050 },
 ];
 
 export interface EmoteRegistry {
