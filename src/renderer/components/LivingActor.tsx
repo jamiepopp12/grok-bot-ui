@@ -37,8 +37,8 @@ interface ReturnTween {
   startAt: number;
 }
 
-/** fix19 stage-life routines are unfinished (stage clip sizing, drink while walking, shadow offset at depth). Kept off until fixed. */
-const STAGE_LIFE_ENABLED = false;
+/** Stage-life routines are enabled (stage clips normalized to the 88.3% foot baseline; shadow and feet stay pinned at every depth). */
+const STAGE_LIFE_ENABLED = true;
 
 function stageClipUrl(clip: string): string | undefined {
   const key = Object.keys(STAGE_CLIP_GLOB).find((k) => k.endsWith(`/${clip}.webm`));
@@ -252,7 +252,7 @@ const LIVING_ACTOR_CSS = `
     )
     scale(var(--actor-scale))
     rotate(var(--actor-tilt));
-  transform-origin: 50% 90%;
+  transform-origin: 50% 88.3%;
   transition: transform var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1);
   will-change: transform;
 }
@@ -326,7 +326,7 @@ const LIVING_ACTOR_CSS = `
     filter 260ms ease;
 }
 .living-shadow {
-  top: calc((var(--actor-y) + 0.07) * 100%);
+  top: calc((var(--actor-y) + 0.133) * 100%);
   width: 38%;
   height: 9.5%;
   transform:
@@ -353,7 +353,7 @@ const LIVING_ACTOR_CSS = `
   top: 86%;
 }
 .living-reflection {
-  top: calc((var(--actor-y) + 0.165) * 100%);
+  top: calc((var(--actor-y) + 0.155) * 100%);
   width: 24%;
   height: 7.5%;
   transform:
@@ -391,6 +391,7 @@ const LIVING_ACTOR_CSS = `
 }
 .living-stage-clip {
   position: absolute;
+  top: 0;
   left: 50%;
   bottom: 0;
   height: 100%;

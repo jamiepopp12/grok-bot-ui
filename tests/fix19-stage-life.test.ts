@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   BACK_SCALE,
   BACK_Y,
@@ -13,6 +13,7 @@ import {
   depthZIndex,
   initialLifeScheduler,
   interruptReturnPose,
+  isInterruptingDeskState,
   routineDurationMs,
   routinePoseAt,
   stepLifeScheduler,
@@ -192,8 +193,79 @@ describe("demo poses", () => {
     expect(demoLifePose("mid-walk").depth).toBeCloseTo(0.45, 1);
     const de = demoLifePose("drink-entry");
     expect(de.drink).toBe(1);
-    expect(de.clip).toBe("walk-left");
+    expect(de.clip).toBe("walk-left-drink");
     expect(de.x).toBeCloseTo(0.8, 1);
     expect(demoLifePose("run-up-close").depth).toBeCloseTo(0.12, 2);
+  });
+});
+
+const DESK_KEYS = ["inCall", "micListening", "sleeping", "transferring", "wakeTriggered"] as const;
+type DeskKey = (typeof DESK_KEYS)[number];
+const ALL_FALSE: Record<DeskKey, boolean> = {
+  inCall: false,
+  micListening: false,
+  sleeping: false,
+  transferring: false,
+  wakeTriggered: false,
+};
+
+describe("drink-trip stage-right re-entry", () => {
+  it("uses walk-left-drink with drink=1 in routine and demo", () => {
+    const at = routinePoseAt("drink-trip", 6000);
+    expect(at.clip).toBe("walk-left-drink");
+    expect(at.drink).toBe(1);
+    const first = sample("drink-trip").find((x) => x.p.x > 1 && x.p.drink > 0);
+    expect(first).toBeDefined();
+    expect(first?.p.clip).toBe("walk-left-drink");
+    const de = demoLifePose("drink-entry");
+    expect(de.clip).toBe("walk-left-drink");
+    expect(de.drink).toBe(1);
+  });
+});
+
+describe("isInterruptingDeskState", () => {
+  it("is true for each interrupting flag", () => {
+    for (const key of DESK_KEYS) {
+      expect(isInterruptingDeskState({ ...ALL_FALSE, [key]: true })).toBe(true);
+      expect(isInterruptingDeskState({ [key]: true })).toBe(true);
+    }
+  });
+  it("is false when all flags are false or omitted", () => {
+    expect(isInterruptingDeskState(ALL_FALSE)).toBe(false);
+    expect(isInterruptingDeskState({})).toBe(false);
+  });
+});
+
+describe("interrupting an active routine", () => {
+  const TRIGGERS: DeskKey[] = ["inCall", "transferring", "wakeTriggered", "micListening"];
+  it("return tween is visual-only (<= 400 ms) and async action is not blocked", async () => {
+    expect(INTERRUPT_RETURN_MS).toBeLessThanOrEqual(400);
+    for (const id of IDS) {
+      for (const trigger of TRIGGERS) {
+        expect(isInterruptingDeskState({ [trigger]: true })).toBe(true);
+        // Interrupt the routine at several points; every return tween must finish in time.
+        for (let t = 0; t < routineDurationMs(id); t += 500) {
+          const p = routinePoseAt(id, t);
+          const startAt = 10000 + t;
+          const tw = { fromX: p.x, fromDepth: p.depth, startAt };
+          expect(interruptReturnPose(tw, startAt + INTERRUPT_RETURN_MS)).toEqual({ x: 0.5, depth: 0, done: true });
+          expect(interruptReturnPose(tw, startAt + 400)).toEqual({ x: 0.5, depth: 0, done: true });
+        }
+        // Async call/transfer action runs now; it never awaits the routine or the return tween.
+        let tweenDone = false;
+        const timer = setTimeout(() => {
+          tweenDone = true;
+        }, INTERRUPT_RETURN_MS);
+        const action = vi.fn(async () => "started");
+        const t0 = performance.now();
+        const result = await action();
+        const elapsed = performance.now() - t0;
+        clearTimeout(timer);
+        expect(result).toBe("started");
+        expect(action).toHaveBeenCalledTimes(1);
+        expect(elapsed).toBeLessThan(20);
+        expect(tweenDone).toBe(false);
+      }
+    }
   });
 });

@@ -36,6 +36,7 @@ export type LifeRoutineId = "stroll-back" | "drink-trip" | "run-up";
 export type LifeClip =
   | "normal"
   | "walk-left"
+  | "walk-left-drink"
   | "walk-right"
   | "walk-away"
   | "walk-toward"
@@ -103,7 +104,7 @@ export function routinePoseAt(id: LifeRoutineId, tMs: number): LifePose {
     if (t <= 4200) return pose(-0.15, 0.1, "walk-left", 0);
     if (t <= 7700) {
       const p = smooth(seg(t, 4200, 3500));
-      return pose(lerp(1.15, 0.5, p), lerp(0.1, 0, p), "walk-left", 1, 1);
+      return pose(lerp(1.15, 0.5, p), lerp(0.1, 0, p), "walk-left-drink", 1, 1);
     }
     if (t <= 12200) return pose(0.5, 0, "idle-drink", 1, 1);
     if (t <= 13400) return pose(0.5, 0, "idle-drink", 1, 1 - smooth(seg(t, 12200, 1200)));
@@ -179,8 +180,12 @@ export function demoLifePose(demo: LifeDemo): LifePose {
     case "mid-walk":
       return pose(lerp(0.5, 0.56, 0.45 / 0.85), 0.45, "walk-away");
     case "drink-entry":
-      return pose(0.8, 0.04, "walk-left", 1, 1);
+      return pose(0.8, 0.04, "walk-left-drink", 1, 1);
     case "run-up-close":
       return pose(0.5, 0.12, "walk-toward");
   }
+}
+
+export function isInterruptingDeskState(s: { inCall?: boolean; micListening?: boolean; sleeping?: boolean; transferring?: boolean; wakeTriggered?: boolean }): boolean {
+  return Boolean(s.inCall || s.micListening || s.sleeping || s.transferring || s.wakeTriggered);
 }
