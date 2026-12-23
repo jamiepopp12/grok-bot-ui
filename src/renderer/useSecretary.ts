@@ -17,6 +17,7 @@ import {
 import { deepLinkUrl } from "../secretary/drive";
 import { createTransferRunner, type TransferOutcome, type TransferRunner, type UiaPort } from "../secretary/transfer";
 import { createUtteranceDebouncer, type UtteranceCommit, type UtteranceDebouncer } from "../secretary/utterance";
+import { sidebarQueries } from "../secretary/sidebar";
 import { initialAvatarBinding, nextAvatarBinding, type AvatarBinding, type AvatarEvent } from "../secretary/avatar";
 import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../secretary/notices";
 import { deriveDeskView, type DeskView, type TransferJobView as DeskJob } from "../secretary/presence";
@@ -297,7 +298,8 @@ export function useSecretary(settings: Settings): {
         return { ok: result.ok, reason: result.message };
       },
       clickSidebarBot: async (name) => {
-        const result = await drive([{ type: "select-sidebar", queries: [name] }]);
+        const bot = BOTS.find((b) => b.name === name || b.id === name);
+        const result = await drive([{ type: "select-sidebar", queries: bot ? sidebarQueries(bot) : [name] }]);
         if (result.ok) bridge.deskLog(`sidebar:${name}`);
         return result;
       },

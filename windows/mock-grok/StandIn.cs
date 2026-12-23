@@ -155,7 +155,7 @@ namespace MockGrok
             homer = MakeBotButton("Homer - Designer", "Homer", 24, 120);
             marge = MakeBotButton("Marge - Homemaker", "Marge", 260, 120);
             comic = MakeBotButton("Comic Book Guy - Collector", "Comic Book Guy", 24, 300);
-            popp = MakeBotButton("Popp Bot", "Popp Bot", 260, 300);
+            popp = MakeBotButton("PoppBot, Main Bot", "Popp Bot", 260, 300);
 
             start = new Button();
             start.Text = "Start voice chat";
