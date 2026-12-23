@@ -436,7 +436,7 @@ namespace MockGrok
             if (Controls.Contains(start))
             {
                 Button muteBtn = null;
-                foreach (Control c in Controls)
+                foreach (Control c in popup.Controls)
                 {
                     Button b = c as Button;
                     if (b != null && (b.AccessibleName == "Mute" || b.AccessibleName == "Unmute")) muteBtn = b;
@@ -444,13 +444,13 @@ namespace MockGrok
                 if (muteBtn != null)
                 {
                     removedMute = muteBtn;
-                    Controls.Remove(muteBtn);
+                    popup.Controls.Remove(muteBtn);
                     Log("MUTE_REMOVED");
                 }
             }
             else if (removedMute != null)
             {
-                if (!Controls.Contains(removedMute)) Controls.Add(removedMute);
+                if (!popup.Controls.Contains(removedMute)) popup.Controls.Add(removedMute);
                 removedMute = null;
             }
         }

@@ -29,6 +29,9 @@ import { SettingsDialog } from "./SettingsDialog";
 import { RoomStage } from "./RoomStage";
 import { LivingActor } from "./LivingActor";
 import { RoomProps } from "./RoomProps";
+import type { DemoScene } from "./RoomProps";
+import { canPlayCatMeow, playCatMeow, CAT_MEOW_VOLUME } from "../../secretary/cat-meow";
+import catMeowUrl from "../../../assets/popbot/cat/meow.ogg";
 import { createEmoteRegistry, nextIdleDelayMs, stepIdleEmoteScheduler } from "../../secretary/emote-registry";
 import "../room-stage.css";
 
@@ -157,6 +160,37 @@ export function SecretaryOverlay({
   const [flipActive, setFlipActive] = useState(false);
   const [ballPlayKey, setBallPlayKey] = useState(0);
   const demoBallElapsedSec = typeof window !== "undefined" && /[#&?]demo=ball(?:&|$)/.test(window.location.hash) ? 2.6 : undefined;
+  const demoScene: DemoScene | undefined = (() => {
+    if (typeof window === "undefined") return undefined;
+    const match = /[#&?]demo=(idle|sleep|cat-walk-1|cat-walk-2|cat-chase|cat-pounce|ball|hop)(?:&|$)/.exec(window.location.hash);
+    return match ? (match[1] as DemoScene) : undefined;
+  })();
+  const lastMeowAtRef = useRef(0);
+  const [kickActive, setKickActive] = useState(false);
+  const kickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const triggerCatMeow = (trigger: "pounce" | "click") => {
+    const now = Date.now();
+    const allowed = canPlayCatMeow({
+      enabled: settings.catMeow !== false,
+      inCall: desk.status !== "idle",
+      micListening: desk.micLive && !isMuted,
+      sleeping: isSleep,
+      trigger,
+      lastPlayedAt: lastMeowAtRef.current,
+      now,
+    });
+    if (!allowed) return;
+    lastMeowAtRef.current = now;
+    playCatMeow(catMeowUrl, CAT_MEOW_VOLUME);
+  };
+  const triggerBallKick = () => {
+    setKickActive(true);
+    if (kickTimerRef.current) clearTimeout(kickTimerRef.current);
+    kickTimerRef.current = setTimeout(() => {
+      setKickActive(false);
+      kickTimerRef.current = null;
+    }, 700);
+  };
   const emoteRegistryRef = useRef(createEmoteRegistry());
   const nextIdleEmoteAtRef = useRef(Date.now() + nextIdleDelayMs());
   const lastIdleEmoteRef = useRef<string | null>(null);
@@ -214,6 +248,7 @@ export function SecretaryOverlay({
     return () => {
       clearInterval(timer);
       if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
+      if (kickTimerRef.current) clearTimeout(kickTimerRef.current);
     };
   }, []);
   const statusMark = useRef("");
@@ -695,7 +730,19 @@ export function SecretaryOverlay({
           talking={desk.callTalking}
           listening={desk.micLive && !isMuted}
         >
-          <RoomProps visible={stageBotId === POPP_BOT_ID} actorX={actorPose.x} actorY={actorPose.y} sleeping={isSleep} ballPlayKey={ballPlayKey} demoBallElapsedSec={demoBallElapsedSec} />
+          <RoomProps
+            visible={stageBotId === POPP_BOT_ID}
+            actorX={actorPose.x}
+            actorY={actorPose.y}
+            sleeping={isSleep}
+            ballPlayKey={ballPlayKey}
+            demoBallElapsedSec={demoBallElapsedSec}
+            inCall={desk.status !== "idle"}
+            demoScene={demoScene}
+            onCatClick={() => triggerCatMeow("click")}
+            onCatPounce={() => triggerCatMeow("pounce")}
+            onBallKick={triggerBallKick}
+          />
           {showPoppVideo ? (
             <LivingActor
               active={stageBotId === POPP_BOT_ID}
@@ -705,6 +752,8 @@ export function SecretaryOverlay({
               speechLevel={desk.micLive ? desk.levelRef.current : 0}
               clipKey={stageClip}
               flipActive={flipActive}
+              kickActive={kickActive}
+              demoElevation={demoScene === "hop" ? 0.85 : undefined}
               onPoseChange={setActorPose}
             >
               <div

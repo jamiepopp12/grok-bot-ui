@@ -21,8 +21,19 @@ export interface LivingActorProps {
   speechLevel: number;
   clipKey: string;
   flipActive?: boolean;
+  hopActive?: boolean;
+  kickActive?: boolean;
+  /** Normalized elevation in [0, 1], e.g. 0.85 for a mid-hop screenshot. */
+  demoElevation?: number;
   onPoseChange?: (pose: { x: number; y: number }) => void;
   children: ReactNode;
+}
+
+export interface ShadowMetrics {
+  scaleX: number;
+  scaleY: number;
+  opacity: number;
+  blurPx: number;
 }
 
 // ---- Tunables -------------------------------------------------------------
@@ -43,10 +54,26 @@ const WANDER_MAX_MS = 18000;
 const MOVE_MS = 1600; // keep in sync with CSS --actor-move-ms
 const CLIP_FADE_MS = 280;
 
+// Shadow at floor level (elevation 0) and at peak height (elevation 1).
+const SHADOW_FLOOR: ShadowMetrics = {
+  scaleX: 1,
+  scaleY: 1,
+  opacity: 0.92,
+  blurPx: 4,
+};
+const SHADOW_PEAK: ShadowMetrics = {
+  scaleX: 0.56,
+  scaleY: 0.5,
+  opacity: 0.32,
+  blurPx: 9,
+};
+
 const clamp = (v: number, lo: number, hi: number): number =>
   Math.min(hi, Math.max(lo, v));
 
 const round4 = (v: number): number => Math.round(v * 10000) / 10000;
+
+const round2 = (v: number): number => Math.round(v * 100) / 100;
 
 /** Perspective scale for a floor depth y (farther/higher = smaller). */
 function scaleForDepth(y: number): number {
@@ -92,6 +119,37 @@ export function pickWanderTarget(
   return { x, y, scale: scaleForDepth(y), tiltDeg };
 }
 
+/**
+ * Pure helper: contact-shadow metrics for a normalized elevation.
+ * 0 = standing on the floor, 1 = peak height. Linear in between.
+ */
+export function shadowStyleForHeight(elevation: number): ShadowMetrics {
+  const e = Number.isFinite(elevation) ? clamp(elevation, 0, 1) : 0;
+  const lerp = (a: number, b: number): number => round4(a + (b - a) * e);
+  return {
+    scaleX: lerp(SHADOW_FLOOR.scaleX, SHADOW_PEAK.scaleX),
+    scaleY: lerp(SHADOW_FLOOR.scaleY, SHADOW_PEAK.scaleY),
+    opacity: lerp(SHADOW_FLOOR.opacity, SHADOW_PEAK.opacity),
+    blurPx: lerp(SHADOW_FLOOR.blurPx, SHADOW_PEAK.blurPx),
+  };
+}
+
+/** Pure helper: how high Popp Bot is off the floor, normalized to [0, 1]. */
+export function actorElevationForClip(
+  clipKey: string,
+  flipActive: boolean,
+  hopActive: boolean,
+  demoElevation?: number,
+): number {
+  if (typeof demoElevation === "number" && Number.isFinite(demoElevation)) {
+    return clamp(demoElevation, 0, 1);
+  }
+  if (flipActive) return 0.85;
+  if (hopActive) return 0.78;
+  if (clipKey === "hero-hover") return 0.65;
+  return 0;
+}
+
 // ---- Reduced motion hook --------------------------------------------------
 function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState<boolean>(() => {
@@ -126,6 +184,11 @@ const LIVING_ACTOR_CSS = `
   --actor-y: 0.75;
   --actor-scale: 1;
   --actor-tilt: 0deg;
+  --actor-lift: 0;
+  --shadow-sx: 1;
+  --shadow-sy: 1;
+  --shadow-opacity: 0.92;
+  --shadow-blur: 4px;
   --speech-glow: 0;
   --actor-move-ms: ${MOVE_MS}ms;
   position: relative;
@@ -151,12 +214,25 @@ const LIVING_ACTOR_CSS = `
 .living-actor-flip {
   position: absolute;
   inset: 0;
-  transform: scaleX(1);
+  transform: none;
   transform-origin: 50% 50%;
-  transition: transform 260ms ease-in-out;
 }
-.living-actor[data-flip="true"] .living-actor-flip {
-  transform: scaleX(-1);
+.living-actor[data-flip="true"]:not([data-demo-elevation="true"]) .living-actor-flip {
+  animation: livingFlip360 900ms cubic-bezier(0.45, 0.05, 0.3, 1) both;
+}
+
+.living-actor-lift {
+  position: absolute;
+  inset: 0;
+  transform: translateY(calc(var(--actor-lift) * -15%));
+  transform-origin: 50% 95%;
+  transition: transform 260ms cubic-bezier(0.22, 0.85, 0.36, 1);
+}
+.living-actor[data-kick="true"] .living-actor-lift {
+  animation: livingKickNudge 420ms ease-out both;
+}
+.living-actor[data-demo-elevation="true"] .living-actor-lift {
+  transition: none;
 }
 
 .living-actor-body {
@@ -194,41 +270,60 @@ const LIVING_ACTOR_CSS = `
 .living-reflection {
   position: absolute;
   left: calc(var(--actor-x) * 100%);
-  top: calc(var(--actor-y) * 100%);
   pointer-events: none;
   border-radius: 50%;
   transition:
     left var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1),
     top var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1),
-    transform var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1),
-    opacity 400ms ease;
+    transform 260ms cubic-bezier(0.22, 0.85, 0.36, 1),
+    opacity 260ms ease,
+    filter 260ms ease;
 }
 .living-shadow {
-  width: 24%;
-  height: 4.5%;
-  transform: translate(-50%, -50%) scale(var(--actor-scale));
+  top: calc((var(--actor-y) + 0.145) * 100%);
+  width: 28%;
+  height: 6.4%;
+  transform:
+    translate(-50%, -50%)
+    scale(
+      calc(var(--actor-scale) * var(--shadow-sx)),
+      calc(var(--actor-scale) * var(--shadow-sy))
+    );
   background: radial-gradient(
     ellipse at center,
-    rgba(0, 0, 0, 0.55) 0%,
-    rgba(0, 0, 0, 0.28) 45%,
-    rgba(0, 0, 0, 0) 75%
+    rgba(0, 0, 0, 0.92) 0%,
+    rgba(2, 6, 18, 0.64) 48%,
+    rgba(0, 0, 0, 0) 78%
   );
-  filter: blur(3px);
+  opacity: var(--shadow-opacity);
+  filter: blur(var(--shadow-blur));
+}
+.living-actor[data-living-state="sleep"] .living-shadow {
+  width: 48%;
+  height: 6.8%;
+  top: 86%;
 }
 .living-reflection {
-  width: 20%;
-  height: 7%;
-  transform: translate(-50%, -20%) scale(var(--actor-scale));
+  top: calc((var(--actor-y) + 0.165) * 100%);
+  width: 24%;
+  height: 7.5%;
+  transform:
+    translate(-50%, -20%)
+    scale(calc(var(--actor-scale) * var(--shadow-sx)));
   background: radial-gradient(
     ellipse at center,
     rgba(120, 220, 255, calc(0.10 + var(--speech-glow) * 0.18)) 0%,
     rgba(120, 220, 255, 0) 70%
   );
   filter: blur(6px);
-  opacity: 0.8;
+  opacity: calc(0.35 + var(--shadow-opacity) * 0.5);
 }
 .living-actor[data-living-state="sleep"] .living-reflection {
-  opacity: 0.4;
+  opacity: calc((0.35 + var(--shadow-opacity) * 0.5) * 0.5);
+}
+.living-actor[data-demo-elevation="true"] .living-shadow,
+.living-actor[data-demo-elevation="true"] .living-reflection {
+  transition: none;
 }
 
 @keyframes livingBreathe {
@@ -255,13 +350,32 @@ const LIVING_ACTOR_CSS = `
   from { opacity: 0; }
   to { opacity: 1; }
 }
+@keyframes livingFlip360 {
+  from { transform: perspective(900px) rotateX(0deg); }
+  to { transform: perspective(900px) rotateX(360deg); }
+}
+@keyframes livingKickNudge {
+  0% {
+    transform: translateY(calc(var(--actor-lift) * -15%)) translateX(0) rotate(0deg);
+  }
+  40% {
+    transform: translateY(calc(var(--actor-lift) * -15%)) translateX(2.2%) rotate(2.5deg);
+  }
+  100% {
+    transform: translateY(calc(var(--actor-lift) * -15%)) translateX(0) rotate(0deg);
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .living-actor-mover,
-  .living-actor-flip,
+  .living-actor-lift,
   .living-shadow,
   .living-reflection {
     transition: none !important;
+  }
+  .living-actor-flip,
+  .living-actor-lift {
+    animation: none !important;
   }
   .living-actor-body {
     animation: none !important;
@@ -271,10 +385,14 @@ const LIVING_ACTOR_CSS = `
   }
 }
 .living-actor[data-reduced-motion="true"] .living-actor-mover,
-.living-actor[data-reduced-motion="true"] .living-actor-flip,
+.living-actor[data-reduced-motion="true"] .living-actor-lift,
 .living-actor[data-reduced-motion="true"] .living-shadow,
 .living-actor[data-reduced-motion="true"] .living-reflection {
   transition: none !important;
+}
+.living-actor[data-reduced-motion="true"] .living-actor-flip,
+.living-actor[data-reduced-motion="true"] .living-actor-lift {
+  animation: none !important;
 }
 .living-actor[data-reduced-motion="true"] .living-actor-body {
   animation: none !important;
@@ -291,6 +409,9 @@ export function LivingActor(props: LivingActorProps) {
     speechLevel,
     clipKey,
     flipActive,
+    hopActive,
+    kickActive,
+    demoElevation,
     onPoseChange,
     children,
   } = props;
@@ -386,11 +507,26 @@ export function LivingActor(props: LivingActorProps) {
   const level = Number.isFinite(speechLevel) ? clamp(speechLevel, 0, 1) : 0;
   const glow = sleeping ? 0 : level;
 
+  const hasDemo =
+    typeof demoElevation === "number" && Number.isFinite(demoElevation);
+  const elevation = actorElevationForClip(
+    clipKey,
+    Boolean(flipActive),
+    Boolean(hopActive),
+    demoElevation,
+  );
+  const shadow = shadowStyleForHeight(elevation);
+
   const style = {
     "--actor-x": pose.x,
     "--actor-y": pose.y,
     "--actor-scale": pose.scale,
     "--actor-tilt": `${pose.tiltDeg}deg`,
+    "--actor-lift": elevation,
+    "--shadow-sx": shadow.scaleX,
+    "--shadow-sy": shadow.scaleY,
+    "--shadow-opacity": shadow.opacity,
+    "--shadow-blur": `${shadow.blurPx}px`,
     "--speech-glow": glow,
   } as CSSProperties;
 
@@ -399,20 +535,29 @@ export function LivingActor(props: LivingActorProps) {
       className="living-actor"
       data-living-state={state}
       data-flip={flipActive ? "true" : "false"}
+      data-kick={kickActive ? "true" : "false"}
+      data-demo-elevation={hasDemo ? "true" : "false"}
+      data-elevation={round2(elevation)}
       data-reduced-motion={reducedMotion ? "true" : "false"}
       style={style}
     >
       <style>{LIVING_ACTOR_CSS}</style>
       <div className="living-reflection" aria-hidden="true" />
-      <div className="living-shadow" aria-hidden="true" />
+      <div
+        className="living-shadow"
+        data-shadow-scale={shadow.scaleX}
+        aria-hidden="true"
+      />
       <div className="living-actor-mover">
         <div className="living-actor-flip">
-          <div className="living-actor-body">
-            <div
-              className={fading ? "living-clip living-clip-fade" : "living-clip"}
-              data-fade-phase={fadeToken % 2 === 0 ? "a" : "b"}
-            >
-              {children}
+          <div className="living-actor-lift">
+            <div className="living-actor-body">
+              <div
+                className={fading ? "living-clip living-clip-fade" : "living-clip"}
+                data-fade-phase={fadeToken % 2 === 0 ? "a" : "b"}
+              >
+                {children}
+              </div>
             </div>
           </div>
         </div>

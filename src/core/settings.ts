@@ -24,6 +24,7 @@ const settingsSchema = z.object({
   stayAboveGrok: z.boolean().default(true),
   /** Every few minutes, play a gesture, dance, or hero clip while the desk is idle. */
   funEmotes: z.boolean().default(false),
+  catMeow: z.boolean().default(true),
   updateFeedUrl: z.string().default(""),
   botChatUrls: z.record(z.string(), z.string()).default({}),
   polishTranscripts: z.boolean().default(false),

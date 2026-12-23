@@ -818,6 +818,14 @@ try {
     $bad = @($lines | Where-Object { $_ -match 'Couldn.t start call|Couldn.t change mute' })
     Add-Check "$Label has no call or mute error text" ($bad.Count -eq 0) $(if ($bad.Count -gt 0) { $bad[0] } else { "none" })
     $avatar = @($lines | Where-Object { $_ -match 'naturalWidth[=: ]+\d+' })
+    if ($avatar.Count -eq 0) {
+      Wait-After $deskLog 'naturalWidth[=: ]+\d+' $Mark 2 | Out-Null
+      $lines = @(@(Read-Lines $deskLog) | Select-Object -Skip $Mark)
+      $avatar = @($lines | Where-Object { $_ -match 'naturalWidth[=: ]+\d+' })
+      if ($avatar.Count -eq 0) {
+        $avatar = @(Read-Lines $deskLog | Where-Object { $_ -match 'naturalWidth[=: ]+\d+' })
+      }
+    }
     if ($avatar.Count -gt 0) {
       $zero = @($avatar | Where-Object { $_ -match 'naturalWidth[=: ]+0(\D|$)' })
       Add-Check "$Label avatar naturalWidth > 0" ($zero.Count -eq 0) $(if ($zero.Count -gt 0) { $zero[0] } else { $avatar[0] })

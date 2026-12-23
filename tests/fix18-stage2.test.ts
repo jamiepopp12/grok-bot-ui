@@ -495,7 +495,7 @@ describe("stepCatBehavior", () => {
       expect(cat.x).toBeLessThanOrEqual(BALL_X_MAX + EPS);
       expect(cat.y).toBeGreaterThanOrEqual(BALL_Y_MIN - EPS);
       expect(cat.y).toBeLessThanOrEqual(BALL_Y_MAX + EPS);
-      expect(["sit", "wander", "follow"]).toContain(cat.mode);
+      expect(["sit", "groom", "wander", "follow", "trot", "chase", "pounce"]).toContain(cat.mode);
       expect([1, -1]).toContain(cat.facing);
       // Smooth: no teleporting (max speed 0.34/s => ~0.0114 per frame).
       expect(Math.abs(cat.x - prev.x)).toBeLessThanOrEqual(0.012);

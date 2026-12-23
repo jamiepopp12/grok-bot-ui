@@ -97,6 +97,7 @@ export interface Settings {
   stayAboveGrok: boolean;
   /** Off until Jamie wants a surprise emote during idle. */
   funEmotes: boolean;
+  catMeow: boolean;
   /** Generic electron-updater feed. Empty means updates stay off. */
   updateFeedUrl: string;
   /** Optional per-bot chat addresses. Empty until Jamie saves one. */
