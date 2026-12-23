@@ -155,6 +155,8 @@ export function SecretaryOverlay({
   const funnyUntil = useRef(0);
   const [actorPose, setActorPose] = useState({ x: 0.5, y: 0.75 });
   const [flipActive, setFlipActive] = useState(false);
+  const [ballPlayKey, setBallPlayKey] = useState(0);
+  const demoBallElapsedSec = typeof window !== "undefined" && /[#&?]demo=ball(?:&|$)/.test(window.location.hash) ? 2.6 : undefined;
   const emoteRegistryRef = useRef(createEmoteRegistry());
   const nextIdleEmoteAtRef = useRef(Date.now() + nextIdleDelayMs());
   const lastIdleEmoteRef = useRef<string | null>(null);
@@ -203,6 +205,8 @@ export function SecretaryOverlay({
           setFlipActive(false);
           flipTimerRef.current = null;
         }, play.durationMs);
+      } else if (play.id === "ball-play") {
+        setBallPlayKey((k) => k + 1);
       } else if (manifestClipIds.has(play.id)) {
         setReaction({ clips: [play.id], index: 0, fly: false });
       }
@@ -691,7 +695,7 @@ export function SecretaryOverlay({
           talking={desk.callTalking}
           listening={desk.micLive && !isMuted}
         >
-          <RoomProps visible={stageBotId === POPP_BOT_ID} actorX={actorPose.x} actorY={actorPose.y} sleeping={isSleep} />
+          <RoomProps visible={stageBotId === POPP_BOT_ID} actorX={actorPose.x} actorY={actorPose.y} sleeping={isSleep} ballPlayKey={ballPlayKey} demoBallElapsedSec={demoBallElapsedSec} />
           {showPoppVideo ? (
             <LivingActor
               active={stageBotId === POPP_BOT_ID}
@@ -747,6 +751,15 @@ export function SecretaryOverlay({
                     className={`secretary-portrait${popping ? " is-pop" : ""}`}
                     src={demo === "other" ? PORTRAITS.homer : portrait}
                     alt={name}
+                    ref={(el) => {
+                      if (el && el.complete && el.naturalWidth > 0 && el.dataset.nwLogged !== "1") {
+                        el.dataset.nwLogged = "1";
+                        bridge.deskLog(`avatar image ${stageBotId} naturalWidth=${el.naturalWidth}`);
+                      }
+                    }}
+                    onLoad={(e) => {
+                      bridge.deskLog(`avatar image ${stageBotId} naturalWidth=${e.currentTarget.naturalWidth}`);
+                    }}
                     onError={(e) => {
                       const img = e.currentTarget;
                       bridge.deskLog(`avatar load failed ${stageBotId} ${img.src}`);

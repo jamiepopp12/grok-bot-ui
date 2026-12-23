@@ -686,8 +686,8 @@ try {
   $titleSeen = Wait-After $mockLog " TITLE Homer$" $titleMock 10
   Start-Sleep -Seconds 3
   $titleLine = @(Read-Lines $deskLog) | Select-Object -Skip $titleMark | Where-Object { $_ -match "avatar homer" } | Select-Object -First 1
-  # 2.5.0: the avatar follows only verified transfers/wakes, manual picks and idle (avatar.ts), never the chat title.
-  Add-Check "live chat title does not move the avatar" ([bool]$titleSeen -and -not $titleLine) "title=$titleSeen avatar=$titleLine"
+  # The avatar follows the live bot only while a call is actually live (Hang up visible or verified); the call is live (muted) here.
+  Add-Check "live chat title moves the avatar during a live call" ([bool]$titleSeen -and [bool]$titleLine) "title=$titleSeen avatar=$titleLine"
   $logged = @(Read-Lines $deskLog).Count
   [System.IO.File]::WriteAllText((Join-Path $control "blank-ui"), "1")
   Start-Sleep -Seconds 3
@@ -923,6 +923,14 @@ try {
     Send-Probe @{ id = 140; kind = "partial"; text = "hang up" }
     $idleLine = Wait-After $deskLog 'call \S+->idle|status idle' $hangDesk 15
     if (-not $idleLine) { Add-Check "doze call ended" $false "call never went idle"; return }
+    # Idle desk, no live call: a chat title must not move the avatar.
+    $idleTitleMark = @(Read-Lines $deskLog).Count
+    $idleTitleMock = @(Read-Lines $mockLog).Count
+    [System.IO.File]::WriteAllText((Join-Path $control "chat-title"), "Marge")
+    $idleTitleSeen = Wait-After $mockLog " TITLE Marge" $idleTitleMock 10
+    Start-Sleep -Seconds 3
+    $idleTitleLine = @(Read-Lines $deskLog) | Select-Object -Skip $idleTitleMark | Where-Object { $_ -match "avatar marge" } | Select-Object -First 1
+    Add-Check "chat title with no live call does not move the avatar" ([bool]$idleTitleSeen -and -not $idleTitleLine) "title=$idleTitleSeen avatar=$idleTitleLine"
     $noiseId = 300
     $sleepLine = $null
     $dozeDeadline = (Get-Date).AddSeconds($dozeWaitSeconds)

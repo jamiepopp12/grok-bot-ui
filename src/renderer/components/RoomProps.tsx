@@ -22,22 +22,40 @@ export interface CatState {
   modeUntil: number; // same time base as `now` passed to stepCatBehavior (ms)
 }
 
+export type BallPhase = "materialize" | "throw" | "bounce" | "dematerialize";
+
+export interface BallFrame {
+  visible: boolean;
+  phase: BallPhase | null;
+  x: number; // normalized floor x
+  floorY: number; // normalized floor depth (where the shadow sits)
+  height: number; // lift above the floor, as a fraction of container height
+  scale: number; // width multiplier incl. perspective
+  opacity: number;
+}
+
 export interface RoomPropsLayerProps {
   visible: boolean;
   actorX: number;
   actorY: number;
   sleeping: boolean;
   reducedMotion?: boolean;
+  /** Changing to a new nonzero value starts the ~6 s ball emote. */
+  ballPlayKey?: number;
+  /** When provided, drives the ball sequence directly (seconds). */
+  demoBallElapsedSec?: number;
 }
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
 /* ------------------------------------------------------------------ */
 
-const X_MIN = 0.12;
-const X_MAX = 0.88;
+const X_MIN = 0.06; // cat / props may sit outside a lying figure
+const X_MAX = 0.94;
 const Y_MIN = 0.64;
 const Y_MAX = 0.88;
+const BALL_X_MIN = 0.12;
+const BALL_X_MAX = 0.88;
 
 /** Depth is visually compressed on the perspective floor; scale dy for distances. */
 const Y_ASPECT = 2.2;
@@ -49,11 +67,22 @@ const BALL_KICK_RADIUS = 0.085;
 const BALL_SPIN_K = 55; // radians per floor unit rolled
 const MAX_DT = 0.05;
 
-const CAT_COMPANION_OFFSET = 0.14;
+const BALL_WIDTH_PCT = 5.2;
+const CAT_WIDTH_PCT = 9.5;
+const BALL_GROUND_PCT = (30 / 36) * 100;
+const CAT_GROUND_PCT = (64 / 72) * 100;
+const CAT_HALF = CAT_WIDTH_PCT / 200;
+
+const BALL_PLAY_TOTAL = 6; // seconds
+const HAND_HEIGHT = 0.2;
+const BOUNCES = [
+  { d: 1.1, h: 0.1 },
+  { d: 1.0, h: 0.05 },
+  { d: 0.9, h: 0.02 },
+];
 
 const NAVY = "#16325b";
 const NAVY_DARK = "#0b1d3a";
-const NAVY_FAR = "#10264a";
 const GOLD = "#f5b942";
 const CYAN = "#22d3ee";
 
@@ -88,8 +117,44 @@ function perspectiveScale(y: number): number {
   return 0.72 + t * 0.4;
 }
 
+/** Half width (normalized x) of the actor's on-screen footprint. */
+export function actorFootprintHalfWidth(sleeping: boolean): number {
+  return sleeping ? 0.23 : 0.13;
+}
+
+/** Min |cat.x - actorX| for the cat to rest clear of the actor. */
+function restOffset(sleeping: boolean): number {
+  return actorFootprintHalfWidth(sleeping) + CAT_HALF + (sleeping ? 0.03 : 0.02);
+}
+
+function insideFootprint(x: number, actorX: number, sleeping: boolean): boolean {
+  return Math.abs(x - actorX) < restOffset(sleeping) - 0.015;
+}
+
+/** Push an x target outside the actor footprint (nearest side, else the other). */
+function outsideX(x: number, actorX: number, sleeping: boolean): number {
+  const off = restOffset(sleeping);
+  if (Math.abs(x - actorX) >= off) return clamp(x, X_MIN, X_MAX);
+  const side = x < actorX ? -1 : 1;
+  const c = actorX + side * off;
+  if (c >= X_MIN && c <= X_MAX) return c;
+  return clamp(actorX - side * off, X_MIN, X_MAX);
+}
+
+/** Cat resting spot beside the actor. Sleeping: left of the figure unless off-floor. */
+function catSpot(catX: number, actorX: number, actorY: number, sleeping: boolean): { x: number; y: number } {
+  const off = restOffset(sleeping);
+  const pref = sleeping ? -1 : catX < actorX ? -1 : 1;
+  let sx = actorX + pref * off;
+  if (sx < X_MIN || sx > X_MAX) {
+    const alt = actorX - pref * off;
+    sx = alt >= X_MIN && alt <= X_MAX ? alt : clamp(sx, X_MIN, X_MAX);
+  }
+  return { x: sx, y: clamp(actorY + 0.02, Y_MIN, Y_MAX) };
+}
+
 /* ------------------------------------------------------------------ */
-/* Ball physics (pure)                                                 */
+/* Ball physics (pure, legacy export kept)                             */
 /* ------------------------------------------------------------------ */
 
 export function stepBallPhysics(
@@ -102,7 +167,6 @@ export function stepBallPhysics(
 
   let { x, y, vx, vy, spin } = ball;
 
-  // Kick away from Popp Bot when he gets close.
   const dx = x - actorX;
   const dy = (y - actorY) * Y_ASPECT;
   const d = Math.hypot(dx, dy);
@@ -125,11 +189,9 @@ export function stepBallPhysics(
     }
   }
 
-  // Integrate.
   x += vx * dt;
   y += vy * dt;
 
-  // Smooth floor friction.
   const damp = Math.exp(-BALL_FRICTION * dt);
   vx *= damp;
   vy *= damp;
@@ -138,12 +200,11 @@ export function stepBallPhysics(
     vy = 0;
   }
 
-  // Bounce off floor bounds.
-  if (x < X_MIN) {
-    x = X_MIN + (X_MIN - x);
+  if (x < BALL_X_MIN) {
+    x = BALL_X_MIN + (BALL_X_MIN - x);
     vx = Math.abs(vx) * BALL_RESTITUTION;
-  } else if (x > X_MAX) {
-    x = X_MAX - (x - X_MAX);
+  } else if (x > BALL_X_MAX) {
+    x = BALL_X_MAX - (x - BALL_X_MAX);
     vx = -Math.abs(vx) * BALL_RESTITUTION;
   }
   if (y < Y_MIN) {
@@ -153,13 +214,92 @@ export function stepBallPhysics(
     y = Y_MAX - (y - Y_MAX);
     vy = -Math.abs(vy) * BALL_RESTITUTION;
   }
-  x = clamp(x, X_MIN, X_MAX);
+  x = clamp(x, BALL_X_MIN, BALL_X_MAX);
   y = clamp(y, Y_MIN, Y_MAX);
 
-  // Rolling spin.
   spin = wrapAngle(spin + (vx + vy * 0.35) * dt * BALL_SPIN_K);
 
   return { x, y, vx, vy, spin };
+}
+
+/* ------------------------------------------------------------------ */
+/* Ball emote timeline (pure)                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * ~6 s sequence: materialize 0-0.8, throw 0.8-1.6, bounce 1.6-4.6,
+ * dematerialize 4.6-6, then hidden. `dir` is the throw direction (1 = right).
+ */
+export function ballPlayFrame(tSec: number, actorX: number, actorY: number, dir: 1 | -1): BallFrame {
+  const hx = clamp(actorX + 0.08 * dir, 0.02, 0.98);
+  const ay = clamp(actorY, Y_MIN, Y_MAX);
+  const landX = clamp(actorX + 0.3 * dir, BALL_X_MIN, BALL_X_MAX);
+  const landY = clamp(ay + 0.05, Y_MIN, Y_MAX);
+  const restX = clamp(landX + 0.1 * dir, BALL_X_MIN, BALL_X_MAX);
+
+  if (!Number.isFinite(tSec) || tSec < 0 || tSec >= BALL_PLAY_TOTAL) {
+    return { visible: false, phase: null, x: hx, floorY: ay, height: 0, scale: 0, opacity: 0 };
+  }
+  const t = tSec;
+
+  if (t < 0.8) {
+    const u = t / 0.8;
+    return {
+      visible: true,
+      phase: "materialize",
+      x: hx,
+      floorY: ay,
+      height: HAND_HEIGHT + 0.008 * Math.sin(t * 9),
+      scale: perspectiveScale(ay) * (0.4 + 0.6 * u),
+      opacity: u,
+    };
+  }
+  if (t < 1.6) {
+    const u = (t - 0.8) / 0.8;
+    const fy = ay + (landY - ay) * u;
+    return {
+      visible: true,
+      phase: "throw",
+      x: hx + (landX - hx) * u,
+      floorY: fy,
+      height: HAND_HEIGHT * (1 - u) + 0.12 * Math.sin(Math.PI * u),
+      scale: perspectiveScale(fy),
+      opacity: 1,
+    };
+  }
+  if (t < 4.6) {
+    const tb = t - 1.6;
+    let acc = 0;
+    let height = 0;
+    for (const b of BOUNCES) {
+      if (tb < acc + b.d) {
+        const u = (tb - acc) / b.d;
+        height = b.h * 4 * u * (1 - u);
+        break;
+      }
+      acc += b.d;
+    }
+    const p = tb / 3;
+    return {
+      visible: true,
+      phase: "bounce",
+      x: landX + (restX - landX) * (1 - (1 - p) * (1 - p)),
+      floorY: landY,
+      height,
+      scale: perspectiveScale(landY),
+      opacity: 1,
+    };
+  }
+  const u = (t - 4.6) / 1.4;
+  return {
+    visible: true,
+    phase: "dematerialize",
+    x: restX,
+    floorY: landY,
+    height: 0.04 * u,
+    scale: perspectiveScale(landY) * (1 - 0.4 * u),
+    opacity: 1 - u,
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -172,17 +312,14 @@ export function stepCatBehavior(
   actorY: number,
   now: number,
   dtSec: number,
-  sleeping: boolean
+  sleeping: boolean,
+  ball?: { x: number; y: number } | null
 ): CatState {
   const dt = clamp(Number.isFinite(dtSec) ? dtSec : 0, 0, 0.1);
 
-  // Companion spot ~0.14 beside Popp Bot, on the side the cat is already on.
-  let side = cat.x < actorX ? -1 : 1;
-  if (actorX + side * CAT_COMPANION_OFFSET < X_MIN || actorX + side * CAT_COMPANION_OFFSET > X_MAX) {
-    side = -side;
-  }
-  const spotX = clamp(actorX + side * CAT_COMPANION_OFFSET, X_MIN, X_MAX);
-  const spotY = clamp(actorY + 0.02, Y_MIN, Y_MAX);
+  const spot = catSpot(cat.x, actorX, actorY, sleeping);
+  const spotX = spot.x;
+  const spotY = spot.y;
 
   let mode = cat.mode;
   let targetX = cat.targetX;
@@ -192,6 +329,7 @@ export function stepCatBehavior(
   const r = hash01(now, cat.x, cat.y);
   const r2 = hash01(cat.y, now, cat.x + 1.7);
   const r3 = hash01(cat.x + 3.1, cat.y, now * 0.37);
+  const wanderX = (): number => outsideX(X_MIN + 0.04 + r2 * (X_MAX - X_MIN - 0.08), actorX, false);
 
   if (sleeping) {
     targetX = spotX;
@@ -203,7 +341,20 @@ export function stepCatBehavior(
       mode = "sit"; // rendered as a calm curl while sleeping
       modeUntil = now + 4000;
     }
+  } else if (ball) {
+    // Ball emote: trot toward the ball, stay clear of the actor.
+    const s = cat.x < ball.x ? -1 : 1;
+    targetX = outsideX(ball.x + s * 0.09, actorX, false);
+    targetY = clamp(ball.y + 0.02, Y_MIN, Y_MAX);
+    mode = floorDist(cat.x, cat.y, targetX, targetY) > 0.03 ? "follow" : "sit";
+    modeUntil = now + 1500;
   } else {
+    if (mode === "sit" && insideFootprint(cat.x, actorX, false)) {
+      mode = "follow";
+      targetX = spotX;
+      targetY = spotY;
+      modeUntil = now + 4000;
+    }
     const farFromActor = floorDist(cat.x, cat.y, actorX, actorY) > 0.4;
     const distSpot = floorDist(cat.x, cat.y, spotX, spotY);
     const distTarget = floorDist(cat.x, cat.y, targetX, targetY);
@@ -212,13 +363,12 @@ export function stepCatBehavior(
       targetX = spotX;
       targetY = spotY;
       if (distSpot < 0.025) {
-        // Arrived: settle in, or go explore.
         if (r < 0.7) {
           mode = "sit";
           modeUntil = now + 2500 + r2 * 3500;
         } else {
           mode = "wander";
-          targetX = X_MIN + 0.04 + r2 * (X_MAX - X_MIN - 0.08);
+          targetX = wanderX();
           targetY = Y_MIN + r3 * (Y_MAX - Y_MIN);
           modeUntil = now + 4000 + r3 * 3000;
         }
@@ -235,20 +385,17 @@ export function stepCatBehavior(
           modeUntil = now + 3000 + r2 * 4000;
         }
       }
-    } else {
-      // sit
-      if (now >= modeUntil || farFromActor) {
-        if (farFromActor || r < 0.5) {
-          mode = "follow";
-          targetX = spotX;
-          targetY = spotY;
-          modeUntil = now + 4000 + r2 * 4000;
-        } else {
-          mode = "wander";
-          targetX = X_MIN + 0.04 + r2 * (X_MAX - X_MIN - 0.08);
-          targetY = Y_MIN + r3 * (Y_MAX - Y_MIN);
-          modeUntil = now + 4000 + r3 * 3000;
-        }
+    } else if (now >= modeUntil || farFromActor) {
+      if (farFromActor || r < 0.5) {
+        mode = "follow";
+        targetX = spotX;
+        targetY = spotY;
+        modeUntil = now + 4000 + r2 * 4000;
+      } else {
+        mode = "wander";
+        targetX = wanderX();
+        targetY = Y_MIN + r3 * (Y_MAX - Y_MIN);
+        modeUntil = now + 4000 + r3 * 3000;
       }
     }
   }
@@ -271,9 +418,9 @@ export function stepCatBehavior(
       facing = dx > 0 ? 1 : -1;
     }
   } else {
-    const toActor = actorX - x;
-    if (Math.abs(toActor) > 0.03) {
-      facing = toActor > 0 ? 1 : -1;
+    const toFocus = (ball ? ball.x : actorX) - x;
+    if (Math.abs(toFocus) > 0.03) {
+      facing = toFocus > 0 ? 1 : -1;
     }
   }
 
@@ -292,7 +439,9 @@ export function stepCatBehavior(
 /* SVG sprites                                                         */
 /* ------------------------------------------------------------------ */
 
-function SharedDefs(): React.ReactElement {
+const svgStyle: React.CSSProperties = { display: "block", width: "100%", height: "auto", overflow: "visible" };
+
+function CatDefs(): React.ReactElement {
   return (
     <defs>
       <radialGradient id="rp-shadow" cx="50%" cy="50%" r="50%">
@@ -300,35 +449,60 @@ function SharedDefs(): React.ReactElement {
         <stop offset="65%" stopColor="#000000" stopOpacity={0.28} />
         <stop offset="100%" stopColor="#000000" stopOpacity={0} />
       </radialGradient>
-      <radialGradient id="rp-ball-body" cx="38%" cy="34%" r="70%">
-        <stop offset="0%" stopColor="#fff1b8" />
-        <stop offset="30%" stopColor={GOLD} />
-        <stop offset="62%" stopColor={CYAN} />
+      <linearGradient id="rp-navy" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#4a78c0" />
+        <stop offset="45%" stopColor={NAVY} />
+        <stop offset="100%" stopColor={NAVY_DARK} />
+      </linearGradient>
+      <linearGradient id="rp-navy-far" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#2a4a80" />
+        <stop offset="100%" stopColor="#081428" />
+      </linearGradient>
+      <radialGradient id="rp-shade" cx="35%" cy="25%" r="80%">
+        <stop offset="0%" stopColor="#5b8bd6" />
+        <stop offset="45%" stopColor={NAVY} />
         <stop offset="100%" stopColor={NAVY_DARK} />
       </radialGradient>
-      <radialGradient id="rp-ball-glow" cx="50%" cy="50%" r="50%">
-        <stop offset="55%" stopColor={CYAN} stopOpacity={0.55} />
+      <linearGradient id="rp-gold" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stopColor="#fff0b0" />
+        <stop offset="50%" stopColor={GOLD} />
+        <stop offset="100%" stopColor="#a8730f" />
+      </linearGradient>
+      <linearGradient id="rp-visor" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#2b3550" />
+        <stop offset="45%" stopColor="#06080f" />
+        <stop offset="100%" stopColor="#000000" />
+      </linearGradient>
+      <radialGradient id="rp-glow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stopColor={CYAN} stopOpacity={0.85} />
         <stop offset="100%" stopColor={CYAN} stopOpacity={0} />
       </radialGradient>
     </defs>
   );
 }
 
-function BallSprite({ spin, t }: { spin: number; t: number }): React.ReactElement {
+function BallSprite({ spin, t, holo }: { spin: number; t: number; holo: number }): React.ReactElement {
   const R = 12;
   const cy = -13;
   const pulse = 0.55 + 0.25 * Math.sin(t * 3);
   const offsets = [0, Math.PI / 3, (2 * Math.PI) / 3];
   return (
-    <svg
-      viewBox="-20 -30 40 36"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      focusable="false"
-      style={{ display: "block", width: "100%", height: "auto", overflow: "visible" }}
-    >
-      <SharedDefs />
-      <ellipse cx={0} cy={1} rx={R * 1.05} ry={3.5} fill="url(#rp-shadow)" />
+    <svg viewBox="-20 -30 40 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" style={svgStyle}>
+      <defs>
+        <radialGradient id="rp-ball-body" cx="38%" cy="34%" r="70%">
+          <stop offset="0%" stopColor="#fff1b8" />
+          <stop offset="30%" stopColor={GOLD} />
+          <stop offset="62%" stopColor={CYAN} />
+          <stop offset="100%" stopColor={NAVY_DARK} />
+        </radialGradient>
+        <radialGradient id="rp-ball-glow" cx="50%" cy="50%" r="50%">
+          <stop offset="55%" stopColor={CYAN} stopOpacity={0.55} />
+          <stop offset="100%" stopColor={CYAN} stopOpacity={0} />
+        </radialGradient>
+        <clipPath id="rp-ball-clip">
+          <circle r={R} />
+        </clipPath>
+      </defs>
       <g transform={`translate(0 ${cy})`}>
         <circle r={R + 5} fill="url(#rp-ball-glow)" opacity={pulse} />
         <circle r={R} fill="url(#rp-ball-body)" stroke={CYAN} strokeWidth={0.8} />
@@ -345,63 +519,103 @@ function BallSprite({ spin, t }: { spin: number; t: number }): React.ReactElemen
             strokeOpacity={0.85}
           />
         ))}
-        <ellipse
-          cx={0}
-          cy={0}
-          rx={R}
-          ry={R * 0.28}
-          fill="none"
-          stroke={GOLD}
-          strokeWidth={0.9}
-          strokeOpacity={0.9}
-          transform="rotate(-18)"
-        />
+        <ellipse cx={0} cy={0} rx={R} ry={R * 0.28} fill="none" stroke={GOLD} strokeWidth={0.9} strokeOpacity={0.9} transform="rotate(-18)" />
         <ellipse cx={-4} cy={-5} rx={3.2} ry={2} fill="#ffffff" opacity={0.35} />
+        {holo > 0 && (
+          <g clipPath="url(#rp-ball-clip)">
+            <rect x={-R} y={-R} width={2 * R} height={2 * R} fill={CYAN} opacity={0.35 * holo} />
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+              <rect
+                key={i}
+                x={-R}
+                y={((i * 3.2 + t * 22) % 25.6) - R}
+                width={2 * R}
+                height={1}
+                fill="#c8faff"
+                opacity={0.7 * holo}
+              />
+            ))}
+            <circle r={R - 0.5} fill="none" stroke="#c8faff" strokeWidth={1} opacity={0.8 * holo} />
+          </g>
+        )}
       </g>
     </svg>
   );
 }
 
-function CatHead({
-  sleeping,
-  glow,
-}: {
-  sleeping: boolean;
-  glow: number;
-}): React.ReactElement {
-  const earGlow = 0.55 + 0.35 * glow;
+function CatHead({ sleeping, glow }: { sleeping: boolean; glow: number }): React.ReactElement {
+  const eg = 0.55 + 0.35 * glow;
   return (
     <g>
-      <polygon points="-10,-4 -9,-18 -1,-8" fill={NAVY} stroke={GOLD} strokeWidth={1} strokeLinejoin="round" />
-      <polygon points="-8.2,-6 -8,-14 -3.5,-8" fill={CYAN} opacity={earGlow} />
-      <polygon points="1,-8 9,-18 10,-4" fill={NAVY} stroke={GOLD} strokeWidth={1} strokeLinejoin="round" />
-      <polygon points="3.5,-8 8,-14 8.2,-6" fill={CYAN} opacity={earGlow} />
-      <ellipse cx={0} cy={0} rx={11.5} ry={9} fill={NAVY} stroke={GOLD} strokeWidth={1} />
-      <rect
-        x={-9}
-        y={-4}
-        width={18}
-        height={7}
-        rx={3.5}
-        fill={NAVY_DARK}
-        stroke={CYAN}
-        strokeWidth={0.6}
-        strokeOpacity={0.5}
-      />
+      <polygon points="-10,-4 -9,-18 -1,-8" fill="url(#rp-navy)" stroke={GOLD} strokeWidth={1} strokeLinejoin="round" />
+      <polygon points="-8.2,-6 -8,-14 -3.5,-8" fill={CYAN} opacity={eg} />
+      <polygon points="1,-8 9,-18 10,-4" fill="url(#rp-navy)" stroke={GOLD} strokeWidth={1} strokeLinejoin="round" />
+      <polygon points="3.5,-8 8,-14 8.2,-6" fill={CYAN} opacity={eg} />
+      <ellipse cx={0} cy={0} rx={11.5} ry={9} fill="url(#rp-shade)" stroke={GOLD} strokeWidth={1.1} />
+      <path d="M-8 -6.2 Q0 -10 8 -6.2" fill="none" stroke={GOLD} strokeWidth={0.8} opacity={0.9} />
+      <ellipse cx={-3} cy={-7} rx={5} ry={1.5} fill="#ffffff" opacity={0.2} />
+      <rect x={-9} y={-5} width={18} height={9} rx={4.5} fill="url(#rp-visor)" stroke={CYAN} strokeWidth={0.6} strokeOpacity={0.6} />
+      <path d="M-7.5 -3.4 Q-3 -4.8 1 -3.8" fill="none" stroke="#ffffff" strokeOpacity={0.35} strokeWidth={1} strokeLinecap="round" />
       {sleeping ? (
-        <g fill="none" stroke={CYAN} strokeWidth={1} strokeLinecap="round" opacity={0.75}>
-          <path d="M-6.5 -0.5 Q-4 1.8 -1.5 -0.5" />
-          <path d="M1.5 -0.5 Q4 1.8 6.5 -0.5" />
+        <g fill="none" stroke={CYAN} strokeWidth={1} strokeLinecap="round" opacity={0.85}>
+          <path d="M-6.5 -0.8 Q-4 1.5 -1.5 -0.8" />
+          <path d="M1.5 -0.8 Q4 1.5 6.5 -0.8" />
         </g>
       ) : (
         <g>
-          <circle cx={-4} cy={-0.5} r={4} fill={CYAN} opacity={0.22} />
-          <circle cx={4} cy={-0.5} r={4} fill={CYAN} opacity={0.22} />
-          <ellipse cx={-4} cy={-0.5} rx={2.3} ry={1.7} fill={CYAN} />
-          <ellipse cx={4} cy={-0.5} rx={2.3} ry={1.7} fill={CYAN} />
+          <circle cx={-4} cy={-1} r={4.4} fill="url(#rp-glow)" />
+          <circle cx={4} cy={-1} r={4.4} fill="url(#rp-glow)" />
+          <ellipse cx={-4} cy={-1} rx={2.3} ry={1.7} fill={CYAN} />
+          <ellipse cx={4} cy={-1} rx={2.3} ry={1.7} fill={CYAN} />
+          <circle cx={-4.8} cy={-1.7} r={0.6} fill="#ffffff" opacity={0.9} />
+          <circle cx={3.2} cy={-1.7} r={0.6} fill="#ffffff" opacity={0.9} />
+          <path d="M-2.4 2 Q0 3.6 2.4 2" fill="none" stroke={CYAN} strokeWidth={0.8} strokeLinecap="round" />
         </g>
       )}
-      <ellipse cx={0} cy={5.6} rx={2} ry={1.2} fill={GOLD} />
+      <ellipse cx={0} cy={6.2} rx={2} ry={1.1} fill="url(#rp-gold)" />
+    </g>
+  );
+}
+
+function Paw({ x, y, a = 1 }: { x: number; y: number; a?: number }): React.ReactElement {
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <ellipse cx={0} cy={1} rx={7} ry={3.4} fill="url(#rp-glow)" opacity={0.9 * a} />
+      <ellipse cx={0} cy={0} rx={4.4} ry={2.4} fill="url(#rp-navy)" stroke={GOLD} strokeWidth={0.7} opacity={a} />
+      <rect x={-2.6} y={0.7} width={5.2} height={1} rx={0.5} fill={CYAN} opacity={a} />
+    </g>
+  );
+}
+
+function ChestP({ x, y, flip }: { x: number; y: number; flip: boolean }): React.ReactElement {
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <rect x={-4} y={-4.5} width={8} height={9} rx={1.8} fill="url(#rp-gold)" stroke="#8a5a0a" strokeWidth={0.4} />
+      <g transform={flip ? "scale(-1 1)" : undefined}>
+        <text
+          x={0}
+          y={2.6}
+          textAnchor="middle"
+          fontFamily="Arial, Helvetica, sans-serif"
+          fontWeight={800}
+          fontSize={7.4}
+          fill={NAVY_DARK}
+        >
+          P
+        </text>
+      </g>
+    </g>
+  );
+}
+
+function Tail({ d, tx, ty, rot, pivot }: { d: string; tx: number; ty: number; rot: number; pivot: string }): React.ReactElement {
+  return (
+    <g transform={`rotate(${rot} ${pivot})`}>
+      <path d={d} fill="none" stroke="url(#rp-gold)" strokeWidth={6} strokeLinecap="round" />
+      <path d={d} fill="none" stroke={NAVY} strokeWidth={4} strokeLinecap="round" />
+      <path d={d} fill="none" stroke="#4a78c0" strokeWidth={1} strokeLinecap="round" opacity={0.6} />
+      <circle cx={tx} cy={ty} r={5} fill="url(#rp-glow)" />
+      <circle cx={tx} cy={ty} r={2.4} fill={CYAN} />
     </g>
   );
 }
@@ -416,6 +630,7 @@ interface CatSpriteProps {
 function CatSprite({ mode, facing, sleeping, t }: CatSpriteProps): React.ReactElement {
   const moving = mode !== "sit";
   const curled = !moving && sleeping;
+  const flip = facing === -1;
   const glow = 0.5 + 0.5 * Math.sin(t * 2.4);
   const sway = Math.sin(t * 2.6) * (moving ? 10 : 14);
   const phase = t * (mode === "follow" ? 10 : 7);
@@ -426,20 +641,17 @@ function CatSprite({ mode, facing, sleeping, t }: CatSpriteProps): React.ReactEl
     const tipPulse = 0.6 + 0.4 * Math.sin(t * 1.4);
     pose = (
       <g>
-        <ellipse cx={0} cy={-9} rx={24} ry={10} fill={NAVY} stroke={GOLD} strokeWidth={1} />
-        <rect x={-12} y={-18} width={20} height={2} rx={1} fill={GOLD} opacity={0.8} />
-        <circle cx={-4} cy={-10} r={2} fill={CYAN} opacity={0.5 + 0.3 * tipPulse} />
+        <ellipse cx={0} cy={-9} rx={24} ry={10} fill="url(#rp-shade)" stroke={GOLD} strokeWidth={1.1} />
+        <path d="M-16 -15 Q-2 -21 10 -17" fill="none" stroke="url(#rp-gold)" strokeWidth={1.8} strokeLinecap="round" />
+        <path d="M-8 -18 Q-9 -9 -6 -1 M3 -19 Q2 -10 5 -1" fill="none" stroke={NAVY_DARK} strokeWidth={0.8} opacity={0.55} />
+        <ellipse cx={-10} cy={-14} rx={8} ry={1.6} fill="#ffffff" opacity={0.18} />
+        <circle cx={-14} cy={-8} r={2} fill={CYAN} opacity={0.5 + 0.3 * tipPulse} />
+        <ChestP x={-2} y={-8} flip={flip} />
         <g transform="translate(15 -11) rotate(12) scale(0.85)">
           <CatHead sleeping glow={glow} />
         </g>
-        <path
-          d="M-22 -6 C-20 3, 12 4, 20 -2"
-          fill="none"
-          stroke={NAVY}
-          strokeWidth={4.5}
-          strokeLinecap="round"
-        />
-        <circle cx={20} cy={-2} r={2.6} fill={CYAN} opacity={tipPulse} />
+        <Tail d="M-22 -6 C-20 3, 12 4, 20 -2" tx={20} ty={-2} rot={0} pivot="0 0" />
+        <Paw x={8} y={-1} />
       </g>
     );
   } else if (moving) {
@@ -452,28 +664,22 @@ function CatSprite({ mode, facing, sleeping, t }: CatSpriteProps): React.ReactEl
     ];
     const renderLeg = (l: { x: number; off: number; far: boolean }, i: number): React.ReactElement => (
       <g key={i} transform={`translate(${l.x} -14) rotate(${Math.sin(phase + l.off) * 24})`}>
-        <rect x={-2.5} y={0} width={5} height={13} rx={2.5} fill={l.far ? NAVY_FAR : NAVY} />
-        <ellipse cx={1} cy={13.2} rx={4} ry={2.2} fill={GOLD} opacity={l.far ? 0.8 : 1} />
+        <rect x={-2.5} y={0} width={5} height={13} rx={2.5} fill={l.far ? "url(#rp-navy-far)" : "url(#rp-navy)"} />
+        <rect x={-2.5} y={5} width={5} height={1.4} fill="url(#rp-gold)" opacity={l.far ? 0.7 : 1} />
+        <Paw x={1} y={13} a={l.far ? 0.7 : 1} />
       </g>
     );
     pose = (
       <g>
-        <g transform={`rotate(${sway} -20 -24)`}>
-          <path
-            d="M-20 -24 C-30 -26, -34 -34, -30 -44"
-            fill="none"
-            stroke={NAVY}
-            strokeWidth={4.5}
-            strokeLinecap="round"
-          />
-          <circle cx={-30} cy={-44} r={3.6} fill={CYAN} opacity={0.3} />
-          <circle cx={-30} cy={-44} r={2.4} fill={CYAN} />
-        </g>
+        <Tail d="M-20 -24 C-30 -26, -34 -34, -30 -44" tx={-30} ty={-44} rot={sway} pivot="-20 -24" />
         {legs.filter((l) => l.far).map(renderLeg)}
         <g transform={`translate(0 ${bob})`}>
-          <rect x={-22} y={-29} width={40} height={17} rx={8} fill={NAVY} stroke={GOLD} strokeWidth={1} />
-          <rect x={-14} y={-28} width={22} height={2} rx={1} fill={GOLD} opacity={0.8} />
-          <circle cx={10} cy={-20} r={2} fill={CYAN} opacity={0.6 + 0.3 * glow} />
+          <rect x={-22} y={-29} width={40} height={17} rx={8} fill="url(#rp-navy)" stroke={GOLD} strokeWidth={1.1} />
+          <rect x={-14} y={-28} width={22} height={2} rx={1} fill="url(#rp-gold)" />
+          <path d="M-8 -26 L-8 -14 M0 -26 L0 -14" stroke={NAVY_DARK} strokeWidth={0.8} opacity={0.5} />
+          <ellipse cx={-6} cy={-26} rx={11} ry={1.5} fill="#ffffff" opacity={0.2} />
+          <circle cx={-15} cy={-20} r={2} fill={CYAN} opacity={0.6 + 0.3 * glow} />
+          <ChestP x={11} y={-20} flip={flip} />
           <g transform="translate(22 -30)">
             <CatHead sleeping={false} glow={glow} />
           </g>
@@ -484,24 +690,17 @@ function CatSprite({ mode, facing, sleeping, t }: CatSpriteProps): React.ReactEl
   } else {
     pose = (
       <g>
-        <g transform={`rotate(${sway} -16 -8)`}>
-          <path
-            d="M-16 -8 C-28 -6, -36 -14, -34 -26"
-            fill="none"
-            stroke={NAVY}
-            strokeWidth={4.5}
-            strokeLinecap="round"
-          />
-          <circle cx={-34} cy={-26} r={3.6} fill={CYAN} opacity={0.3} />
-          <circle cx={-34} cy={-26} r={2.4} fill={CYAN} />
-        </g>
-        <ellipse cx={-8} cy={-11} rx={13} ry={11} fill={NAVY} stroke={GOLD} strokeWidth={1} />
-        <ellipse cx={3} cy={-24} rx={9} ry={15} fill={NAVY} stroke={GOLD} strokeWidth={1} />
-        <ellipse cx={6} cy={-24} rx={3} ry={6} fill={GOLD} opacity={0.9} />
-        <circle cx={6} cy={-22} r={2} fill={CYAN} opacity={0.65 + 0.3 * glow} />
-        <rect x={6} y={-14} width={5} height={14} rx={2.5} fill={NAVY} />
-        <ellipse cx={-2} cy={-1} rx={6} ry={2.5} fill={GOLD} />
-        <ellipse cx={10} cy={-1} rx={5} ry={2.5} fill={GOLD} />
+        <Tail d="M-16 -8 C-28 -6, -36 -14, -34 -26" tx={-34} ty={-26} rot={sway} pivot="-16 -8" />
+        <ellipse cx={-8} cy={-11} rx={13} ry={11} fill="url(#rp-shade)" stroke={GOLD} strokeWidth={1.1} />
+        <path d="M-17 -14 Q-8 -22 0 -12" fill="none" stroke="url(#rp-gold)" strokeWidth={1.2} strokeLinecap="round" />
+        <ellipse cx={3} cy={-24} rx={9} ry={15} fill="url(#rp-shade)" stroke={GOLD} strokeWidth={1.1} />
+        <ellipse cx={-1} cy={-33} rx={4} ry={6} fill="#ffffff" opacity={0.15} />
+        <ChestP x={4} y={-22} flip={flip} />
+        <circle cx={4} cy={-30} r={1.4} fill={CYAN} opacity={0.65 + 0.3 * glow} />
+        <rect x={6} y={-14} width={5} height={14} rx={2.5} fill="url(#rp-navy)" />
+        <rect x={6} y={-8} width={5} height={1.4} fill="url(#rp-gold)" />
+        <Paw x={-2} y={-1.5} />
+        <Paw x={10} y={-1.5} />
         <g transform="translate(9 -42)">
           <CatHead sleeping={false} glow={glow} />
         </g>
@@ -509,19 +708,14 @@ function CatSprite({ mode, facing, sleeping, t }: CatSpriteProps): React.ReactEl
     );
   }
 
-  const shadowRx = curled ? 28 : moving ? 28 : 21;
+  const shadowRx = moving || curled ? 28 : 21;
 
   return (
-    <svg
-      viewBox="-42 -64 84 72"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      focusable="false"
-      style={{ display: "block", width: "100%", height: "auto", overflow: "visible" }}
-    >
-      <SharedDefs />
+    <svg viewBox="-42 -64 84 72" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" style={svgStyle}>
+      <CatDefs />
       <ellipse cx={0} cy={1} rx={shadowRx} ry={4.2} fill="url(#rp-shadow)" />
-      <g transform={facing === -1 ? "scale(-1 1)" : undefined}>{pose}</g>
+      <ellipse cx={0} cy={0.8} rx={shadowRx * 0.55} ry={2} fill="#000000" opacity={0.35} />
+      <g transform={flip ? "scale(-1 1)" : undefined}>{pose}</g>
     </svg>
   );
 }
@@ -531,42 +725,83 @@ function CatSprite({ mode, facing, sleeping, t }: CatSpriteProps): React.ReactEl
 /* ------------------------------------------------------------------ */
 
 interface SimState {
-  ball: BallState;
   cat: CatState;
   t: number; // seconds, drives cosmetic animation
+  ballT: number; // seconds into the ball emote, -1 = inactive
+  ballDir: 1 | -1;
+  ballAx: number;
+  ballAy: number;
 }
 
-function initialSim(): SimState {
+interface ActorRef {
+  x: number;
+  y: number;
+  sleeping: boolean;
+  demo: number | undefined;
+}
+
+function dirFor(actorX: number): 1 | -1 {
+  return actorX > 0.68 ? -1 : 1;
+}
+
+function initialSim(actorX: number, actorY: number, sleeping: boolean): SimState {
+  const spot = catSpot(actorX - 1, actorX, actorY, sleeping);
   return {
-    ball: { x: 0.62, y: 0.78, vx: 0, vy: 0, spin: 0.6 },
     cat: {
-      x: 0.34,
-      y: 0.76,
-      facing: 1,
+      x: spot.x,
+      y: spot.y,
+      facing: spot.x < actorX ? 1 : -1,
       mode: "sit",
-      targetX: 0.34,
-      targetY: 0.76,
+      targetX: spot.x,
+      targetY: spot.y,
       modeUntil: 0, // lazily set on first loop tick
     },
     t: 0,
+    ballT: -1,
+    ballDir: dirFor(actorX),
+    ballAx: actorX,
+    ballAy: actorY,
   };
 }
 
-const BALL_WIDTH_PCT = 5.2;
-const CAT_WIDTH_PCT = 9.5;
-const BALL_GROUND_PCT = (30 / 36) * 100;
-const CAT_GROUND_PCT = (64 / 72) * 100;
+/** Current ball frame (or null when hidden / sleeping). `e` is elapsed emote seconds. */
+function activeBall(s: SimState, a: ActorRef): { frame: BallFrame; e: number } | null {
+  if (a.sleeping) return null;
+  const d = a.demo;
+  const useDemo = typeof d === "number" && Number.isFinite(d);
+  const e = useDemo && d !== undefined ? d : s.ballT;
+  if (e < 0) return null;
+  const frame = useDemo
+    ? ballPlayFrame(e, a.x, a.y, dirFor(a.x))
+    : ballPlayFrame(e, s.ballAx, s.ballAy, s.ballDir);
+  return frame.visible ? { frame, e } : null;
+}
 
 export function RoomProps(props: RoomPropsLayerProps): React.ReactElement | null {
-  const { visible, actorX, actorY, sleeping, reducedMotion = false } = props;
+  const { visible, actorX, actorY, sleeping, reducedMotion = false, ballPlayKey, demoBallElapsedSec } = props;
 
-  const [sim, setSim] = React.useState<SimState>(initialSim);
+  const [sim, setSim] = React.useState<SimState>(() => initialSim(actorX, actorY, sleeping));
   const simRef = React.useRef<SimState>(sim);
-  const actorRef = React.useRef({ x: actorX, y: actorY, sleeping });
+  const actorRef = React.useRef<ActorRef>({ x: actorX, y: actorY, sleeping, demo: demoBallElapsedSec });
+  const lastKeyRef = React.useRef<number>(ballPlayKey ?? 0);
 
   React.useEffect(() => {
-    actorRef.current = { x: actorX, y: actorY, sleeping };
-  }, [actorX, actorY, sleeping]);
+    actorRef.current = { x: actorX, y: actorY, sleeping, demo: demoBallElapsedSec };
+    if ((!visible || sleeping) && simRef.current.ballT >= 0) {
+      simRef.current = { ...simRef.current, ballT: -1 };
+    }
+  }, [actorX, actorY, sleeping, visible, demoBallElapsedSec]);
+
+  React.useEffect(() => {
+    const k = ballPlayKey ?? 0;
+    if (k !== 0 && k !== lastKeyRef.current) {
+      const a = actorRef.current;
+      if (visible && !a.sleeping) {
+        simRef.current = { ...simRef.current, ballT: 0, ballDir: dirFor(a.x), ballAx: a.x, ballAy: a.y };
+      }
+    }
+    lastKeyRef.current = k;
+  }, [ballPlayKey, visible]);
 
   React.useEffect(() => {
     if (!visible || reducedMotion) return undefined;
@@ -589,12 +824,20 @@ export function RoomProps(props: RoomPropsLayerProps): React.ReactElement | null
         last = ts;
         const a = actorRef.current;
         const prev = simRef.current;
+        let bt = prev.ballT;
+        if (a.sleeping) bt = -1;
+        else if (bt >= 0) {
+          bt += dt;
+          if (bt >= BALL_PLAY_TOTAL) bt = -1;
+        }
         const catIn: CatState =
           prev.cat.modeUntil <= 0 ? { ...prev.cat, modeUntil: ts + 2500 } : prev.cat;
+        const ab = activeBall({ ...prev, ballT: bt }, a);
         const next: SimState = {
-          ball: stepBallPhysics(prev.ball, a.x, a.y, dt),
-          cat: stepCatBehavior(catIn, a.x, a.y, ts, dt, a.sleeping),
+          ...prev,
+          cat: stepCatBehavior(catIn, a.x, a.y, ts, dt, a.sleeping, ab ? { x: ab.frame.x, y: ab.frame.floorY } : null),
           t: prev.t + dt,
+          ballT: bt,
         };
         simRef.current = next;
         setSim(next);
@@ -623,10 +866,8 @@ export function RoomProps(props: RoomPropsLayerProps): React.ReactElement | null
 
   if (!visible) return null;
 
-  const { ball, cat } = sim;
+  const { cat } = sim;
   const t = reducedMotion ? 0 : sim.t;
-
-  const ballScale = perspectiveScale(ball.y);
   const catScale = perspectiveScale(cat.y);
 
   const rootStyle: React.CSSProperties = {
@@ -639,16 +880,6 @@ export function RoomProps(props: RoomPropsLayerProps): React.ReactElement | null
     overflow: "visible",
   };
 
-  const ballStyle: React.CSSProperties = {
-    position: "absolute",
-    left: `${ball.x * 100}%`,
-    top: `${ball.y * 100}%`,
-    width: `${BALL_WIDTH_PCT * ballScale}%`,
-    transform: `translate(-50%, -${BALL_GROUND_PCT}%)`,
-    zIndex: Math.round(ball.y * 1000),
-    pointerEvents: "none",
-  };
-
   const catStyle: React.CSSProperties = {
     position: "absolute",
     left: `${cat.x * 100}%`,
@@ -659,11 +890,57 @@ export function RoomProps(props: RoomPropsLayerProps): React.ReactElement | null
     pointerEvents: "none",
   };
 
+  const ab = activeBall(sim, { x: actorX, y: actorY, sleeping, demo: demoBallElapsedSec });
+  let ballEl: React.ReactElement | null = null;
+  if (ab) {
+    const { frame: f, e } = ab;
+    const holo =
+      f.phase === "materialize"
+        ? clamp(1 - e / 0.8, 0, 1)
+        : f.phase === "dematerialize"
+          ? clamp((e - 4.6) / 1.4, 0, 1)
+          : 0;
+    const op = f.opacity * (holo > 0 ? 0.8 + 0.2 * Math.sin(e * 45) : 1);
+    const lift = clamp(f.height / HAND_HEIGHT, 0, 1);
+    const shadowW = BALL_WIDTH_PCT * f.scale * 1.15 * (1 - 0.5 * lift);
+    const shadowOp = f.opacity * 0.8 * (1 - 0.8 * lift);
+    const z = Math.round(f.floorY * 1000);
+    const ballStyle: React.CSSProperties = {
+      position: "absolute",
+      left: `${f.x * 100}%`,
+      top: `${(f.floorY - f.height) * 100}%`,
+      width: `${BALL_WIDTH_PCT * f.scale}%`,
+      transform: `translate(-50%, -${BALL_GROUND_PCT}%)`,
+      opacity: clamp(op, 0, 1),
+      zIndex: z + 1,
+      pointerEvents: "none",
+    };
+    const shadowStyle: React.CSSProperties = {
+      position: "absolute",
+      left: `${f.x * 100}%`,
+      top: `${f.floorY * 100}%`,
+      width: `${shadowW}%`,
+      aspectRatio: "4 / 1",
+      transform: "translate(-50%, -50%)",
+      borderRadius: "50%",
+      background: "radial-gradient(ellipse at center, rgba(0,0,0,0.6) 0%, rgba(0,0,0,0.28) 65%, rgba(0,0,0,0) 100%)",
+      opacity: clamp(shadowOp, 0, 1),
+      zIndex: z,
+      pointerEvents: "none",
+    };
+    ballEl = (
+      <>
+        <div data-testid="prop-ball-shadow" style={shadowStyle} />
+        <div data-testid="prop-ball" data-ball-phase={f.phase ?? undefined} style={ballStyle}>
+          <BallSprite spin={wrapAngle(e * 9)} t={e} holo={holo} />
+        </div>
+      </>
+    );
+  }
+
   return (
     <div className="room-props-layer" data-testid="room-props" aria-hidden="true" style={rootStyle}>
-      <div data-testid="prop-ball" style={ballStyle}>
-        <BallSprite spin={ball.spin} t={t} />
-      </div>
+      {ballEl}
       <div data-testid="prop-cat" data-mode={cat.mode} data-facing={cat.facing} style={catStyle}>
         <CatSprite mode={cat.mode} facing={cat.facing} sleeping={sleeping} t={t} />
       </div>

@@ -17,7 +17,7 @@ export interface EmoteSlot {
   /** Optional clip file name (e.g. "flip.webm"). Its stem is also matched against the manifest. */
   clipFile?: string;
   /** Transform-based fallback used when no clip exists. Slots with this are always available. */
-  transformEffect?: "flip" | "hop" | "spin";
+  transformEffect?: "flip" | "hop" | "spin" | "ball";
   /** Relative selection weight (> 0). Non-positive or non-finite weights are never picked. */
   weight: number;
   /** Approximate play duration in ms. */
@@ -42,6 +42,7 @@ export const DEFAULT_EMOTE_SLOTS: readonly EmoteSlot[] = [
   { id: "victory-celebrate", label: "Victory", category: "celebration", weight: 0.8, durationMs: 3000 },
   { id: "fist-pump", label: "Fist Pump", category: "celebration", weight: 0.8, durationMs: 2500 },
   { id: "hero-hover", label: "Hero Hover", category: "idle-fun", weight: 0.8, durationMs: 3000 },
+  { id: "ball-play", label: "Ball play", category: "idle-fun", transformEffect: "hop", weight: 0.25, durationMs: 6000 },
 
   // Drop-in slots: become available when the clip appears in the manifest
   {

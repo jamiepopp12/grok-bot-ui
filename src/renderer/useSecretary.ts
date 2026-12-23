@@ -686,6 +686,12 @@ export function useSecretary(settings: Settings): {
     // debouncer final, as a mic segment would close it (a commit already made is a duplicate; an unknown name reports a miss).
     const probeTimers = new Set<ReturnType<typeof setTimeout>>();
     const endProbeUtterance = (utteranceId: string, text: string) => {
+      if (statusRef.current === "muted" && !selfMuteCommand(text) && localIntent(text).type === "hangup") {
+        // A spoken hang-up must still end the call while muted.
+        bridge.deskLog("probe hangup delivered");
+        void runHangup("spoken");
+        return;
+      }
       if (selfMuteCommand(text) || statusRef.current === "muted") return;
       if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
         // Wake phrase while idle: behave like a mic segment final. Other idle probe phrases stay dropped.

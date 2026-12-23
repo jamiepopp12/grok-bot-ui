@@ -506,7 +506,7 @@ describe("stepCatBehavior", () => {
   });
 
   it("a sitting cat stays put", () => {
-    const cat = startCat({ mode: "sit", modeUntil: 1_000_000 });
+    const cat = startCat({ x: 0.15, mode: "sit", modeUntil: 1_000_000 });
     const next = stepCatBehavior(cat, 0.4, 0.76, 1000, DT, false);
     expect(next.mode).toBe("sit");
     expect(next.x).toBe(cat.x);
@@ -521,8 +521,8 @@ describe("stepCatBehavior", () => {
   });
 
   it("settles to sit when sleeping and already next to the actor", () => {
-    // Actor at 0.5, cat at 0.36 => companion spot is (0.36, 0.77)
-    const cat = startCat({ x: 0.36, y: 0.77, mode: "wander", targetX: 0.8, targetY: 0.7 });
+    // Actor at 0.5, sleeping spot is 0.23 + catHalfWidth (0.0475) + 0.03 left of the actor => x = 0.1925
+    const cat = startCat({ x: 0.1925, y: 0.77, mode: "wander", targetX: 0.8, targetY: 0.7 });
     const next = stepCatBehavior(cat, 0.5, 0.75, 1000, DT, true);
     expect(next.mode).toBe("sit");
     expect(next.x).toBeCloseTo(cat.x, 10);
@@ -543,8 +543,10 @@ describe("stepCatBehavior", () => {
       expect(cat.y).toBeLessThanOrEqual(BALL_Y_MAX + EPS);
     }
     expect(cat.mode).toBe("sit");
-    // Ends up beside Popp Bot (companion offset ~0.14).
-    expect(Math.abs(cat.x - 0.5)).toBeLessThan(0.2);
+    // Ends up beside Popp Bot but clear of the lying figure, on the left.
+    expect(cat.x).toBeLessThan(0.5);
+    expect(Math.abs(cat.x - 0.5)).toBeGreaterThan(0.23);
+    expect(Math.abs(cat.x - 0.5)).toBeLessThan(0.45);
   });
 
   it("clamps the companion spot when the actor is near a wall", () => {
