@@ -11,7 +11,7 @@ export interface TransferJobView {
 export interface DeskView {
   badge: {
     id: "idle" | "sleeping" | "live" | "muted";
-    label: "Idle" | "Sleeping" | "Live" | "Muted";
+    label: string;
   };
   caption: string | null;
   avatarBotId: string;
@@ -22,15 +22,21 @@ export function deriveDeskView(input: {
   status: GrokCallStatus;
   job: TransferJobView | null;
   confirmedBotId: string;
+  avatarName?: string;
   dozing: boolean;
   grokTalking: boolean;
   micTalking: boolean;
   reaction: CallFace | null;
 }): DeskView {
-  const { status, job, dozing, reaction } = input;
+  const { status, job, dozing, reaction, confirmedBotId, avatarName } = input;
+  const otherBot = Boolean(confirmedBotId) && confirmedBotId !== "popp-bot";
 
   let badge: DeskView["badge"];
-  if (status === "idle") {
+  if (otherBot) {
+    badge = status === "muted"
+      ? { id: "muted", label: avatarName ? `Muted · ${avatarName}` : "Muted" }
+      : { id: "live", label: avatarName ? `Live · ${avatarName}` : "Live" };
+  } else if (status === "idle") {
     badge = dozing ? { id: "sleeping", label: "Sleeping" } : { id: "idle", label: "Idle" };
   } else if (status === "live") {
     badge = { id: "live", label: "Live" };

@@ -17,6 +17,8 @@ export interface RoomStageProps {
   badgeId: "idle" | "sleeping" | "live" | "muted";
   clip?: string;
   speakingLevel?: number;
+  talking?: boolean;
+  listening?: boolean;
   children: React.ReactNode;
 }
 
@@ -243,7 +245,7 @@ function clamp01(n: number): number {
 const SWAP_MS = 480;
 
 export function RoomStage(props: RoomStageProps) {
-  const { botId, badgeId, clip, speakingLevel, children } = props;
+  const { botId, badgeId, clip, speakingLevel, talking, listening, children } = props;
   const theme = React.useMemo(() => roomThemeForBot(botId), [botId]);
 
   const [swapping, setSwapping] = React.useState<boolean>(false);
@@ -351,6 +353,8 @@ export function RoomStage(props: RoomStageProps) {
       data-room-theme={theme.id}
       data-clip={clip ?? "idle"}
       data-swapping={swapping ? "true" : "false"}
+      data-talking={talking ? "true" : "false"}
+      data-listening={listening ? "true" : "false"}
       style={rootStyle}
     >
       <svg
@@ -460,7 +464,7 @@ export function RoomStage(props: RoomStageProps) {
 
       <div className="room-contact-shadow" data-sleeping={sleeping ? "true" : "false"} style={shadowStyle} />
 
-      <div className="room-actor" style={actorStyle}>
+      <div className="room-actor" style={{ ...actorStyle, zIndex: undefined }}>
         {children}
       </div>
 

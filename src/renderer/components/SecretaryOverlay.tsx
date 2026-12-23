@@ -27,6 +27,9 @@ import { initialMotion, motionMode, stepMotion, type MotionState } from "../avat
 import { funnyFromLine } from "../../secretary/funny";
 import { SettingsDialog } from "./SettingsDialog";
 import { RoomStage } from "./RoomStage";
+import { LivingActor } from "./LivingActor";
+import { RoomProps } from "./RoomProps";
+import { createEmoteRegistry, nextIdleDelayMs, stepIdleEmoteScheduler } from "../../secretary/emote-registry";
 import "../room-stage.css";
 
 const MAX_VISIBLE_NOTICES = 3;
@@ -117,14 +120,17 @@ export function SecretaryOverlay({
     : resolveClip(library.manifest, bodyKey, library.urls);
   const popbotClip = reaction ? { ...popbotClipRaw, loop: false } : popbotClipRaw;
   const sleepClip = { ...resolveClip(library.manifest, "sleep", library.urls), loop: true };
-  const resting = asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
+  const resting = asleep || demo === "sleep" || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking");
 
   const isMuted = desk.muted || demo === "mute";
   const callStatus: GrokCallStatus = isMuted ? "muted" : desk.state.phase === "calling" ? "live" : "idle";
+  const stageBotKey = demo === "other" ? "homer" : desk.state.botId;
+  const botNameForStage = demo === "other" ? "Homer" : stageBotKey && stageBotKey !== POPP_BOT_ID ? stageBotKey.split(/[-_\s]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") : undefined;
   const view = deriveDeskView({
     status: callStatus,
     job: readJob(desk, desk.state.phase),
-    confirmedBotId: desk.state.botId,
+    confirmedBotId: stageBotKey,
+    avatarName: botNameForStage,
     dozing: resting,
     grokTalking: desk.callTalking,
     micTalking: desk.micLive,
@@ -134,9 +140,9 @@ export function SecretaryOverlay({
   const stageBotId = demo === "other" ? "homer" : view.avatarBotId;
   const showPoppVideo = stageBotId === POPP_BOT_ID;
   const stageKind = showPoppVideo ? "video" : "gif";
-  const shownClip = isMuted ? sleepClip : popbotClip;
+  const shownClip = isMuted || demo === "sleep" ? sleepClip : popbotClip;
   const bodyShown = !(picked && !asleep && !wakeClip && !reaction);
-  const isSleep = isMuted || (bodyShown && bodyKey === "sleep") || (shownClip as { id?: string }).id === "sleep";
+  const isSleep = isMuted || demo === "sleep" || (bodyShown && bodyKey === "sleep") || (shownClip as { id?: string }).id === "sleep";
   const stageClip: string = isSleep ? "sleep" : bodyShown ? String(bodyKey) : String(picked);
 
   const avatar = transferredAvatar(view.avatarBotId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
@@ -147,6 +153,65 @@ export function SecretaryOverlay({
   const saver = false;
   const smoothed = useRef(0);
   const funnyUntil = useRef(0);
+  const [actorPose, setActorPose] = useState({ x: 0.5, y: 0.75 });
+  const [flipActive, setFlipActive] = useState(false);
+  const emoteRegistryRef = useRef(createEmoteRegistry());
+  const nextIdleEmoteAtRef = useRef(Date.now() + nextIdleDelayMs());
+  const lastIdleEmoteRef = useRef<string | null>(null);
+  const activeIdleUntilRef = useRef(0);
+  const flipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idleLiveRef = useRef({
+    callStatus,
+    phase: desk.state.phase,
+    sleeping: resting || demo === "sleep",
+    funEmotes: settings.funEmotes !== false,
+    clips: library.manifest.clips,
+  });
+  idleLiveRef.current = {
+    callStatus,
+    phase: desk.state.phase,
+    sleeping: resting || demo === "sleep",
+    funEmotes: settings.funEmotes !== false,
+    clips: library.manifest.clips,
+  };
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const live = idleLiveRef.current;
+      const now = Date.now();
+      const manifestClipIds = new Set(Object.keys(live.clips ?? {}));
+      const decision = stepIdleEmoteScheduler({
+        now,
+        nextAt: nextIdleEmoteAtRef.current,
+        status: live.callStatus,
+        phase: live.phase,
+        sleeping: live.sleeping,
+        funEmotesEnabled: live.funEmotes,
+        activeEmoteUntil: activeIdleUntilRef.current,
+        manifestClipIds,
+        registry: emoteRegistryRef.current,
+        lastId: lastIdleEmoteRef.current,
+      });
+      if (!decision.play) return;
+      const play = decision.play;
+      nextIdleEmoteAtRef.current = decision.nextAt;
+      lastIdleEmoteRef.current = play.id;
+      activeIdleUntilRef.current = now + play.durationMs;
+      if (play.transformEffect === "flip" && !manifestClipIds.has(play.id)) {
+        setFlipActive(true);
+        if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
+        flipTimerRef.current = setTimeout(() => {
+          setFlipActive(false);
+          flipTimerRef.current = null;
+        }, play.durationMs);
+      } else if (manifestClipIds.has(play.id)) {
+        setReaction({ clips: [play.id], index: 0, fly: false });
+      }
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+      if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
+    };
+  }, []);
   const statusMark = useRef("");
   const statusWas = useRef<GrokCallStatus>(callStatus);
   const stageMark = useRef("");
@@ -623,58 +688,79 @@ export function SecretaryOverlay({
           badgeId={view.badge.id}
           clip={stageClip}
           speakingLevel={desk.micLive ? desk.levelRef.current : 0}
+          talking={desk.callTalking}
+          listening={desk.micLive && !isMuted}
         >
+          <RoomProps visible={stageBotId === POPP_BOT_ID} actorX={actorPose.x} actorY={actorPose.y} sleeping={isSleep} />
           {showPoppVideo ? (
-            <div
-              className={`popbot-native-emote${isSleep ? " is-sleep" : ""}`}
-              data-frame="none"
-              data-testid="avatar-popp"
-              data-pose={isSleep ? "sleep" : "stand"}
-              data-clip={isSleep ? "sleep" : stageClip}
-              data-media="video"
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                menuOpenedAt.current = Date.now();
-                setMenuOpen(false);
-                const width = 300;
-                const height = 360;
-                const x = Math.max(12, Math.min(event.clientX, window.innerWidth - width - 12));
-                const maxY = Math.min(window.innerHeight - height - 12, window.innerHeight - height - 150);
-                const y = Math.max(64, Math.min(event.clientY, maxY));
-                setContextAt({ x, y });
-              }}
+            <LivingActor
+              active={stageBotId === POPP_BOT_ID}
+              sleeping={isSleep}
+              talking={desk.callTalking}
+              listening={desk.micLive && !isMuted}
+              speechLevel={desk.micLive ? desk.levelRef.current : 0}
+              clipKey={stageClip}
+              flipActive={flipActive}
+              onPoseChange={setActorPose}
             >
-              <EmotePlayer
-                clip={shownClip}
-                label={APP_VISIBLE_NAME}
-                volume={settings.voiceVolume}
-                onEnded={() => {
-                  setReaction((current) => {
-                    if (!current) return null;
-                    if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
-                    return null;
-                  });
-                  setPicked(null);
+              <div
+                className={`popbot-native-emote${isSleep ? " is-sleep" : ""}`}
+                data-frame="none"
+                data-testid="avatar-popp"
+                data-pose={isSleep ? "sleep" : "stand"}
+                data-clip={isSleep ? "sleep" : stageClip}
+                data-media="video"
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  menuOpenedAt.current = Date.now();
+                  setMenuOpen(false);
+                  const width = 300;
+                  const height = 360;
+                  const x = Math.max(12, Math.min(event.clientX, window.innerWidth - width - 12));
+                  const maxY = Math.min(window.innerHeight - height - 12, window.innerHeight - height - 150);
+                  const y = Math.max(64, Math.min(event.clientY, maxY));
+                  setContextAt({ x, y });
                 }}
-              />
-            </div>
+              >
+                <EmotePlayer
+                  clip={shownClip}
+                  label={APP_VISIBLE_NAME}
+                  volume={settings.voiceVolume}
+                  onEnded={() => {
+                    setReaction((current) => {
+                      if (!current) return null;
+                      if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };
+                      return null;
+                    });
+                    setPicked(null);
+                  }}
+                />
+              </div>
+            </LivingActor>
           ) : (
             <div className="popbot-gif-stage" data-frame="none" data-testid="avatar-other" data-bot={stageBotId}>
-              <img
-                key={stageBotId}
-                className={`secretary-portrait${popping ? " is-pop" : ""}`}
-                src={demo === "other" ? PORTRAITS.homer : portrait}
-                alt={name}
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  bridge.deskLog(`avatar load failed ${stageBotId} ${img.src}`);
-                  if (img.dataset.fallback === "1") return;
-                  img.dataset.fallback = "1";
-                  const assetSrc = `/assets/characters/${stageBotId}/avatar.jpg`;
-                  img.src = img.src.endsWith(assetSrc) ? PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent) : assetSrc;
-                }}
-              />
+              <div className="holo-screen" data-testid="holo-screen">
+                <div className="holo-screen-frame">
+                  <img
+                    key={stageBotId}
+                    className={`secretary-portrait${popping ? " is-pop" : ""}`}
+                    src={demo === "other" ? PORTRAITS.homer : portrait}
+                    alt={name}
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      bridge.deskLog(`avatar load failed ${stageBotId} ${img.src}`);
+                      if (img.dataset.fallback === "1") return;
+                      img.dataset.fallback = "1";
+                      const assetSrc = `/assets/characters/${stageBotId}/avatar.jpg`;
+                      img.src = img.src.endsWith(assetSrc) ? PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent) : assetSrc;
+                    }}
+                  />
+                  <div className="holo-scanline" aria-hidden="true" />
+                </div>
+                <div className="holo-reflection" aria-hidden="true" />
+                <div className="holo-shadow" aria-hidden="true" />
+              </div>
             </div>
           )}
         </RoomStage>

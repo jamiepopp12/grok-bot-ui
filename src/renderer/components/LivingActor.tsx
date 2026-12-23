@@ -1,0 +1,424 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import type { CSSProperties, ReactNode } from "react";
+
+export interface ActorPose {
+  x: number; // normalized room X, [0.34, 0.66], center 0.5
+  y: number; // normalized floor depth, [0.68, 0.80], center 0.75
+  scale: number; // perspective scale derived from y, ~0.92..1.05
+  tiltDeg: number; // slight turn/tilt toward movement direction
+}
+
+export interface LivingActorProps {
+  active: boolean;
+  sleeping: boolean;
+  talking: boolean;
+  listening: boolean;
+  speechLevel: number;
+  clipKey: string;
+  flipActive?: boolean;
+  onPoseChange?: (pose: { x: number; y: number }) => void;
+  children: ReactNode;
+}
+
+// ---- Tunables -------------------------------------------------------------
+const CENTER_X = 0.5;
+const CENTER_Y = 0.75;
+const X_MIN = 0.34;
+const X_MAX = 0.66;
+const Y_MIN = 0.68;
+const Y_MAX = 0.8;
+const WANDER_RANGE_X = 0.14; // +/- of center
+const WANDER_RANGE_Y = 0.035; // subtle depth shift
+const MIN_STEP_X = 0.06; // avoid tiny, pointless drifts
+const MAX_TILT_DEG = 4;
+const SCALE_NEAR_FAR_MIN = 0.94; // scale at y = Y_MIN (farther)
+const SCALE_NEAR_FAR_MAX = 1.04; // scale at y = Y_MAX (closer)
+const WANDER_MIN_MS = 9000;
+const WANDER_MAX_MS = 18000;
+const MOVE_MS = 1600; // keep in sync with CSS --actor-move-ms
+const CLIP_FADE_MS = 280;
+
+const clamp = (v: number, lo: number, hi: number): number =>
+  Math.min(hi, Math.max(lo, v));
+
+const round4 = (v: number): number => Math.round(v * 10000) / 10000;
+
+/** Perspective scale for a floor depth y (farther/higher = smaller). */
+function scaleForDepth(y: number): number {
+  const t = (clamp(y, Y_MIN, Y_MAX) - Y_MIN) / (Y_MAX - Y_MIN);
+  return round4(
+    SCALE_NEAR_FAR_MIN + t * (SCALE_NEAR_FAR_MAX - SCALE_NEAR_FAR_MIN),
+  );
+}
+
+const CENTER_POSE: ActorPose = {
+  x: CENTER_X,
+  y: CENTER_Y,
+  scale: scaleForDepth(CENTER_Y),
+  tiltDeg: 0,
+};
+
+/**
+ * Pure helper: choose a new floor spot near the room center, with perspective
+ * scaling and a slight tilt toward the movement direction.
+ */
+export function pickWanderTarget(
+  current: ActorPose,
+  rng: () => number = Math.random,
+): ActorPose {
+  const lo = Math.max(X_MIN, CENTER_X - WANDER_RANGE_X);
+  const hi = Math.min(X_MAX, CENTER_X + WANDER_RANGE_X);
+
+  let x = CENTER_X + (rng() * 2 - 1) * WANDER_RANGE_X;
+  if (Math.abs(x - current.x) < MIN_STEP_X) {
+    // Push to the far side of the current position so it is a visible move.
+    const push = MIN_STEP_X + rng() * 0.06;
+    x = current.x >= CENTER_X ? current.x - push : current.x + push;
+  }
+  x = round4(clamp(x, lo, hi));
+
+  const y = round4(
+    clamp(CENTER_Y + (rng() * 2 - 1) * WANDER_RANGE_Y, Y_MIN, Y_MAX),
+  );
+
+  const dx = x - current.x;
+  const tiltDeg = round4(clamp(dx * 28, -MAX_TILT_DEG, MAX_TILT_DEG));
+
+  return { x, y, scale: scaleForDepth(y), tiltDeg };
+}
+
+// ---- Reduced motion hook --------------------------------------------------
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState<boolean>(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return undefined;
+    }
+    const mql = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = (e: MediaQueryListEvent): void => setReduced(e.matches);
+    setReduced(mql.matches);
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", onChange);
+      return () => mql.removeEventListener("change", onChange);
+    }
+    mql.addListener(onChange);
+    return () => mql.removeListener(onChange);
+  }, []);
+
+  return reduced;
+}
+
+// ---- Styles (injected once per instance; identical content is harmless) ---
+const LIVING_ACTOR_CSS = `
+.living-actor {
+  --actor-x: 0.5;
+  --actor-y: 0.75;
+  --actor-scale: 1;
+  --actor-tilt: 0deg;
+  --speech-glow: 0;
+  --actor-move-ms: ${MOVE_MS}ms;
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.living-actor-mover {
+  position: absolute;
+  inset: 0;
+  transform:
+    translate(
+      calc((var(--actor-x) - 0.5) * 100%),
+      calc((var(--actor-y) - 0.75) * 100%)
+    )
+    scale(var(--actor-scale))
+    rotate(var(--actor-tilt));
+  transform-origin: 50% 90%;
+  transition: transform var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1);
+  will-change: transform;
+}
+
+.living-actor-flip {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(1);
+  transform-origin: 50% 50%;
+  transition: transform 260ms ease-in-out;
+}
+.living-actor[data-flip="true"] .living-actor-flip {
+  transform: scaleX(-1);
+}
+
+.living-actor-body {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 95%;
+  animation: livingBreathe 4.2s ease-in-out infinite;
+  filter:
+    drop-shadow(0 0 calc(var(--speech-glow) * 18px)
+      rgba(90, 225, 255, calc(var(--speech-glow) * 0.85)));
+  transition: filter 120ms linear;
+}
+.living-actor[data-living-state="listen"] .living-actor-body {
+  animation: livingBreatheListen 3.8s ease-in-out infinite;
+}
+.living-actor[data-living-state="talk"] .living-actor-body {
+  animation: livingBreatheTalk 2.6s ease-in-out infinite;
+}
+.living-actor[data-living-state="sleep"] .living-actor-body {
+  animation: livingSettle 6.5s ease-in-out infinite;
+}
+
+.living-clip {
+  position: absolute;
+  inset: 0;
+}
+.living-clip.living-clip-fade[data-fade-phase="a"] {
+  animation: livingClipFadeA ${CLIP_FADE_MS}ms ease-out both;
+}
+.living-clip.living-clip-fade[data-fade-phase="b"] {
+  animation: livingClipFadeB ${CLIP_FADE_MS}ms ease-out both;
+}
+
+.living-shadow,
+.living-reflection {
+  position: absolute;
+  left: calc(var(--actor-x) * 100%);
+  top: calc(var(--actor-y) * 100%);
+  pointer-events: none;
+  border-radius: 50%;
+  transition:
+    left var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1),
+    top var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1),
+    transform var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1),
+    opacity 400ms ease;
+}
+.living-shadow {
+  width: 24%;
+  height: 4.5%;
+  transform: translate(-50%, -50%) scale(var(--actor-scale));
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.28) 45%,
+    rgba(0, 0, 0, 0) 75%
+  );
+  filter: blur(3px);
+}
+.living-reflection {
+  width: 20%;
+  height: 7%;
+  transform: translate(-50%, -20%) scale(var(--actor-scale));
+  background: radial-gradient(
+    ellipse at center,
+    rgba(120, 220, 255, calc(0.10 + var(--speech-glow) * 0.18)) 0%,
+    rgba(120, 220, 255, 0) 70%
+  );
+  filter: blur(6px);
+  opacity: 0.8;
+}
+.living-actor[data-living-state="sleep"] .living-reflection {
+  opacity: 0.4;
+}
+
+@keyframes livingBreathe {
+  0%, 100% { transform: translateY(0) scale(1, 1) rotate(-0.25deg); }
+  50% { transform: translateY(-1.2%) scale(1.004, 1.012) rotate(0.25deg); }
+}
+@keyframes livingBreatheListen {
+  0%, 100% { transform: translateY(0) scale(1, 1) rotate(0.4deg); }
+  50% { transform: translateY(-1%) scale(1.003, 1.01) rotate(0deg); }
+}
+@keyframes livingBreatheTalk {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  50% { transform: translateY(-0.8%) scale(1.003, 1.008); }
+}
+@keyframes livingSettle {
+  0%, 100% { transform: translateY(0.6%) scale(1, 0.992); }
+  50% { transform: translateY(0.3%) scale(1.002, 0.996); }
+}
+@keyframes livingClipFadeA {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes livingClipFadeB {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .living-actor-mover,
+  .living-actor-flip,
+  .living-shadow,
+  .living-reflection {
+    transition: none !important;
+  }
+  .living-actor-body {
+    animation: none !important;
+  }
+  .living-clip.living-clip-fade {
+    animation-duration: 1ms !important;
+  }
+}
+.living-actor[data-reduced-motion="true"] .living-actor-mover,
+.living-actor[data-reduced-motion="true"] .living-actor-flip,
+.living-actor[data-reduced-motion="true"] .living-shadow,
+.living-actor[data-reduced-motion="true"] .living-reflection {
+  transition: none !important;
+}
+.living-actor[data-reduced-motion="true"] .living-actor-body {
+  animation: none !important;
+}
+`;
+
+// ---- Component ------------------------------------------------------------
+export function LivingActor(props: LivingActorProps) {
+  const {
+    active,
+    sleeping,
+    talking,
+    listening,
+    speechLevel,
+    clipKey,
+    flipActive,
+    onPoseChange,
+    children,
+  } = props;
+
+  const reducedMotion = usePrefersReducedMotion();
+
+  const [pose, setPose] = useState<ActorPose>(CENTER_POSE);
+  const poseRef = useRef<ActorPose>(CENTER_POSE);
+
+  const onPoseChangeRef = useRef<LivingActorProps["onPoseChange"]>(onPoseChange);
+  useEffect(() => {
+    onPoseChangeRef.current = onPoseChange;
+  }, [onPoseChange]);
+
+  const commit = useCallback((next: ActorPose): void => {
+    poseRef.current = next;
+    setPose(next);
+    const cb = onPoseChangeRef.current;
+    if (cb) cb({ x: next.x, y: next.y });
+  }, []);
+
+  // Announce the initial position once so followers (robot cat) know it.
+  useEffect(() => {
+    const cb = onPoseChangeRef.current;
+    if (cb) cb({ x: CENTER_POSE.x, y: CENTER_POSE.y });
+  }, []);
+
+  // Return smoothly to center when talking, sleeping, or reduced motion.
+  useEffect(() => {
+    if (!(talking || sleeping || reducedMotion)) return;
+    const p = poseRef.current;
+    if (
+      p.x !== CENTER_POSE.x ||
+      p.y !== CENTER_POSE.y ||
+      p.tiltDeg !== 0
+    ) {
+      commit(CENTER_POSE);
+    }
+  }, [talking, sleeping, reducedMotion, commit]);
+
+  // Occasional tasteful wandering.
+  const canWander = active && !sleeping && !talking && !reducedMotion;
+  useEffect(() => {
+    if (!canWander) return undefined;
+
+    let wanderTimer: ReturnType<typeof setTimeout> | undefined;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+
+    const schedule = (): void => {
+      const delay =
+        WANDER_MIN_MS + Math.random() * (WANDER_MAX_MS - WANDER_MIN_MS);
+      wanderTimer = setTimeout(() => {
+        if (cancelled) return;
+        const target = pickWanderTarget(poseRef.current);
+        commit(target);
+        // After arriving, relax the tilt back to upright (position unchanged).
+        settleTimer = setTimeout(() => {
+          if (cancelled) return;
+          const p = poseRef.current;
+          if (p.tiltDeg !== 0) {
+            commit({ ...p, tiltDeg: 0 });
+          }
+        }, MOVE_MS);
+        schedule();
+      }, delay);
+    };
+
+    schedule();
+
+    return () => {
+      cancelled = true;
+      if (wanderTimer !== undefined) clearTimeout(wanderTimer);
+      if (settleTimer !== undefined) clearTimeout(settleTimer);
+    };
+  }, [canWander, commit]);
+
+  // Crossfade whenever the clip changes (skip the very first render).
+  const [fadeToken, setFadeToken] = useState<number>(0);
+  const [fading, setFading] = useState<boolean>(false);
+  const prevClipKeyRef = useRef<string>(clipKey);
+  useEffect(() => {
+    if (prevClipKeyRef.current === clipKey) return undefined;
+    prevClipKeyRef.current = clipKey;
+    setFadeToken((n) => n + 1);
+    setFading(true);
+    const t = setTimeout(() => setFading(false), CLIP_FADE_MS);
+    return () => clearTimeout(t);
+  }, [clipKey]);
+
+  const state = sleeping ? "sleep" : talking ? "talk" : listening ? "listen" : "idle";
+
+  const level = Number.isFinite(speechLevel) ? clamp(speechLevel, 0, 1) : 0;
+  const glow = sleeping ? 0 : level;
+
+  const style = {
+    "--actor-x": pose.x,
+    "--actor-y": pose.y,
+    "--actor-scale": pose.scale,
+    "--actor-tilt": `${pose.tiltDeg}deg`,
+    "--speech-glow": glow,
+  } as CSSProperties;
+
+  return (
+    <div
+      className="living-actor"
+      data-living-state={state}
+      data-flip={flipActive ? "true" : "false"}
+      data-reduced-motion={reducedMotion ? "true" : "false"}
+      style={style}
+    >
+      <style>{LIVING_ACTOR_CSS}</style>
+      <div className="living-reflection" aria-hidden="true" />
+      <div className="living-shadow" aria-hidden="true" />
+      <div className="living-actor-mover">
+        <div className="living-actor-flip">
+          <div className="living-actor-body">
+            <div
+              className={fading ? "living-clip living-clip-fade" : "living-clip"}
+              data-fade-phase={fadeToken % 2 === 0 ? "a" : "b"}
+            >
+              {children}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default LivingActor;

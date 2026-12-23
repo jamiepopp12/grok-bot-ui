@@ -6,6 +6,11 @@ import { BOTS } from "../bots/map";
 import { classifyIntent, intentLog, localIntent } from "../secretary/intent";
 import { muteSessionLevel } from "../core/window-chrome";
 import { createMuteLogGate, nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
+/** Maps settings onto WakeTune. Only fields WakeTune defines are passed (threshold); wakeSensitivity has no WakeTune field. */
+function wakeTuneFrom(settings: { wakeThreshold?: number | null }): { threshold?: number } {
+  return typeof settings.wakeThreshold === "number" ? { threshold: settings.wakeThreshold } : {};
+}
+
 import {
   deriveCallStatus,
   snapshotFromControls,
@@ -525,7 +530,7 @@ export function useSecretary(settings: Settings): {
     if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
       // Idle partial: wake right away only on a near-certain match. Otherwise wait for the final.
       if (!jobRef.current) {
-        const addr = poppAddress(text);
+        const addr = poppAddress(text, wakeTuneFrom(settingsRef.current));
         if (addr.matched && addr.score >= WAKE_PARTIAL_SCORE) {
           bridge.deskLog("wake phrase heard (partial)");
           void startJob("wake", "popp-bot");
@@ -551,7 +556,7 @@ export function useSecretary(settings: Settings): {
     muteGateRef.current.shouldLog(now, false);
 
     if (current === "idle") {
-      const addr = poppAddress(text);
+      const addr = poppAddress(text, wakeTuneFrom(settingsRef.current));
       if (!jobRef.current && addr.matched) {
         bridge.deskLog("wake phrase heard");
         void startJob("wake", "popp-bot");
@@ -684,7 +689,7 @@ export function useSecretary(settings: Settings): {
       if (selfMuteCommand(text) || statusRef.current === "muted") return;
       if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
         // Wake phrase while idle: behave like a mic segment final. Other idle probe phrases stay dropped.
-        if (!jobRef.current && poppAddress(text).matched) void handleFinalText(utteranceId, text);
+        if (!jobRef.current && poppAddress(text, wakeTuneFrom(settingsRef.current)).matched) void handleFinalText(utteranceId, text);
         return;
       }
       const result = debouncerRef.current?.onFinal(utteranceId, text, Date.now()) ?? "none";
