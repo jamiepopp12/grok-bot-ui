@@ -762,6 +762,8 @@ export function useSecretary(settings: Settings): {
     let polling = false;
     const pollTimer = setInterval(() => {
       if (polling || stopped) return;
+      // Don't queue a background snapshot on the single-threaded UIA host while a runner job is in flight.
+      if (pendingRef.current > 0) return;
       polling = true;
       void refresh()
         .then(() => {

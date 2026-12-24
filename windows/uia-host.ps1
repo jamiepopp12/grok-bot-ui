@@ -753,8 +753,88 @@ function Test-GrokProcessName([string]$name) {
   return ($name -eq "Grok Bot" -or $name -eq "Grok" -or $name -like "Grok Bot*")
 }
 
+$script:WinCheckOk = $false
+$script:GrokWinElements = @()
+$script:GrokWinHwnds = @()
+$script:GrokWinPids = @()
+$script:NameCacheReq = $null
+try {
+  if (-not ("GrokNative.GrokWinCheck" -as [type])) {
+    Add-Type -Namespace GrokNative -Name GrokWinCheck -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+public static int PidOf(IntPtr h) { uint p = 0; GetWindowThreadProcessId(h, out p); return (int)p; }
+'@
+  }
+  $script:WinCheckOk = [bool]("GrokNative.GrokWinCheck" -as [type])
+} catch { $script:WinCheckOk = $false }
+
+# Returns the cached Grok window elements when the cached pids are still Grok processes and a fresh HwndsFor returns exactly the cached hwnds; else $null.
+function Get-CachedGrokWindows {
+  if (-not $script:WinCheckOk) { return $null }
+  $els = @($script:GrokWinElements)
+  $hw = @($script:GrokWinHwnds)
+  $pp = @($script:GrokWinPids)
+  if ($els.Count -eq 0 -or $hw.Count -ne $els.Count -or $pp.Count -ne $els.Count) { return $null }
+  try {
+    $uniq = [int[]]@($pp | ForEach-Object { [int]$_ } | Sort-Object -Unique)
+    foreach ($p in $uniq) {
+      $proc = [System.Diagnostics.Process]::GetProcessById($p)
+      if (-not (Test-GrokProcessName ([string]$proc.ProcessName))) { return $null }
+    }
+    $now = @([GrokWindows]::HwndsFor($uniq))
+    if ($now.Count -ne $hw.Count) { return $null }
+    $want = New-Object 'System.Collections.Generic.HashSet[int64]'
+    foreach ($h in $hw) { [void]$want.Add([int64]$h) }
+    $seen = New-Object 'System.Collections.Generic.HashSet[int64]'
+    foreach ($h in $now) {
+      $k = [int64]$h
+      if (-not $want.Contains($k)) { return $null }
+      [void]$seen.Add($k)
+    }
+    if ($seen.Count -ne $want.Count) { return $null }
+  } catch { return $null }
+  return ,$els
+}
+
+function Get-NameCacheRequest {
+  if (-not $script:NameCacheReq) {
+    try {
+      $r = New-Object System.Windows.Automation.CacheRequest
+      $r.Add([System.Windows.Automation.AutomationElement]::NameProperty)
+      $script:NameCacheReq = $r
+    } catch { return $null }
+  }
+  return $script:NameCacheReq
+}
+
+# One cached UIA round trip for the window tree (ControlType + Name). Falls back to Get-WindowElements on any error.
+function Get-SnapshotElements($window) {
+  try {
+    $selfReq = New-Object System.Windows.Automation.CacheRequest
+    $selfReq.TreeScope = [System.Windows.Automation.TreeScope]::Element
+    $selfReq.Add([System.Windows.Automation.AutomationElement]::ControlTypeProperty)
+    $selfReq.Add([System.Windows.Automation.AutomationElement]::NameProperty)
+    $self = $window.GetUpdatedCache($selfReq)
+    $request = New-Object System.Windows.Automation.CacheRequest
+    $request.TreeScope = [System.Windows.Automation.TreeScope]::Element -bor [System.Windows.Automation.TreeScope]::Descendants
+    $request.Add([System.Windows.Automation.AutomationElement]::ControlTypeProperty)
+    $request.Add([System.Windows.Automation.AutomationElement]::NameProperty)
+    $push = $request.Activate()
+    try {
+      $all = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    } finally { $push.Dispose() }
+    return @{ cached = $true; elements = @(@($self) + @($all)) }
+  } catch {
+    return @{ cached = $false; elements = @(Get-WindowElements $window) }
+  }
+}
+
 function Get-GrokWindows {
   $script:WindowMiss = ""
+  $cached = Get-CachedGrokWindows
+  if ($null -ne $cached) { return $cached }
+  $script:GrokWinElements = @()
   $ids = New-Object System.Collections.Generic.List[int]
   $other = @()
   foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
@@ -780,16 +860,19 @@ function Get-GrokWindows {
     } catch {}
   }
   $found = @()
+  $foundHwnds = @()
   foreach ($hwnd in $hwnds) {
     $key = ([int64]$hwnd).ToString()
     if ($fromTree.ContainsKey($key)) {
       $found += $fromTree[$key]
+      $foundHwnds += $hwnd
       continue
     }
     try {
       $element = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$hwnd)
       if ($element) {
         $found += $element
+        $foundHwnds += $hwnd
         $script:WindowMiss = "fromhandle-fallback"
       }
     } catch {
@@ -798,6 +881,22 @@ function Get-GrokWindows {
   }
   if ($found.Count -eq 0 -and -not $script:WindowMiss) { $script:WindowMiss = "fromhandle-empty pids=$($ids -join ',')" }
   if ($found.Count -gt 0 -and $script:WindowMiss -eq "fromhandle-fallback") { $script:WindowMiss = "" }
+  if ($script:WinCheckOk -and $found.Count -gt 0 -and $found.Count -eq $hwnds.Count) {
+    try {
+      $foundPids = @()
+      $pidsOk = $true
+      foreach ($h in $foundHwnds) {
+        $p = [GrokNative.GrokWinCheck]::PidOf([IntPtr]([int64]$h))
+        if (-not $ids.Contains($p)) { $pidsOk = $false; break }
+        $foundPids += $p
+      }
+      if ($pidsOk) {
+        $script:GrokWinElements = @($found)
+        $script:GrokWinHwnds = @($foundHwnds | ForEach-Object { [int64]$_ })
+        $script:GrokWinPids = @($foundPids)
+      }
+    } catch { $script:GrokWinElements = @() }
+  }
   return $found
 }
 
@@ -863,13 +962,18 @@ function Test-ReturnName([string]$name) {
 # Fails closed: a broken tree walk or an absurdly deep chain counts as "inside the transcript".
 function Test-InTranscript($element) {
   $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $req = Get-NameCacheRequest
   $cursor = $element
   $guard = 0
   while ($cursor -and $guard -lt 128) {
-    try { $cursor = $walker.GetParent($cursor) } catch { return $true }
+    try {
+      if ($req) { $cursor = $walker.GetParent($cursor, $req) } else { $cursor = $walker.GetParent($cursor) }
+    } catch {
+      try { $cursor = $walker.GetParent($cursor) } catch { return $true }
+    }
     if (-not $cursor) { return $false }
     $name = ""
-    try { $name = [string]$cursor.Current.Name } catch { $name = "" }
+    try { if ($req) { $name = [string]$cursor.Cached.Name } else { $name = [string]$cursor.Current.Name } } catch { try { $name = [string]$cursor.Current.Name } catch { $name = "" } }
     if ($name -and $name.Trim().Equals("Conversation transcript", [StringComparison]::OrdinalIgnoreCase)) { return $true }
     $guard++
   }
@@ -1016,15 +1120,17 @@ function Get-Snapshot($id) {
       if ($title -and $titles -notcontains $title) { $titles += $title }
     } catch {}
     if (-not $connecting) { $connecting = Test-Connecting $window }
-    foreach ($element in @(Get-WindowElements $window)) {
+    $snap = Get-SnapshotElements $window
+    $useCache = [bool]$snap.cached
+    foreach ($element in @($snap.elements)) {
       $type = ""
-      try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { continue }
+      try { if ($useCache) { $type = [string]$element.Cached.ControlType.ProgrammaticName } else { $type = [string]$element.Current.ControlType.ProgrammaticName } } catch { continue }
       if ($type -match "Button|ListItem|Custom|Group|Hyperlink") { $treeReady = $true }
       $button = $type -eq "ControlType.Button"
       $link = $type -eq "ControlType.Hyperlink"
       if (-not $button -and -not $link) { continue }
       $text = ""
-      try { $text = [string]$element.Current.Name } catch { continue }
+      try { if ($useCache) { $text = [string]$element.Cached.Name } else { $text = [string]$element.Current.Name } } catch { continue }
       if (-not $text) { continue }
       $isReturn = Test-ReturnName $text
       if ($link -and -not $isReturn) { continue }
@@ -1074,12 +1180,14 @@ function Get-Snapshot($id) {
 # Hyperlink is allowed only together with a return-to-call name match.
 function Find-ReturnLive {
   foreach ($window in @(Get-GrokWindows)) {
-    foreach ($element in @(Get-WindowElements $window)) {
+    $snap = Get-SnapshotElements $window
+    $useCache = [bool]$snap.cached
+    foreach ($element in @($snap.elements)) {
       $type = ""
-      try { $type = [string]$element.Current.ControlType.ProgrammaticName } catch { continue }
+      try { if ($useCache) { $type = [string]$element.Cached.ControlType.ProgrammaticName } else { $type = [string]$element.Current.ControlType.ProgrammaticName } } catch { continue }
       if ($type -ne "ControlType.Button" -and $type -ne "ControlType.Hyperlink") { continue }
       $text = ""
-      try { $text = [string]$element.Current.Name } catch { continue }
+      try { if ($useCache) { $text = [string]$element.Cached.Name } else { $text = [string]$element.Current.Name } } catch { continue }
       if (-not $text) { continue }
       if (-not (Test-ReturnName $text)) { continue }
       if (Test-InTranscript $element) { continue }
