@@ -40,7 +40,7 @@ describe("fix24: ingest() resets the silence clock on idle", () => {
     const body = src.slice(start, end);
 
     expect(body).toMatch(
-      /if\s*\(\s*next\s*===\s*"idle"\s*\)\s*silenceRef\.current\s*=\s*initialSilenceState\(\)/,
+      /if\s*\(\s*next\s*===\s*"idle"\s*\)\s*\{?\s*silenceRef\.current\s*=\s*initialSilenceState\(\)/,
     );
   });
 

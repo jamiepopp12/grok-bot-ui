@@ -26,6 +26,7 @@ import { guardPort } from "../secretary/transfer-guard";
 import { createUtteranceDebouncer, type UtteranceCommit, type UtteranceDebouncer } from "../secretary/utterance";
 import { sidebarQueries } from "../secretary/sidebar";
 import { initialAvatarBinding, liveBotFromLabels, nextAvatarBinding, type AvatarBinding, type AvatarEvent } from "../secretary/avatar";
+import { createLiveBotTracker, transferCurrentBot } from "../secretary/live-bot";
 import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../secretary/notices";
 import { deriveDeskView, type DeskView, type TransferJobView as DeskJob } from "../secretary/presence";
 import { initialSilenceState, stepSilenceBookkeeping, type SilenceBookkeepingState } from "../secretary/machine";
@@ -220,6 +221,7 @@ export function useSecretary(settings: Settings): {
   const prevPhaseRef = useRef<SecretaryViewState["phase"]>("idle");
   const lastJobTargetRef = useRef<string | null>(null);
   const verifiedJobBotRef = useRef<string | null>(null);
+  const liveBotRef = useRef(createLiveBotTracker());
   const lastFailedStartRef = useRef<{ botId: string; kind: "wake" | "transfer"; at: number } | null>(null);
   const latestSnapRef = useRef<GrokUiState | null>(null);
   const muteRunningRef = useRef(false);
@@ -312,7 +314,11 @@ export function useSecretary(settings: Settings): {
     const now = Date.now();
     const next = deriveCallStatus(snap);
     // Idle seen via runner snapshots (poll is skipped during jobs) must clear the quiet clock.
-    if (next === "idle") silenceRef.current = initialSilenceState();
+    if (next === "idle") {
+      silenceRef.current = initialSilenceState();
+      // No Hang up, no call: the bot that was on it is gone. A new call must be observed or verified again.
+      liveBotRef.current.ended();
+    }
     const prev = statusRef.current;
     latestSnapRef.current = snap;
 
@@ -362,12 +368,15 @@ export function useSecretary(settings: Settings): {
       } else if (!jobRef.current) {
         // Window titles only: sidebar candidates/signals contain other bots' names.
         const observed = liveBotFromLabels(poll.titles ?? [], []);
+        // Only a window title proves which bot is live. The guess below is for the avatar display only.
+        if (observed) liveBotRef.current.observed(observed);
         const target = observed ?? verifiedJobBotRef.current ?? lastJobTargetRef.current;
         if (target && target !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: target });
       }
     } else if (next !== "idle" && !jobRef.current) {
       // Window titles only: never let noisy sidebar labels overwrite a transferred bot.
       const observed = liveBotFromLabels(poll.titles ?? [], []);
+      if (observed) liveBotRef.current.observed(observed);
       if (observed && observed !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: observed });
     }
 
@@ -466,7 +475,10 @@ export function useSecretary(settings: Settings): {
     lastFailedStartRef.current = null;
     setJob({ kind, targetBotId: bot.id, targetName: bot.name, step: "queued" });
     if (kind === "wake") setResting(false);
-    const currentBotId = statusRef.current === "idle" ? null : avatarRef.current.confirmedBotId;
+    // Noop / immediate Hang up decisions use the bot actually on the live call (verified or window-observed),
+    // never the optimistic job-start avatar or a failed job's target. A live call of unknown bot is never a noop.
+    const currentBotId = transferCurrentBot(statusRef.current === "idle", liveBotRef.current.get());
+    bridge.deskLog(`transfer decision ${kind} target=${bot.id} current=${currentBotId ?? "none"} avatar=${avatarRef.current.confirmedBotId}`);
     cancelHeldNotice();
     setAvatar({ type: "job-verified", botId: bot.id });
     bridge.deskLog(`avatar target ${bot.id} (job start)`);
@@ -504,6 +516,7 @@ export function useSecretary(settings: Settings): {
 
     if (outcome.ok) {
       verifiedJobBotRef.current = outcome.botId;
+      liveBotRef.current.verified(outcome.botId);
       if (jobSeqRef.current === id) {
         stickyBotRef.current = { botId: outcome.botId, until: Number.POSITIVE_INFINITY };
         jobEndedAtRef.current = Date.now();
@@ -554,6 +567,7 @@ export function useSecretary(settings: Settings): {
     pendingRef.current -= 1;
     if (jobSeqRef.current === id) setJob(null);
     if (result.ok) {
+      liveBotRef.current.ended();
       setResting(true);
     } else if (result.reason !== "cancelled" && result.reason !== "superseded") {
       bridge.deskLog(`hangup error ${result.reason ?? "failed"}`);
@@ -711,7 +725,8 @@ export function useSecretary(settings: Settings): {
       void startJob("wake", r.botId);
       return true;
     }
-    if (r.botId === avatarRef.current.confirmedBotId) {
+    // "Already on call" only when that bot is genuinely on the live call, not the sticky/optimistic avatar.
+    if (liveBotRef.current.get() === r.botId) {
       bridge.deskLog(`short name ${r.botId} already on call`);
       return true;
     }
