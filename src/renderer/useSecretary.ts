@@ -245,6 +245,8 @@ export function useSecretary(settings: Settings): {
   const ingest = (snap: GrokUiState, poll: PollResult) => {
     const now = Date.now();
     const next = deriveCallStatus(snap);
+    // Idle seen via runner snapshots (poll is skipped during jobs) must clear the quiet clock.
+    if (next === "idle") silenceRef.current = initialSilenceState();
     const prev = statusRef.current;
     latestSnapRef.current = snap;
 
