@@ -1116,7 +1116,16 @@ function Get-Snapshot($id) {
   $connecting = $false
   foreach ($window in $windows) {
     try {
-      $title = [string]$window.Current.Name
+      $title = ""
+      try {
+        $hwndVal = [int64]$window.Current.NativeWindowHandle
+        if ($hwndVal -ne 0) {
+          $sb = New-Object System.Text.StringBuilder 512
+          $n = [SecretaryHost.Native]::GetWindowText([IntPtr]$hwndVal, $sb, $sb.Capacity)
+          if ($n -gt 0) { $title = $sb.ToString() }
+        }
+      } catch { $title = "" }
+      if (-not $title) { $title = [string]$window.Current.Name }
       if ($title -and $titles -notcontains $title) { $titles += $title }
     } catch {}
     if (-not $connecting) { $connecting = Test-Connecting $window }

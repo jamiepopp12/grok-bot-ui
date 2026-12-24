@@ -762,8 +762,10 @@ export function useSecretary(settings: Settings): {
     let polling = false;
     const pollTimer = setInterval(() => {
       if (polling || stopped) return;
-      // Don't queue a background snapshot on the single-threaded UIA host while a runner job is in flight.
-      if (pendingRef.current > 0) return;
+      // Don't queue a background snapshot on the single-threaded UIA host while a wake/transfer job is in flight.
+      // Mute and hangup jobs must still poll so ingest() can do the avatar/title follow-up.
+      const pollJob = jobRef.current;
+      if (pollJob && (pollJob.kind === "wake" || pollJob.kind === "transfer")) return;
       polling = true;
       void refresh()
         .then(() => {

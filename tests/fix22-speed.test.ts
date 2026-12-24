@@ -272,17 +272,22 @@ describe("fix22 speed: windows/uia-host.ps1", () => {
 describe("fix22 speed: useSecretary background poll", () => {
   const src = readRepoFile("src", "renderer", "useSecretary.ts");
 
-  it("pollTimer callback returns early when a runner job is pending", () => {
+  it("pollTimer callback skips only while a wake/transfer job runs, not on pendingRef", () => {
     const start = src.indexOf("const pollTimer = setInterval(");
     expect(start).toBeGreaterThanOrEqual(0);
     const end = src.indexOf("}, POLL_MS)", start);
     expect(end).toBeGreaterThan(start);
     const body = src.slice(start, end);
-    const guard = body.search(/if\s*\(\s*pendingRef\.current\s*>\s*0\s*\)\s*return\s*;/);
-    expect(guard).toBeGreaterThanOrEqual(0);
-    // The early return must come before the background refresh() is started.
-    const refreshAt = body.indexOf("refresh()");
-    expect(refreshAt).toBeGreaterThan(guard);
+    expect(body).toMatch(/const\s+pollJob\s*=\s*jobRef\.current\s*;/);
+    const skip = body.search(
+      /if\s*\(\s*pollJob\s*&&\s*\(\s*pollJob\.kind\s*===\s*"wake"\s*\|\|\s*pollJob\.kind\s*===\s*"transfer"\s*\)\s*\)\s*return\s*;/,
+    );
+    expect(skip).toBeGreaterThanOrEqual(0);
+    // The wake/transfer skip must come before the background poll marks itself as running.
+    const pollingAt = body.indexOf("polling = true");
+    expect(pollingAt).toBeGreaterThan(skip);
+    // A pending runner call count alone must no longer skip the poll.
+    expect(body).not.toMatch(/if\s*\(\s*pendingRef\.current\s*>\s*0\s*\)\s*return\b/);
   });
 });
 
