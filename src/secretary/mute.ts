@@ -10,15 +10,26 @@ function lineOf(transcript: string): string {
   return transcript.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
-/** Leading filler, an optional "Popp" address and trailing please/now are ignored. */
-const LEAD_FILLER = /^(?:(?:hey|ok|okay|please|can you|could you)\s+)+/;
-const LEAD_ADDRESS = /^(?:poppy|popp ?bot|pop ?bot|popp|pop)\s+/;
-const TRAIL_FILLER = /\s+(?:please|now)(?:\s+(?:please|now))*$/;
+/** Leading/trailing filler and an optional "Popp" address are ignored. */
+const LEAD_FILLER = /^(?:(?:hey|hi|ok|okay|please|can you|could you|would you|go ahead and|just)\s+)+/;
+const LEAD_ADDRESS = /^(?:poppy|popp ?bot|pop ?bot|bob ?bot|popp|pop)\s+/;
+const TRAIL_FILLER = /\s+(?:please|now|thanks|thank you)(?:\s+(?:please|now|thanks|thank you))*$/;
+const TRAIL_ADDRESS = /\s+(?:poppy|popp ?bot|pop ?bot|bob ?bot|popp|pop)$/;
 
-/** Strips filler, the "Popp" address and trailing please/now. What is left must be the whole command. */
+/** Strips filler and optional "Popp" address on either end. What is left must be the whole command. */
 function commandCore(line: string): string {
-  const stripped = line.replace(LEAD_FILLER, "").replace(LEAD_ADDRESS, "").replace(LEAD_FILLER, "");
-  return stripped.replace(TRAIL_FILLER, "").trim();
+  let s = line;
+  for (let i = 0; i < 4; i++) {
+    const next = s
+      .replace(LEAD_FILLER, "")
+      .replace(LEAD_ADDRESS, "")
+      .replace(TRAIL_FILLER, "")
+      .replace(TRAIL_ADDRESS, "")
+      .trim();
+    if (next === s) break;
+    s = next;
+  }
+  return s;
 }
 
 /** What a mute command may be aimed at: me, the mic, or Popp. */

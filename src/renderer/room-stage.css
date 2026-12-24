@@ -526,15 +526,9 @@
 /* Container width is explicit (aspect ~1.84:1 at 48% height, capped at 82% of stage width)
  * so the absolutely positioned box has a definite width for its video child to fill. */
 
+/* fix30: sleep.webm is normalized to 640x640 at the same 88.3% foot baseline. */
 .popbot-shell .popbot-native-emote[data-clip="sleep"] {
-  top: auto;
-  right: auto;
-  bottom: 5%;
-  left: 50%;
-  transform: translateX(-50%);
-  height: 48%;
-  width: min(82%, 88vh);
-  max-width: 82%;
+  inset: 0;
 }
 
 .popbot-shell .popbot-native-emote[data-clip="sleep"] .emote-stage,

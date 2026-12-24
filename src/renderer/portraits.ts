@@ -46,6 +46,8 @@ import p_thinker from "../../assets/characters/thinker/avatar.jpg";
 import p_troy from "../../assets/characters/troy/avatar.gif";
 import p_upwork from "../../assets/characters/upwork/avatar.jpg";
 import p_willie from "../../assets/characters/willie/avatar.gif";
+import p_claude from "../../assets/characters/claude/avatar.png";
+import p_gemini from "../../assets/characters/gemini/avatar.png";
 
 export const PORTRAITS: Record<string, string> = {
   "popp-bot": popp,
@@ -96,4 +98,6 @@ export const PORTRAITS: Record<string, string> = {
   "troy": p_troy,
   "upwork": p_upwork,
   "willie": p_willie,
+  "claude": p_claude,
+  "gemini": p_gemini,
 };

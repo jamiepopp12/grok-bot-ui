@@ -40,10 +40,10 @@
       "accentSecondary": "#8a5a12",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
         "offlinePitch": 0.9,
-        "offlineRate": 1.0,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -63,10 +63,10 @@
       "accentSecondary": "#1982c4",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -84,10 +84,10 @@
       "accentSecondary": "#06d6a0",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -105,10 +105,10 @@
       "accentSecondary": "#d345c1",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -126,10 +126,10 @@
       "accentSecondary": "#2a9d8f",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -147,10 +147,10 @@
       "accentSecondary": "#e76f51",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -170,10 +170,10 @@
       "accentSecondary": "#456ed3",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -191,10 +191,10 @@
       "accentSecondary": "#98d345",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -212,10 +212,10 @@
       "accentSecondary": "#45d3bb",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -235,10 +235,10 @@
       "accentSecondary": "#3a86ff",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -258,10 +258,10 @@
       "accentSecondary": "#d39245",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -286,10 +286,10 @@
       "accentSecondary": "#f4d35e",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -307,10 +307,10 @@
       "accentSecondary": "#6845d3",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -328,10 +328,10 @@
       "accentSecondary": "#8ac926",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -351,10 +351,10 @@
       "accentSecondary": "#4bd345",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -374,10 +374,10 @@
       "accentSecondary": "#d34574",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -395,10 +395,10 @@
       "accentSecondary": "#459ed3",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -416,10 +416,10 @@
       "accentSecondary": "#c7d345",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -439,10 +439,10 @@
       "accentSecondary": "#ffd166",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -462,10 +462,10 @@
       "accentSecondary": "#b545d3",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -486,10 +486,10 @@
       "accentSecondary": "#b5179e",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -507,10 +507,10 @@
       "accentSecondary": "#90be6d",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -528,10 +528,10 @@
       "accentSecondary": "#45d3a9",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -551,10 +551,10 @@
       "accentSecondary": "#45d38c",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -574,10 +574,10 @@
       "accentSecondary": "#d36245",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -595,10 +595,10 @@
       "accentSecondary": "#e85d4c",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -616,10 +616,10 @@
       "accentSecondary": "#4551d3",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -637,10 +637,10 @@
       "accentSecondary": "#7ad345",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -660,10 +660,10 @@
       "accentSecondary": "#43aa8b",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -681,10 +681,10 @@
       "accentSecondary": "#ef476f",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -705,10 +705,10 @@
       "accentSecondary": "#4895ef",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -726,10 +726,10 @@
       "accentSecondary": "#4cc9f0",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -747,10 +747,10 @@
       "accentSecondary": "#9b5de5",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -768,10 +768,10 @@
       "accentSecondary": "#2ec4b6",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -789,10 +789,10 @@
       "accentSecondary": "#118ab2",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -810,10 +810,10 @@
       "accentSecondary": "#f9844a",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -831,10 +831,10 @@
       "accentSecondary": "#8338ec",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -854,10 +854,10 @@
       "accentSecondary": "#d345a4",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -877,10 +877,10 @@
       "accentSecondary": "#45cdd3",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -900,10 +900,10 @@
       "accentSecondary": "#577590",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -921,10 +921,10 @@
       "accentSecondary": "#ff9f1c",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -942,10 +942,10 @@
       "accentSecondary": "#d3af45",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -965,10 +965,10 @@
       "accentSecondary": "#c77dff",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -986,10 +986,10 @@
       "accentSecondary": "#8545d3",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -1009,10 +1009,10 @@
       "accentSecondary": "#45d35c",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -1032,10 +1032,10 @@
       "accentSecondary": "#d34557",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -1055,10 +1055,10 @@
       "accentSecondary": "#e9c46a",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -1078,10 +1078,10 @@
       "accentSecondary": "#4580d3",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -1101,10 +1101,10 @@
       "accentSecondary": "#f0a202",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -1126,10 +1126,10 @@
       "accentSecondary": "#fb5607",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -1147,10 +1147,10 @@
       "accentSecondary": "#aad345",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -1170,10 +1170,10 @@
       "accentSecondary": "#ff6b9d",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -1191,10 +1191,10 @@
       "accentSecondary": "#d245d3",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"
@@ -1215,10 +1215,58 @@
       "accentSecondary": "#f72585",
       "voice": {
         "xaiVoiceId": "rex",
-        "xaiSpeed": 1.0,
+        "xaiSpeed": 1,
         "useSpeechTags": false,
-        "offlinePitch": 1.0,
-        "offlineRate": 1.0,
+        "offlinePitch": 1,
+        "offlineRate": 1,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "claude",
+      "name": "Claude - Consultant",
+      "wakePhrase": "Claude",
+      "aliases": [
+        "Claude - Consultant",
+        "Claude Consultant"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=08808fd6-90a4-4403-a19a-5b07d95581d9",
+      "accent": "#d97757",
+      "accentSecondary": "#6b4f3a",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1,
+        "useSpeechTags": false,
+        "offlinePitch": 1,
+        "offlineRate": 1,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini - Consultant",
+      "wakePhrase": "Gemini",
+      "aliases": [
+        "Gemini - Consultant",
+        "Gemini Consultant"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=9e47fcc5-2eb5-42fa-8eb0-936d95eeafba",
+      "accent": "#4285f4",
+      "accentSecondary": "#9b72cb",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1,
+        "useSpeechTags": false,
+        "offlinePitch": 1,
+        "offlineRate": 1,
         "offlineVoiceHints": [
           "Microsoft David",
           "Microsoft Zira"

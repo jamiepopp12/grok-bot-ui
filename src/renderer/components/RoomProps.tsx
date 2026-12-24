@@ -1,3 +1,4 @@
+import { SOFT_SHADOW_BG, catZIndex, catBaselineY, catBatBack, BALL_PLAY_CLIPS } from "../../secretary/stage-visuals";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 export interface BallState { x: number; y: number; vx: number; vy: number; spin: number; }
@@ -60,7 +61,7 @@ const CAT_VIDEO_REVEAL_FALLBACK_MS = 250;
 /** Vertical distance (room units) at which the cat counts as "passing in front of" Popp Bot. */
 const CAT_CROSS_CLEARANCE_Y = 0.06;
 /** How far in front of (below) Popp Bot the cat walks when crossing to the other side. */
-const CAT_CROSS_OFFSET_Y = 0.08;
+const CAT_BACK_LANE_OFFSET_Y = 0.08;
 /** Random roam targets are picked at least this far (room units) from the cat's current x. */
 const CAT_MIN_WALK_DX = 0.18;
 
@@ -267,10 +268,8 @@ function isCrossing(c: CatState, actorX: number, sleeping: boolean): boolean {
  * gets pinned against an invisible wall.
  */
 function crossLaneY(actorY: number): number {
-  const front = clamp(actorY + CAT_CROSS_OFFSET_Y, FLOOR_MIN_Y, FLOOR_MAX_Y);
-  if (Math.abs(front - actorY) >= CAT_CROSS_CLEARANCE_Y) return front;
-  const back = clamp(actorY - CAT_CROSS_OFFSET_Y, FLOOR_MIN_Y, FLOOR_MAX_Y);
-  return Math.abs(back - actorY) > Math.abs(front - actorY) ? back : front;
+  // fix30: cat always passes behind Popp Bot, never in front.
+  return catBaselineY(actorY, clamp(actorY - CAT_BACK_LANE_OFFSET_Y, FLOOR_MIN_Y, FLOOR_MAX_Y));
 }
 
 /**
@@ -433,7 +432,7 @@ const softEllipse = (
 const REFLECTION_BG = "radial-gradient(ellipse at center, rgba(120,225,255,0.30) 0%, rgba(80,190,255,0.12) 50%, rgba(0,0,0,0) 75%)";
 
 /** Darker, tighter-core contact shadow used under the cat and the ball. */
-const SHADOW_BG = "radial-gradient(ellipse at center, rgba(0,0,0,0.98) 0%, rgba(0,0,0,0.92) 35%, rgba(0,0,0,0.55) 60%, rgba(0,0,0,0) 82%)";
+const SHADOW_BG = SOFT_SHADOW_BG;
 
 /** Sleeping-cat "Zzz": small pale-blue z letters (SVG user units, viewBox 0 0 40 60), higher = larger. */
 const CAT_ZZZ_LETTERS: ReadonlyArray<{ x: number; y: number; size: number; delay: number }> = [
@@ -1088,7 +1087,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
           transform: `translate(-50%, ${-92 - lift * 14}%) scaleX(${cat.facing === -1 ? -1 : 1})`,
           pointerEvents: "auto",
           cursor: "pointer",
-          zIndex: 1 + Math.round(cat.y * 1000),
+          zIndex: catZIndex(12, 1 + Math.round(cat.y * 10)),
         }}
       >
         <video
@@ -1130,7 +1129,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
             aspectRatio: "1 / 1",
             transform: "translate(-50%, -92%)",
             pointerEvents: "none",
-            zIndex: 2 + Math.round(cat.y * 1000),
+            zIndex: catZIndex(12, 2 + Math.round(cat.y * 10)),
           }}
         >
           <style>{CAT_ZZZ_CSS}</style>
@@ -1188,3 +1187,5 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
 export { RoomPropsLayer as RoomProps };
 
 export default RoomPropsLayer;
+
+export { BALL_PLAY_CLIPS, catBatBack };

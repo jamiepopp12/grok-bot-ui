@@ -1,5 +1,7 @@
 import type { GrokMuteState, GrokUiState } from "./call-signals";
 import { muteTogglePlan, type ToggleRead } from "./mute";
+import { liveBotFromLabels } from "./avatar";
+import { endFailedIsAlreadyOnTarget, liveChatMatchesTarget } from "./live-target";
 
 export interface PortResult {
   ok: boolean;
@@ -90,7 +92,7 @@ const DEFAULT_END_TIMEOUT_MS = 6000;
 /** Long enough for a swallowed first "End and chat" click to be retried (click 2 fires ~500 ms later). */
 const DEFAULT_MODAL_TIMEOUT_MS = 9000;
 const DEFAULT_START_TIMEOUT_MS = 6000;
-const DEFAULT_VERIFY_TIMEOUT_MS = 16000;
+const DEFAULT_VERIFY_TIMEOUT_MS = 22_000;
 const MUTE_VERIFY_MS = 3000;
 /** Max End and chat clicks while the modal stays open. */
 const MODAL_MAX_CLICKS = 3;
@@ -221,6 +223,31 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     if (!gone) throw new Fail("end-failed", "hang up still present");
   }
 
+  /**
+   * ERROR BRANCH ONLY. Called when clickHangup failed with "call-still-live".
+   * Takes one fresh snapshot to see whether the live chat is already the target bot.
+   */
+  async function liveAlreadyOnTarget(
+    token: number,
+    target: TransferTarget,
+    reason: string | undefined,
+  ): Promise<boolean> {
+    if (reason !== "call-still-live") return false;
+    let snap: GrokUiState;
+    try {
+      snap = await readSnapshot();
+    } catch {
+      return false;
+    }
+    guard(token);
+    const matches = liveChatMatchesTarget(
+      snap.titles ?? [],
+      target.botId,
+      (labels) => liveBotFromLabels(labels, snap.labels ?? []),
+    );
+    return endFailedIsAlreadyOnTarget(reason, matches);
+  }
+
   async function runTransfer(
     token: number,
     job: TransferJobView,
@@ -248,6 +275,10 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       } else if (hit.reason === "hang-up-absent") {
         log("transfer hang-up-absent on immediate click; snapshot fallback");
       } else {
+        if (await liveAlreadyOnTarget(token, target, hit.reason)) {
+          log(`transfer end-failed but already live on ${target.botId}; treating as success`);
+          return { ok: true, botId: target.botId };
+        }
         throw new Fail("end-failed", hit.reason);
       }
     }
@@ -266,7 +297,13 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         const hit = await port.clickHangup();
         if (hit.ok) hangupAlreadyClicked = true;
         guard(token);
-        if (!hit.ok) throw new Fail("end-failed", hit.reason);
+        if (!hit.ok) {
+          if (await liveAlreadyOnTarget(token, target, hit.reason)) {
+            log(`transfer end-failed but already live on ${target.botId}; treating as success`);
+            return { ok: true, botId: target.botId };
+          }
+          throw new Fail("end-failed", hit.reason);
+        }
         await verifyHangupGone(token);
       } else {
         // A previous job already clicked Hang up (or no call): do not click again.

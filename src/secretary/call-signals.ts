@@ -15,6 +15,8 @@ export interface GrokUiState {
   startName?: string | null;
   muteName?: string | null;
   modalNames?: string[];
+  titles?: string[];
+  labels?: string[];
 }
 
 /** Tables shared with the Windows host (same JSON file). */

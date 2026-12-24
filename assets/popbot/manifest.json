@@ -349,5 +349,59 @@
     "durationMs": 4000,
     "state": "gesture",
     "category": "idle-fun"
+  },
+  {
+    "name": "get-up",
+    "file_webm": "emotes/get-up.webm",
+    "file_mp4": "emotes/get-up.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture",
+    "category": "idle-fun"
+  },
+  {
+    "name": "lie-down",
+    "file_webm": "emotes/lie-down.webm",
+    "file_mp4": "emotes/lie-down.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture",
+    "category": "idle-fun"
+  },
+  {
+    "name": "pickup-and-throw",
+    "file_webm": "emotes/pickup-and-throw.webm",
+    "file_mp4": "emotes/pickup-and-throw.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture",
+    "category": "idle-fun"
+  },
+  {
+    "name": "kick",
+    "file_webm": "emotes/kick.webm",
+    "file_mp4": "emotes/kick.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture",
+    "category": "idle-fun"
+  },
+  {
+    "name": "stroll-drink",
+    "file_webm": "emotes/stroll-drink.webm",
+    "file_mp4": "emotes/stroll-drink.mp4",
+    "loop": false,
+    "durationMs": 5250,
+    "state": "gesture",
+    "category": "idle-fun"
+  },
+  {
+    "name": "patrol-wave",
+    "file_webm": "emotes/patrol-wave.webm",
+    "file_mp4": "emotes/patrol-wave.mp4",
+    "loop": false,
+    "durationMs": 8000,
+    "state": "gesture",
+    "category": "idle-fun"
   }
 ]

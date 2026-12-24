@@ -109,7 +109,7 @@ const SCALE_NEAR_FAR_MAX = 1.04; // scale at y = Y_MAX (closer)
 const WANDER_MIN_MS = 9000;
 const WANDER_MAX_MS = 18000;
 const MOVE_MS = 1600; // keep in sync with CSS --actor-move-ms
-const CLIP_FADE_MS = 280;
+const CLIP_FADE_MS = 75;
 
 // Shadow at floor level (elevation 0) and at peak height (elevation 1).
 const SHADOW_FLOOR: ShadowMetrics = {
@@ -244,7 +244,7 @@ const LIVING_ACTOR_CSS = `
   --actor-lift: 0;
   --shadow-sx: 1;
   --shadow-sy: 1;
-  --shadow-opacity: 0.92;
+  --shadow-opacity: 0.42;
   --shadow-blur: 4px;
   --speech-glow: 0;
   --actor-move-ms: ${MOVE_MS}ms;
@@ -377,14 +377,12 @@ const LIVING_ACTOR_CSS = `
       calc(var(--actor-scale) * var(--shadow-sy))
     );
   background: radial-gradient(
-    ellipse at center,
-    rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 0.98) 42%,
-    rgba(0, 0, 0, 0.85) 58%,
-    rgba(40, 150, 200, 0.55) 70%,
-    rgba(40, 150, 200, 0.22) 80%,
-    rgba(40, 150, 200, 0) 92%
+    ellipse at 50% 50%,
+    rgba(4, 8, 16, 0.34) 0%,
+    rgba(4, 8, 16, 0.16) 46%,
+    rgba(4, 8, 16, 0) 74%
   );
+  filter: blur(3px);
   opacity: var(--shadow-opacity);
 }
 .living-actor[data-living-state="sleep"] .living-shadow {

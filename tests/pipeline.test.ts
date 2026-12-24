@@ -64,7 +64,7 @@ describe("character registry", () => {
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Popp Bot");
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Homer");
     expect(wakeMap.bots.map((bot) => bot.name)).toContain("Comic Book Guy");
-    expect(wakeMap.bots).toHaveLength(55);
+    expect(wakeMap.bots).toHaveLength(57);
     expect(wakeMap.bots[0]?.wakePhrase).toBe("Popp Bot");
     expect(wakeMap.bots[0]?.id).toBe("popp-bot");
     expect(wakeMap.bots[0]?.chatUrl).toBe("");

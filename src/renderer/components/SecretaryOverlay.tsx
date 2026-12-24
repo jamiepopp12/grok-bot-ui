@@ -16,6 +16,7 @@ import type { GrokCallStatus } from "../../secretary/call-signals";
 import { deriveDeskView, type TransferJobView } from "../../secretary/presence";
 import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../../secretary/notices";
 import { dozeDue, sustainedAboveGate } from "../../secretary/doze";
+import { playableSequence, transitionSequence } from "../../secretary/stage-visuals";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { useSecretary } from "../useSecretary";
@@ -298,17 +299,18 @@ export function SecretaryOverlay({
     bridge.deskLog(`idle emotes enabled=${settings.funEmotes !== false} funEmotes setting=${String(settings.funEmotes)}`);
   }, []);
 
-  // Mute beat: salute on mute, thumbs up on unmute (Popp Bot only, not asleep, never on first render).
+  // Mute beat: salute -> lie-down -> sleep on mute, get-up -> thumbsup on unmute (Popp Bot only, not asleep, never on first render).
   const muteMark = useRef<boolean | null>(null);
   useEffect(() => {
     const previous = muteMark.current;
     muteMark.current = desk.muted;
     if (previous === null || previous === desk.muted) return;
     if (desk.state.botId !== POPP_BOT_ID || asleep) return;
-    const id = desk.muted ? "salute" : "thumbsup";
-    if (!library.manifest.clips.some((clip) => clip.id === id)) return;
-    setReaction({ clips: [id], index: 0, fly: false });
-    logEmotePlay(id, "event");
+    const ids = new Set(library.manifest.clips.map((clip) => clip.id));
+    const clips = playableSequence(transitionSequence(desk.muted ? "mute" : "unmute"), ids);
+    if (!clips.length) return;
+    setReaction({ clips, index: 0, fly: false });
+    logEmotePlay(clips.join(">"), "event");
   }, [desk.muted]);
 
   // Safety: a reaction can never stick while muted (the sleep clip loops, so onEnded may not fire).

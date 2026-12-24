@@ -93,6 +93,12 @@ export const DEFAULT_EMOTE_SLOTS: readonly EmoteSlot[] = [
   // Fix27 idle-fun drinks (matched to the manifest by id / clipFile stem). run-left / run-right are NOT idle emotes.
   { id: "drink", label: "Drink", category: "idle-fun", clipFile: "drink.webm", weight: 0.8, durationMs: 4000 },
   { id: "drink-coffee", label: "Coffee", category: "idle-fun", clipFile: "drink-coffee.webm", weight: 0.6, durationMs: 4000 },
+  { id: "get-up", label: "Get Up", category: "idle-fun", clipFile: "get-up.webm", weight: 0, durationMs: 4000 },
+  { id: "lie-down", label: "Lie Down", category: "idle-fun", clipFile: "lie-down.webm", weight: 0, durationMs: 4000 },
+  { id: "pickup-and-throw", label: "Pick up & Throw", category: "idle-fun", clipFile: "pickup-and-throw.webm", weight: 0.5, durationMs: 4000 },
+  { id: "kick", label: "Kick", category: "idle-fun", clipFile: "kick.webm", weight: 0.5, durationMs: 4000 },
+  { id: "stroll-drink", label: "Stroll & Drink", category: "idle-fun", clipFile: "stroll-drink.webm", weight: 0.8, durationMs: 5250 },
+  { id: "patrol-wave", label: "Patrol & Wave", category: "idle-fun", clipFile: "patrol-wave.webm", weight: 0.8, durationMs: 8000 },
 ];
 
 export interface EmoteRegistry {
@@ -121,7 +127,7 @@ function rand(rng: () => number): number {
 }
 
 /** Core state clips that must never be chosen as a random idle emote. */
-export const NON_IDLE_EMOTE_IDS: ReadonlySet<string> = new Set(["talking", "listening", "thinking", "sleep", "idle"]);
+export const NON_IDLE_EMOTE_IDS: ReadonlySet<string> = new Set(["talking", "listening", "thinking", "sleep", "idle", "get-up", "lie-down"]);
 
 /** Travel clips only play while the actor wanders (LivingActor); never as a random idle emote. */
 export const TRAVEL_EMOTE_IDS: ReadonlySet<string> = new Set(["run-left", "run-right"]);

@@ -152,6 +152,8 @@ export function pollToGrokUiState(poll: PollResult, seq: number): GrokUiState {
     startName,
     muteName,
     modalNames,
+    titles: poll.titles ?? [],
+    labels: poll.candidates ?? [],
   };
 }
 
@@ -448,12 +450,8 @@ export function useSecretary(settings: Settings): {
       },
       boostVolume: async () => {
         const level = muteSessionLevel(false, settingsRef.current.callVolume ?? 1);
-        try {
-          await bridge.applyCallVolume(level);
-          return { ok: true, before: -1, after: level };
-        } catch {
-          return { ok: false, before: -1, after: -1 };
-        }
+        void Promise.resolve(bridge.applyCallVolume(level)).catch(() => {});
+        return { ok: true, before: -1, after: level };
       },
       sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
       now: () => Date.now(),
@@ -805,7 +803,7 @@ export function useSecretary(settings: Settings): {
       return;
     }
     const level = muteSessionLevel(status === "muted", settingsRef.current.callVolume ?? 1);
-    void bridge.applyCallVolume(level);
+    void Promise.resolve(bridge.applyCallVolume(level)).catch(() => {});
     bridge.deskLog(`mute button ${status === "muted" ? "muted" : "open"} session=${level}`);
   }, [bridge, status]);
 

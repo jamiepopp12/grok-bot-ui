@@ -23,7 +23,7 @@ export interface ResolvedClip {
   durationMs: number;
 }
 
-const ONE_SHOT = new Set(["wave", "laugh", "laughing", "thumb", "thumbsup", "thumbs-up", "thumbs_up", "salute"]);
+const ONE_SHOT = new Set(["wave", "laugh", "laughing", "thumb", "thumbsup", "thumbs-up", "thumbs_up", "salute", "get-up", "lie-down", "pickup-and-throw", "kick", "stroll-drink", "patrol-wave"]);
 
 const STATE_KEYS: Record<string, string[]> = {
   idle: ["idle", "rest"],
