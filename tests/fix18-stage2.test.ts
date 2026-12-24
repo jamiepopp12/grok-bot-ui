@@ -61,13 +61,11 @@ function inFloor(x: number, y: number): boolean {
 /* ------------------------------------------------------------------ */
 
 describe("deriveDeskView: badge with bot name", () => {
-  it("shows Live · Homer for a confirmed non-Popp bot even when status is idle (never Idle)", () => {
+  it("shows Idle for a confirmed non-Popp bot when status is idle (never Live)", () => {
     const view = deriveDeskView(
       deskInput({ status: "idle", confirmedBotId: "homer", avatarName: "Homer" }),
     );
-    expect(view.badge).toEqual({ id: "live", label: "Live · Homer" });
-    expect(view.badge.id).not.toBe("idle");
-    expect(view.badge.label).not.toBe("Idle");
+    expect(view.badge).toEqual({ id: "idle", label: "Idle" });
     expect(view.avatarBotId).toBe("homer");
   });
 
@@ -85,9 +83,9 @@ describe("deriveDeskView: badge with bot name", () => {
     expect(view.badge).toEqual({ id: "muted", label: "Muted · Homer" });
   });
 
-  it("falls back to plain Live / Muted when no avatar name is known", () => {
-    const live = deriveDeskView(deskInput({ status: "idle", confirmedBotId: "homer" }));
-    expect(live.badge).toEqual({ id: "live", label: "Live" });
+  it("falls back to plain Idle / Muted when no avatar name is known", () => {
+    const idle = deriveDeskView(deskInput({ status: "idle", confirmedBotId: "homer" }));
+    expect(idle.badge).toEqual({ id: "idle", label: "Idle" });
     const muted = deriveDeskView(deskInput({ status: "muted", confirmedBotId: "homer" }));
     expect(muted.badge).toEqual({ id: "muted", label: "Muted" });
   });

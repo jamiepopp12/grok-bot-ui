@@ -32,7 +32,7 @@ export function deriveDeskView(input: {
   const otherBot = Boolean(confirmedBotId) && confirmedBotId !== "popp-bot";
 
   let badge: DeskView["badge"];
-  if (otherBot) {
+  if (otherBot && status !== "idle") {
     badge = status === "muted"
       ? { id: "muted", label: avatarName ? `Muted · ${avatarName}` : "Muted" }
       : { id: "live", label: avatarName ? `Live · ${avatarName}` : "Live" };
