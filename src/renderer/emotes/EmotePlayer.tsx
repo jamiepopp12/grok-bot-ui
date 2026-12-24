@@ -3,8 +3,8 @@ import { loopSwapDelay } from "../../secretary/mouth";
 import type { ResolvedClip } from "./manifest";
 import { emoteElementVolume } from "./manifest";
 
-/** Keep in sync with --emote-fade in styles.css (.emote-stage). */
-const FADE_MS = 480;
+/** Keep in sync with --emote-fade: 160ms in styles.css (.emote-stage). */
+const FADE_MS = 160;
 /** Give up on a clip that never becomes ready. */
 const LOAD_TIMEOUT_MS = 12_000;
 /** Reveal anyway if no frame callback arrives (hidden window, throttled timers, etc.). */
@@ -109,17 +109,21 @@ function WebpLayer({
  * Two persistent <video> elements (A and B). They are never re-keyed or unmounted.
  * The next clip loads into the hidden one, starts playing, and is revealed on its first
  * rendered frame. The previous element is paused once the crossfade has finished.
+ * The visible (outgoing) element is never paused or blanked until the incoming one is revealed.
+ * If the incoming clip fails, the outgoing element stays visible when it still works.
  */
 function DoubleBufferedEmote({
   clip,
   label,
   volume = 1,
   onEnded,
+  onLog,
 }: {
   clip: ResolvedClip;
   label: string;
   volume?: number;
   onEnded?: () => void;
+  onLog?: (line: string) => void;
 }) {
   const isWebp = Boolean(clip.src?.endsWith(".webp"));
   const videoSrc = isWebp ? null : clip.src;
@@ -127,9 +131,16 @@ function DoubleBufferedEmote({
   const videoRefs = useRef<Record<SlotId, HTMLVideoElement | null>>({ A: null, B: null });
   const activeSlotRef = useRef<SlotId>("A");
   const activeClipRef = useRef<string | null>(null);
+  const hasShownRef = useRef(false);
+  const stallNudgedRef = useRef<Record<SlotId, boolean>>({ A: false, B: false });
   const pauseTimerRef = useRef(0);
   const endedRef = useRef(onEnded);
   endedRef.current = onEnded;
+  const logRef = useRef(onLog);
+  logRef.current = onLog;
+  const clipLabel = (clip as { id?: string }).id ?? clip.src ?? "unknown";
+  const clipIdRef = useRef(clipLabel);
+  clipIdRef.current = clipLabel;
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
   const durationRef = useRef(clip.durationMs);
@@ -163,6 +174,22 @@ function DoubleBufferedEmote({
       refs.A?.pause();
       refs.B?.pause();
       activeClipRef.current = null;
+      setFailed(false);
+      return;
+    }
+
+    // The active slot is already playing this exact src: do not restart or reload anything.
+    const activeEl = refs[activeSlotRef.current];
+    if (
+      hasShownRef.current &&
+      activeEl &&
+      activeEl.dataset.clipSrc === src &&
+      !activeEl.error &&
+      !activeEl.paused &&
+      !activeEl.ended
+    ) {
+      activeClipRef.current = src;
+      activeEl.loop = clip.loop;
       setFailed(false);
       return;
     }
@@ -201,7 +228,24 @@ function DoubleBufferedEmote({
       if (cancelled) return;
       cancel();
       video.pause();
-      refs[outgoing]?.pause();
+      // Force a fresh load next time this slot is asked for this clip.
+      delete video.dataset.clipSrc;
+      logRef.current?.(`emote fallback ${clipIdRef.current}`);
+
+      const out = refs[outgoing];
+      const outgoingWorks =
+        hasShownRef.current && Boolean(out) && !out?.error && activeClipRef.current !== null;
+
+      if (outgoingWorks && out) {
+        // Keep the visible outgoing slot on screen. Never go blank while a working video exists.
+        if (!out.ended) out.play()?.catch(() => undefined);
+        setFailed(false);
+        const outgoingWillEnd = !out.loop && !out.ended && !out.paused;
+        if (!clip.loop && !outgoingWillEnd) after(durationRef.current || 4000, () => endedRef.current?.());
+        return;
+      }
+
+      out?.pause();
       activeClipRef.current = null;
       setFailed(true);
       if (!clip.loop) after(durationRef.current || 4000, () => endedRef.current?.());
@@ -211,9 +255,12 @@ function DoubleBufferedEmote({
       if (cancelled) return;
       activeSlotRef.current = incoming;
       activeClipRef.current = src;
+      hasShownRef.current = true;
+      stallNudgedRef.current[incoming] = false;
       setShown(incoming);
       setHasShown(true);
       setFailed(false);
+      // Only now, after the incoming slot is revealed, is the outgoing slot allowed to pause.
       pauseTimerRef.current = window.setTimeout(() => {
         if (activeSlotRef.current === incoming) refs[outgoing]?.pause();
       }, FADE_MS + 60);
@@ -263,7 +310,7 @@ function DoubleBufferedEmote({
       });
     };
 
-    // Prepare the hidden element.
+    // Prepare the hidden element (the incoming slot only; the outgoing slot is left untouched).
     video.pause();
     video.loop = clip.loop;
     video.muted = true;
@@ -310,7 +357,19 @@ function DoubleBufferedEmote({
   const handleError = (slot: SlotId) => {
     if (slot !== activeSlotRef.current || !activeClipRef.current) return;
     activeClipRef.current = null;
+    logRef.current?.(`emote fallback ${clipIdRef.current}`);
     setFailed(true);
+  };
+  /** If the visible slot stalls unexpectedly, nudge playback once so the decoder does not freeze. */
+  const handleStall = (slot: SlotId, el: HTMLVideoElement) => {
+    if (slot !== activeSlotRef.current || !hasShownRef.current || !activeClipRef.current) return;
+    if (el.ended || el.error) return;
+    if (stallNudgedRef.current[slot]) return;
+    stallNudgedRef.current[slot] = true;
+    el.play()?.catch(() => undefined);
+  };
+  const handlePlaying = (slot: SlotId) => {
+    stallNudgedRef.current[slot] = false;
   };
 
   return (
@@ -332,6 +391,9 @@ function DoubleBufferedEmote({
           aria-hidden={shown === slot ? undefined : true}
           onEnded={(event) => handleEnded(slot, event.currentTarget)}
           onError={() => handleError(slot)}
+          onStalled={(event) => handleStall(slot, event.currentTarget)}
+          onWaiting={(event) => handleStall(slot, event.currentTarget)}
+          onPlaying={() => handlePlaying(slot)}
         />
       ))}
       {webpMounted ? <WebpLayer clip={clip} label={label} active={isWebp} onEnded={onEnded} /> : null}
@@ -352,6 +414,7 @@ export function EmotePlayer(props: {
   label: string;
   volume?: number;
   onEnded?: () => void;
+  onLog?: (line: string) => void;
 }) {
   return <DoubleBufferedEmote {...props} />;
 }

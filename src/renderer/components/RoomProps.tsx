@@ -28,10 +28,12 @@ export interface RoomPropsLayerProps {
   onCatClick?: () => void;
   onCatPounce?: () => void;
   onBallKick?: () => void;
+  /** deskLog hook: cat mode transitions (live sim only) and cat video errors. Never per-frame. */
+  onCatLog?: (line: string) => void;
 }
 
-/** Target frame interval for the props simulation (~15 fps). */
-export const PROPS_FRAME_MS = 66;
+/** Target frame interval for the props simulation (~30 fps) for fluid cat and ball motion. */
+export const PROPS_FRAME_MS = 33;
 
 /** True when the props sim and cat video should be fully stopped. */
 export function shouldPauseProps(input: { inCall?: boolean; paused?: boolean; waking?: boolean; transferring?: boolean }): boolean {
@@ -59,6 +61,8 @@ const CAT_VIDEO_REVEAL_FALLBACK_MS = 250;
 const CAT_CROSS_CLEARANCE_Y = 0.06;
 /** How far in front of (below) Popp Bot the cat walks when crossing to the other side. */
 const CAT_CROSS_OFFSET_Y = 0.08;
+/** Random roam targets are picked at least this far (room units) from the cat's current x. */
+const CAT_MIN_WALK_DX = 0.18;
 
 const CAT_CLIP_GLOB = import.meta.glob("../../../assets/popbot/cat/*.webm", {
   eager: true,
@@ -194,25 +198,49 @@ function advance(c: CatState, tx: number, ty: number, speed: number, step: numbe
 function pickMode(c: CatState, actorX: number, actorY: number, gap: number, now: number): void {
   const r = Math.random();
   const rnd = (): number => Math.random();
+  // Random roam target biased to a visible cross-room walk: at least CAT_MIN_WALK_DX away from
+  // the cat's current x, inside the reachable x range (the cat itself is clamped to the ball range).
   const randomTarget = (): void => {
-    c.targetX = resolveOutside(CAT_MIN_X + rnd() * (CAT_MAX_X - CAT_MIN_X), actorX, gap);
+    const lo = BALL_MIN_X;
+    const hi = BALL_MAX_X;
+    const leftW = Math.max(0, c.x - CAT_MIN_WALK_DX - lo);
+    const rightW = Math.max(0, hi - (c.x + CAT_MIN_WALK_DX));
+    let tx = clamp(resolveOutside(c.x, actorX, gap), lo, hi);
+    for (let i = 0; i < 6; i++) {
+      let raw: number;
+      if (leftW + rightW <= 0) {
+        raw = lo + rnd() * (hi - lo);
+      } else {
+        const u = rnd() * (leftW + rightW);
+        raw = u < leftW ? lo + u : c.x + CAT_MIN_WALK_DX + (u - leftW);
+      }
+      tx = clamp(resolveOutside(raw, actorX, gap), lo, hi);
+      if (Math.abs(tx - c.x) >= CAT_MIN_WALK_DX) break;
+    }
+    c.targetX = tx;
     c.targetY = FLOOR_MIN_Y + rnd() * (FLOOR_MAX_Y - FLOOR_MIN_Y);
   };
-  if (r < 0.28) { c.mode = "wander"; randomTarget(); c.modeUntil = now + 3000 + rnd() * 3000; }
-  else if (r < 0.45) { c.mode = "trot"; randomTarget(); c.modeUntil = now + 2000 + rnd() * 2000; }
-  else if (r < 0.65) { c.mode = "sit"; c.modeUntil = now + 2500 + rnd() * 2500; }
-  else if (r < 0.82) { c.mode = "groom"; c.modeUntil = now + 3000 + rnd() * 2000; }
-  else {
+  if (r < 0.36) { c.mode = "wander"; randomTarget(); c.modeUntil = now + 3000 + rnd() * 3000; }
+  else if (r < 0.62) { c.mode = "trot"; randomTarget(); c.modeUntil = now + 2000 + rnd() * 2000; }
+  else if (r < 0.76) {
     c.mode = "follow";
     const side = c.x >= actorX ? 1 : -1;
     c.targetX = resolveOutside(actorX + side * (gap + 0.05 + rnd() * 0.08), actorX, gap);
     c.targetY = clamp(actorY, FLOOR_MIN_Y, FLOOR_MAX_Y);
     c.modeUntil = now + 3000 + rnd() * 2000;
   }
+  else if (r < 0.88) { c.mode = "sit"; c.modeUntil = now + 1200 + rnd() * 1000; }
+  else { c.mode = "groom"; c.modeUntil = now + 1600 + rnd() * 1000; }
 }
 
 /** Max cat speed (normalised room units / s); the per-frame move cap derives from it. */
 const CAT_MAX_SPEED = 0.34;
+
+/** Gait speeds (normalised room units / s); none may exceed CAT_MAX_SPEED. */
+const CAT_SPEED_WANDER = 0.16;
+const CAT_SPEED_TROT = 0.27;
+const CAT_SPEED_FOLLOW = 0.23;
+const CAT_SPEED_CHASE = 0.34;
 
 /** Gently steer the cat out of Popp Bot's footprint (never snaps). */
 function steerOutside(c: CatState, actorX: number, gap: number, step: number): void {
@@ -295,7 +323,7 @@ export function stepCatBehavior(
         c.mode = "chase";
         c.targetX = resolveOutside(ballTarget.x, actorX, gap);
         c.targetY = clamp(ballTarget.y, FLOOR_MIN_Y, FLOOR_MAX_Y);
-        travelToTarget(c, actorX, actorY, sleeping, 0.34, step);
+        travelToTarget(c, actorX, actorY, sleeping, CAT_SPEED_CHASE, step);
         c.facing = faceBall;
       } else {
         c.mode = "pounce";
@@ -315,10 +343,11 @@ export function stepCatBehavior(
         c.targetX = resolveOutside(actorX + side * (gap + 0.05), actorX, gap);
         c.targetY = clamp(actorY, FLOOR_MIN_Y, FLOOR_MAX_Y);
       }
-      const speed = c.mode === "wander" ? 0.14 : 0.22;
+      const speed =
+        c.mode === "wander" ? CAT_SPEED_WANDER : c.mode === "follow" ? CAT_SPEED_FOLLOW : CAT_SPEED_TROT;
       if (travelToTarget(c, actorX, actorY, sleeping, speed, step)) {
         c.mode = "sit";
-        c.modeUntil = now + 1500 + Math.random() * 1500;
+        c.modeUntil = now + 2400 + Math.random() * 600;
       }
     }
   }
@@ -424,6 +453,41 @@ const CAT_ZZZ_CSS = `
 }
 `;
 
+/**
+ * Subtle lifelike micro-motion for the cat. It animates the independent `scale`, `translate`
+ * and `rotate` CSS properties, so it composes with (and never fights) the inline `transform`
+ * that positions and mirrors the cat. Attribute values are unquoted on purpose (SSR-safe text).
+ */
+const CAT_MOTION_CSS = `
+@keyframes room-cat-breathe {
+  0%, 100% { scale: 1 1; translate: 0 0; rotate: 0deg; }
+  50% { scale: 1.008 1.022; translate: 0 0; rotate: 0deg; }
+}
+@keyframes room-cat-stretch {
+  0%, 100% { scale: 1 1; translate: 0 0; rotate: 0deg; }
+  40% { scale: 1.012 1.03; translate: 0 0; rotate: -0.6deg; }
+  70% { scale: 0.996 1.012; translate: 0 0; rotate: 0.4deg; }
+}
+@keyframes room-cat-stride-bob {
+  0%, 100% { translate: 0 0; rotate: -0.5deg; }
+  25% { translate: 0 -1.4%; rotate: 0deg; }
+  50% { translate: 0 0; rotate: 0.5deg; }
+  75% { translate: 0 -1.4%; rotate: 0deg; }
+}
+.room-cat { transform-origin: 50% 100%; }
+.room-cat[data-cat-mode=sit] { animation: room-cat-breathe 3.6s ease-in-out infinite; }
+.room-cat[data-cat-mode=groom] { animation: room-cat-stretch 2.8s ease-in-out infinite; }
+.room-cat[data-cat-mode=wander] { animation: room-cat-stride-bob 0.72s ease-in-out infinite; }
+.room-cat[data-cat-mode=trot], .room-cat[data-cat-mode=follow] { animation: room-cat-stride-bob 0.5s ease-in-out infinite; }
+.room-cat[data-cat-mode=chase] { animation: room-cat-stride-bob 0.4s ease-in-out infinite; }
+.room-cat[data-cat-clip=sleep] { animation: room-cat-breathe 4.6s ease-in-out infinite; }
+.room-cat.room-cat--still { animation-play-state: paused !important; }
+.room-cat.room-cat--reduced { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .room-cat { animation: none !important; }
+}
+`;
+
 function EnergyBall({ spin }: { spin: number }) {
   const deg = (spin * 180) / Math.PI;
   return (
@@ -503,7 +567,7 @@ interface BallCycle {
 const INITIAL_CAT: CatState = makeCat(0.24, "sit");
 
 export function RoomPropsLayer(props: RoomPropsLayerProps) {
-  const { visible, actorX, actorY, sleeping, inCall = false, paused = false, reducedMotion = false, demoScene, demoBallElapsedSec, onCatClick } = props;
+  const { visible, actorX, actorY, sleeping, inCall = false, paused = false, reducedMotion = false, demoScene, demoBallElapsedSec, onCatClick, onCatLog } = props;
 
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -618,6 +682,11 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
           cy.vh = 0.35;
         }
       }
+      // deskLog: transition-only (never per-frame).
+      if (cat.mode !== prev.mode) {
+        const nextClip = catClipForMode(cat.mode, p.sleeping, p.inCall ?? false);
+        p.onCatLog?.(`cat mode=${cat.mode} clip=${nextClip} x=${cat.x.toFixed(2)} y=${cat.y.toFixed(2)}`);
+      }
       catRef.current = cat;
 
       const prog = clamp(1 - (cat.modeUntil - now) / POUNCE_MS, 0, 1);
@@ -643,12 +712,36 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
   // restart loading and flash).
   const initialUrlRef = useRef<string | undefined>(url);
   const slotUrlRef = useRef<Record<CatSlot, string | undefined>>({ A: url, B: undefined });
+  const slotClipRef = useRef<Record<CatSlot, CatClipId | undefined>>({ A: clipId, B: undefined });
+  const slotErrorRef = useRef<Record<CatSlot, boolean>>({ A: false, B: false });
+  const failedUrlRef = useRef<string | undefined>(undefined);
+  const clipIdRef = useRef<CatClipId>(clipId);
+  clipIdRef.current = clipId;
   const propsPausedRef = useRef(propsPaused);
   propsPausedRef.current = propsPaused;
   const seekRef = useRef<number | null>(seek);
   seekRef.current = seek;
 
   const getSlot = (s: CatSlot): HTMLVideoElement | null => (s === "A" ? videoARef.current : videoBRef.current);
+
+  // A cat <video> slot fired `error`: log it and keep the previous working slot visible.
+  const handleVideoError = (slot: CatSlot): void => {
+    const failedClip = slotClipRef.current[slot] ?? clipIdRef.current;
+    onCatLog?.(`cat video-error clip=${failedClip}`);
+    const other: CatSlot = slot === "A" ? "B" : "A";
+    failedUrlRef.current = slotUrlRef.current[slot];
+    slotErrorRef.current[slot] = true;
+    slotUrlRef.current[slot] = undefined;
+    slotClipRef.current[slot] = undefined;
+    // The broken slot was already revealed (e.g. via the fallback timer): swap back to the
+    // previous slot if it still holds a working clip, instead of showing a blank video.
+    if (slot === activeSlotRef.current && slotUrlRef.current[other] && !slotErrorRef.current[other]) {
+      activeSlotRef.current = other;
+      setActiveSlot(other);
+      const ov = getSlot(other);
+      if (ov && !propsPausedRef.current && seekRef.current == null) tryPlay(ov);
+    }
+  };
 
   // If the layer was hidden (returns null) the <video> elements are recreated; re-sync their src.
   useEffect(() => {
@@ -680,12 +773,19 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
     const detach = (): void => {
       incoming.removeEventListener("loadeddata", reveal);
       incoming.removeEventListener("canplay", reveal);
+      incoming.removeEventListener("error", fail);
       if (timer !== undefined) { window.clearTimeout(timer); timer = undefined; }
     };
+    // Incoming slot failed to load: never reveal it, the previous slot stays visible.
+    function fail(): void {
+      done = true;
+      detach();
+    }
     function reveal(): void {
       if (done) return;
       done = true;
       detach();
+      if (slotErrorRef.current[nxt] || incoming.error) return;
       const sk = seekRef.current;
       if (sk != null) {
         try { incoming.pause(); incoming.currentTime = sk; } catch { /* seek not ready yet */ }
@@ -700,6 +800,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
 
     nv.addEventListener("loadeddata", reveal);
     nv.addEventListener("canplay", reveal);
+    nv.addEventListener("error", fail);
     timer = window.setTimeout(reveal, CAT_VIDEO_REVEAL_FALLBACK_MS);
 
     let reused = false;
@@ -708,8 +809,11 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       reused = true;
       try { nv.currentTime = 0; } catch { /* not seekable yet */ }
     } else {
+      slotErrorRef.current[nxt] = false;
+      if (failedUrlRef.current === url) failedUrlRef.current = undefined;
       nv.src = url;
       slotUrlRef.current[nxt] = url;
+      slotClipRef.current[nxt] = clipIdRef.current;
     }
 
     if (!propsPausedRef.current && seekRef.current == null) tryPlay(nv);
@@ -734,7 +838,10 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       return undefined;
     }
     if (seek != null) return undefined;
-    if (!url || slotUrlRef.current[activeSlot] !== url) return undefined; // swap in flight plays the incoming slot
+    if (!url) return undefined;
+    // swap in flight plays the incoming slot (unless the incoming clip failed to load and the
+    // previous slot is still the one on screen)
+    if (slotUrlRef.current[activeSlot] !== url && failedUrlRef.current !== url) return undefined;
     tryPlay(v);
     if (v.readyState >= 2) return undefined;
     const retry = (): void => {
@@ -773,6 +880,10 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
   const catShadowScale = 1 - 0.3 * lift;
   const videoPreload = propsPaused ? "metadata" : "auto";
 
+  // Micro-motion: paused while props are paused or reduced motion is on; off in demo scenes
+  // (they show a fixed, seeked frame) and for reduced motion.
+  const catMotion = propsPaused || reducedMotion || sleeping ? "still" : (cat.mode === "sit" || cat.mode === "groom") ? "rest" : (cat.mode === "wander" || cat.mode === "trot" || cat.mode === "chase" || cat.mode === "follow") ? "stride" : "still";
+
   return (
     <div
       className="room-props-layer"
@@ -780,6 +891,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       data-props-paused={propsPaused ? "true" : "false"}
       style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden" }}
     >
+      <style>{CAT_MOTION_CSS}</style>
       {/* cat contact shadow + reflection */}
       <div
         className="room-cat-reflection"
@@ -822,6 +934,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       {/* cat */}
       <div
         className="room-cat"
+        data-cat-motion={catMotion}
         data-testid="room-cat"
         data-cat-clip={clipId}
         data-cat-mode={cat.mode}
@@ -848,6 +961,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
           playsInline
           className="room-cat-video"
           style={catSlotStyle(activeSlot === "A")}
+          onError={() => handleVideoError("A")}
         />
         <video
           ref={videoBRef}
@@ -858,6 +972,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
           playsInline
           className="room-cat-video"
           style={catSlotStyle(activeSlot === "B")}
+          onError={() => handleVideoError("B")}
         />
       </div>
 

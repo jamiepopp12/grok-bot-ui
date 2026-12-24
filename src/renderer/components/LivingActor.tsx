@@ -37,6 +37,8 @@ interface ReturnTween {
   startAt: number;
 }
 
+type WanderWalkClip = "walk-left" | "walk-right";
+
 /** Stage-life routines are enabled (stage clips normalized to the 88.3% foot baseline; shadow and feet stay pinned at every depth). */
 const STAGE_LIFE_ENABLED = true;
 
@@ -69,6 +71,10 @@ export interface LivingActorProps {
   lifeDemoRun?: LifeRoutineId;
   /** Normalized elevation in [0, 1], e.g. 0.85 for a mid-hop screenshot. */
   demoElevation?: number;
+  /** True while Popp Bot is waking up / being attended to: return to center with an attentive posture. */
+  waking?: boolean;
+  /** Optional diagnostics sink (e.g. stage video decode errors). */
+  onLog?: (line: string) => void;
   onPoseChange?: (pose: { x: number; y: number }) => void;
   children: ReactNode;
 }
@@ -90,6 +96,7 @@ const Y_MAX = 0.8;
 const WANDER_RANGE_X = 0.14; // +/- of center
 const WANDER_RANGE_Y = 0.035; // subtle depth shift
 const MIN_STEP_X = 0.06; // avoid tiny, pointless drifts
+const WALK_MIN_DX = 0.015; // smaller moves are not worth a walk clip
 const MAX_TILT_DEG = 4;
 const SCALE_NEAR_FAR_MIN = 0.94; // scale at y = Y_MIN (farther)
 const SCALE_NEAR_FAR_MAX = 1.04; // scale at y = Y_MAX (closer)
@@ -237,7 +244,7 @@ const LIVING_ACTOR_CSS = `
   --actor-move-ms: ${MOVE_MS}ms;
   --life-opacity: 1;
   position: relative;
-  z-index: var(--life-z, auto);
+  z-index: var(--life-z, 1);
   width: 100%;
   height: 100%;
 }
@@ -253,7 +260,7 @@ const LIVING_ACTOR_CSS = `
     scale(var(--actor-scale))
     rotate(var(--actor-tilt));
   transform-origin: 50% 88.3%;
-  transition: transform var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1);
+  transition: transform var(--actor-move-ms) cubic-bezier(0.4, 0, 0.2, 1);
   will-change: transform;
 }
 
@@ -284,9 +291,18 @@ const LIVING_ACTOR_CSS = `
 .living-actor-body {
   position: absolute;
   inset: 0;
+  z-index: 1;
   transform-origin: 50% 95%;
   animation: livingBreathe 4.2s ease-in-out infinite;
   transition: filter 120ms linear;
+}
+/* Lifelike idle micro-motion: slow weight shift layered on top of breathing.
+   Uses the individual translate/rotate properties so it composes with the
+   transform-based breathing keyframes instead of replacing them. */
+.living-actor[data-living-state="idle"][data-idle-motion="on"] .living-actor-body {
+  animation:
+    livingBreathe 4.2s ease-in-out infinite,
+    livingWeightShift 11s ease-in-out infinite;
 }
 .living-actor[data-living-state="listen"] .living-actor-body {
   animation: livingBreatheListen 3.8s ease-in-out infinite;
@@ -302,6 +318,18 @@ const LIVING_ACTOR_CSS = `
 }
 .living-actor[data-stage-paused="true"] .living-actor-body {
   animation-play-state: paused;
+}
+/* Wake: crisp attentive posture lift with a soft glow. Declared after the
+   paused rule so the perk always plays. */
+.living-actor[data-living-state="wake"] .living-actor-body {
+  animation: livingWakePerk 520ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  animation-play-state: running;
+  filter: drop-shadow(0 0 10px rgba(90, 225, 255, 0.55));
+}
+/* Walking fallback: if the walk clip is not decoded yet, step-bob the main
+   actor so it never just glides stiffly. */
+.living-actor[data-walking="true"][data-stage-ready="false"] .living-actor-body {
+  animation: livingWalkBob 640ms ease-in-out infinite;
 }
 
 .living-clip {
@@ -326,8 +354,8 @@ const LIVING_ACTOR_CSS = `
   pointer-events: none;
   border-radius: 50%;
   transition:
-    left var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1),
-    top var(--actor-move-ms) cubic-bezier(0.45, 0.05, 0.25, 1),
+    left var(--actor-move-ms) cubic-bezier(0.4, 0, 0.2, 1),
+    top var(--actor-move-ms) cubic-bezier(0.4, 0, 0.2, 1),
     transform 260ms cubic-bezier(0.22, 0.85, 0.36, 1),
     opacity 260ms ease,
     filter 260ms ease;
@@ -401,6 +429,7 @@ const LIVING_ACTOR_CSS = `
   bottom: 0;
   height: 100%;
   width: auto;
+  z-index: 3;
   transform: translateX(-50%);
   object-fit: contain;
   pointer-events: none;
@@ -409,6 +438,12 @@ const LIVING_ACTOR_CSS = `
 @keyframes livingBreathe {
   0%, 100% { transform: translateY(0) scale(1, 1) rotate(-0.25deg); }
   50% { transform: translateY(-1.2%) scale(1.004, 1.012) rotate(0.25deg); }
+}
+@keyframes livingWeightShift {
+  0%, 100% { translate: 0 0; rotate: 0deg; }
+  22% { translate: 0.35% 0; rotate: 0.35deg; }
+  50% { translate: 0 0.15%; rotate: 0deg; }
+  74% { translate: -0.35% 0; rotate: -0.35deg; }
 }
 @keyframes livingBreatheListen {
   0%, 100% { transform: translateY(0) scale(1, 1) rotate(0.4deg); }
@@ -421,6 +456,18 @@ const LIVING_ACTOR_CSS = `
 @keyframes livingSettle {
   0%, 100% { transform: translateY(0.6%) scale(1, 0.992); }
   50% { transform: translateY(0.3%) scale(1.002, 0.996); }
+}
+@keyframes livingWakePerk {
+  0% { transform: translateY(0.6%) scale(1, 0.99); }
+  60% { transform: translateY(-1.8%) scale(1.006, 1.018); }
+  100% { transform: translateY(-1.2%) scale(1.004, 1.012); }
+}
+@keyframes livingWalkBob {
+  0% { transform: translateY(0) rotate(-1.2deg); }
+  25% { transform: translateY(-2%) rotate(0deg); }
+  50% { transform: translateY(0) rotate(1.2deg); }
+  75% { transform: translateY(-2%) rotate(0deg); }
+  100% { transform: translateY(0) rotate(-1.2deg); }
 }
 @keyframes livingClipFadeA {
   from { opacity: 1; }
@@ -496,6 +543,8 @@ export function LivingActor(props: LivingActorProps) {
     lifeBusy,
     lifeDemo,
     lifeDemoRun,
+    waking,
+    onLog,
     onPoseChange,
     children,
   } = props;
@@ -532,6 +581,9 @@ export function LivingActor(props: LivingActorProps) {
   const loopRef = useRef<boolean>(false);
   const rafRef = useRef<number | null>(null);
   const interrupted = Boolean(lifeBusy || sleeping || talking || listening);
+  const isWaking = Boolean(waking);
+  // Anything that should cancel stage routines and wandering right now.
+  const stageBusy = interrupted || isWaking;
 
   const showView = useCallback((v: LifeView | null): void => {
     viewRef.current = v;
@@ -580,7 +632,14 @@ export function LivingActor(props: LivingActorProps) {
   }, [frame]);
 
   // Scheduler: cheap 1 s tick; routines only start when the stage is calm.
-  const canLife = STAGE_LIFE_ENABLED && active && !reducedMotion && !interrupted && !wanderPaused && !lifeDemo && !lifeDemoRun;
+  const canLife =
+    STAGE_LIFE_ENABLED &&
+    active &&
+    !reducedMotion &&
+    !stageBusy &&
+    !wanderPaused &&
+    !lifeDemo &&
+    !lifeDemoRun;
   useEffect(() => {
     if (!canLife) return undefined;
     schedRef.current = initialLifeScheduler(performance.now());
@@ -600,13 +659,13 @@ export function LivingActor(props: LivingActorProps) {
 
   // Interrupt: cancel instantly, glide home (<= 400 ms), drink vanishes at once.
   useEffect(() => {
-    if (!interrupted || !routineRef.current) return;
+    if (!stageBusy || !routineRef.current) return;
     const v = viewRef.current;
     routineRef.current = null;
     loopRef.current = false;
     returnRef.current = { fromX: v ? v.x : poseRef.current.x, fromDepth: v ? v.depth : 0, startAt: performance.now() };
     if (rafRef.current === null) rafRef.current = requestAnimationFrame(frame);
-  }, [interrupted, frame]);
+  }, [stageBusy, frame]);
 
   // Demo hooks for screenshots: static pose, or a looping routine.
   useEffect(() => {
@@ -633,9 +692,9 @@ export function LivingActor(props: LivingActorProps) {
     [],
   );
 
-  // Return smoothly to center when talking, sleeping, or reduced motion.
+  // Return smoothly to center when talking, sleeping, waking, or reduced motion.
   useEffect(() => {
-    if (!(talking || sleeping || reducedMotion || wanderPaused)) return;
+    if (!(talking || sleeping || reducedMotion || wanderPaused || isWaking)) return;
     const p = poseRef.current;
     if (
       p.x !== CENTER_POSE.x ||
@@ -644,15 +703,29 @@ export function LivingActor(props: LivingActorProps) {
     ) {
       commit(CENTER_POSE);
     }
-  }, [talking, sleeping, reducedMotion, wanderPaused, commit]);
+  }, [talking, sleeping, reducedMotion, wanderPaused, isWaking, commit]);
 
-  // Occasional tasteful wandering.
-  const canWander = active && !sleeping && !talking && !reducedMotion && !wanderPaused;
+  // Walking clip used while a wander move is in flight. Raw state is set by the
+  // wander timer; the effective value (below) is also derived-suppressed so a
+  // stale walk clip can never render in the same frame a blocker turns on.
+  const [wanderWalkClipState, setWanderWalkClipState] = useState<WanderWalkClip | null>(null);
+  const walkBlocked = Boolean(
+    talking || sleeping || reducedMotion || wanderPaused || interrupted || isWaking,
+  );
+  const wanderWalkClip: WanderWalkClip | null = walkBlocked ? null : wanderWalkClipState;
+  useEffect(() => {
+    if (walkBlocked) setWanderWalkClipState(null);
+  }, [walkBlocked]);
+
+  // Occasional tasteful wandering (paused while the stage is busy or waking).
+  const canWander =
+    active && !sleeping && !talking && !reducedMotion && !wanderPaused && !stageBusy;
   useEffect(() => {
     if (!canWander) return undefined;
 
     let wanderTimer: ReturnType<typeof setTimeout> | undefined;
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    let walkTimer: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;
 
     const schedule = (): void => {
@@ -660,11 +733,21 @@ export function LivingActor(props: LivingActorProps) {
         WANDER_MIN_MS + Math.random() * (WANDER_MAX_MS - WANDER_MIN_MS);
       wanderTimer = setTimeout(() => {
         if (cancelled) return;
-        const target = pickWanderTarget(poseRef.current);
+        const current = poseRef.current;
+        const target = pickWanderTarget(current);
+        if (Math.abs(target.x - current.x) > WALK_MIN_DX) {
+          setWanderWalkClipState(target.x < current.x ? "walk-left" : "walk-right");
+          if (walkTimer !== undefined) clearTimeout(walkTimer);
+          walkTimer = setTimeout(() => {
+            if (cancelled) return;
+            setWanderWalkClipState(null);
+          }, MOVE_MS);
+        }
         commit(target);
         // After arriving, relax the tilt back to upright (position unchanged).
         settleTimer = setTimeout(() => {
           if (cancelled) return;
+          setWanderWalkClipState(null);
           const p = poseRef.current;
           if (p.tiltDeg !== 0) {
             commit({ ...p, tiltDeg: 0 });
@@ -680,6 +763,8 @@ export function LivingActor(props: LivingActorProps) {
       cancelled = true;
       if (wanderTimer !== undefined) clearTimeout(wanderTimer);
       if (settleTimer !== undefined) clearTimeout(settleTimer);
+      if (walkTimer !== undefined) clearTimeout(walkTimer);
+      setWanderWalkClipState(null);
     };
   }, [canWander, commit]);
 
@@ -696,7 +781,15 @@ export function LivingActor(props: LivingActorProps) {
     return () => clearTimeout(t);
   }, [clipKey]);
 
-  const state = sleeping ? "sleep" : talking ? "talk" : listening ? "listen" : "idle";
+  const state = isWaking
+    ? "wake"
+    : sleeping
+      ? "sleep"
+      : talking
+        ? "talk"
+        : listening
+          ? "listen"
+          : "idle";
 
   const level = Number.isFinite(speechLevel) ? clamp(speechLevel, 0, 1) : 0;
   const glow = sleeping ? 0 : level;
@@ -714,7 +807,9 @@ export function LivingActor(props: LivingActorProps) {
   const lv = lifeView;
   const floorY = lv ? depthToFloorY(lv.depth) : pose.y;
   const scaleOut = round4(pose.scale * (lv ? depthToScale(lv.depth) : 1));
-  const stageUrl = lv && lv.clip !== "normal" ? stageClipUrl(lv.clip) : undefined;
+  const activeStageClip: string | null =
+    lv && lv.clip !== "normal" ? lv.clip : wanderWalkClip;
+  const stageUrl = activeStageClip ? stageClipUrl(activeStageClip) : undefined;
 
   // Stage video readiness: remember which URL has decoded a frame. Deriving
   // the boolean from the URL means it is false in the very same render that
@@ -731,15 +826,43 @@ export function LivingActor(props: LivingActorProps) {
     if (!stageUrl) setReadyStageUrl(null);
   }, [stageUrl]);
 
-  const drinkMix = lv && lv.clip === "idle-drink" ? clamp(lv.drink, 0, 1) : 1;
+  // If a stage/walk clip fails to decode, drop it and keep the main actor visible.
+  const handleStageVideoError = useCallback((): void => {
+    setWanderWalkClipState(null);
+    setReadyStageUrl(null);
+    if (onLog) onLog(`stage video-error ${activeStageClip}`);
+  }, [onLog, activeStageClip]);
+
+  const isDrinkClip = lv !== null && lv.clip === "idle-drink";
+  const drinkMix = isDrinkClip ? clamp(lv.drink, 0, 1) : 1;
+  // The body stays fully opaque until the stage video is ready (and, for
+  // non-drink clips, only vanishes after the video has faded in on top).
   const bodyOpacity = stageUrl && stageVideoReady ? 1 - drinkMix : 1;
+  const hidingBodyBehindStage = Boolean(stageUrl) && stageVideoReady && !isDrinkClip;
+  const bodyStyle: CSSProperties | undefined =
+    lv || stageUrl
+      ? {
+          opacity: bodyOpacity,
+          transition: hidingBodyBehindStage
+            ? "filter 120ms linear, opacity 0ms linear 120ms"
+            : "filter 120ms linear, opacity 150ms linear",
+        }
+      : undefined;
+
+  const lifeOpacity = lv
+    ? Number.isFinite(lv.opacity)
+      ? clamp(lv.opacity, 0, 1)
+      : 1
+    : 1;
+
+  const idleMotion = !interrupted && !reducedMotion;
 
   const style = {
     "--actor-x": lv ? lv.x : pose.x,
     "--actor-y": floorY,
     "--actor-scale": scaleOut,
-    "--life-opacity": lv ? lv.opacity : 1,
-    "--life-z": lv ? depthZIndex(floorY) : "auto",
+    "--life-opacity": lifeOpacity,
+    "--life-z": depthZIndex(floorY),
     "--actor-tilt": `${pose.tiltDeg}deg`,
     "--actor-lift": elevation,
     "--shadow-sx": shadow.scaleX,
@@ -763,11 +886,14 @@ export function LivingActor(props: LivingActorProps) {
       data-life-depth={lv ? round2(lv.depth) : 0}
       data-life-clip={lv ? lv.clip : "normal"}
       data-stage-paused={interrupted ? "true" : "false"}
+      data-walking={wanderWalkClip ? "true" : "false"}
+      data-stage-ready={stageVideoReady ? "true" : "false"}
+      data-idle-motion={idleMotion ? "on" : "off"}
       style={style}
     >
       <style>{LIVING_ACTOR_CSS}</style>
       <div className="living-reflection" aria-hidden="true" />
-            <div
+      <div
         className="living-shadow"
         data-shadow-scale={shadow.scaleX}
         aria-hidden="true"
@@ -775,14 +901,7 @@ export function LivingActor(props: LivingActorProps) {
       <div className="living-actor-mover">
         <div className="living-actor-flip">
           <div className="living-actor-lift">
-            <div
-              className="living-actor-body"
-              style={
-                lv
-                  ? { opacity: bodyOpacity, transition: "filter 120ms linear, opacity 150ms linear" }
-                  : undefined
-              }
-            >
+            <div className="living-actor-body" style={bodyStyle}>
               <div
                 className={fading ? "living-clip living-clip-fade" : "living-clip"}
                 data-fade-phase={fadeToken % 2 === 0 ? "a" : "b"}
@@ -792,12 +911,12 @@ export function LivingActor(props: LivingActorProps) {
             </div>
             {stageUrl ? (
               <video
-                key={lv?.clip}
+                key={activeStageClip ?? undefined}
                 className="living-stage-clip"
                 src={stageUrl}
                 style={{
                   opacity: stageVideoReady ? drinkMix : 0,
-                  transition: "opacity 150ms linear",
+                  transition: `opacity ${isDrinkClip ? 150 : 120}ms linear`,
                 }}
                 muted
                 loop
@@ -807,6 +926,7 @@ export function LivingActor(props: LivingActorProps) {
                 onLoadedData={markStageVideoReady}
                 onCanPlay={markStageVideoReady}
                 onPlaying={markStageVideoReady}
+                onError={handleStageVideoError}
                 aria-hidden="true"
               />
             ) : null}

@@ -10,6 +10,23 @@ function lineOf(transcript: string): string {
   return transcript.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
+/** Spoken phrases that press unmute. Checked before MUTE_PATTERNS. */
+const UNMUTE_PATTERNS: readonly RegExp[] = [
+  /\bunmute yourself\b/,
+  /\bunmute (?:the )?(?:mic|microphone|popp ?bot|pop ?bot)\b/,
+  /^(?:(?:hey|ok|okay)\s+)?(?:popp ?bot\s+|pop ?bot\s+)?(?:please\s+)?(?:can you\s+|could you\s+)?unmute(?:\s+(?:me|now|please|mic|the mic|microphone))?$/,
+  /\bturn (?:the )?mic(?:rophone)? (?:back )?on\b/,
+];
+
+/** Spoken phrases that press mute. */
+const MUTE_PATTERNS: readonly RegExp[] = [
+  /\bmute yourself\b/,
+  /\bmute (?:the )?(?:mic|microphone|popp ?bot|pop ?bot)\b/,
+  /^(?:(?:hey|ok|okay)\s+)?(?:popp ?bot\s+|pop ?bot\s+)?(?:please\s+)?(?:can you\s+|could you\s+)?mute(?:\s+(?:me|now|please|mic|the mic|microphone))?$/,
+  /\bgo on mute\b/,
+  /\bturn (?:the )?mic(?:rophone)? off\b/,
+];
+
 /**
  * The spoken control for the on-screen mute button.
  * Unmute is checked first so "unmute" and "unmute yourself" can never press mute.
@@ -17,10 +34,8 @@ function lineOf(transcript: string): string {
 export function selfMuteCommand(transcript: string): MuteCommand | null {
   const line = lineOf(transcript);
   if (!line) return null;
-  if (/\bunmute yourself\b/.test(line)) return "unmute";
-  if (/^(?:please )?(?:can you |could you )?unmute(?: please)?$/.test(line)) return "unmute";
-  if (/\bmute yourself\b/.test(line)) return "mute";
-  if (/^(?:please )?(?:can you |could you )?mute(?: please)?$/.test(line)) return "mute";
+  if (UNMUTE_PATTERNS.some((re) => re.test(line))) return "unmute";
+  if (MUTE_PATTERNS.some((re) => re.test(line))) return "mute";
   return null;
 }
 

@@ -22,7 +22,7 @@ import { useSecretary } from "../useSecretary";
 import { EmotePicker } from "./EmotePicker";
 import { ScanDialog } from "./ScanDialog";
 import { StatusPill } from "./StatusPill";
-import { MIC_BAR_COUNT, micBarHeights } from "../../secretary/mic-wave";
+import { MIC_BAR_COUNT, micBarHeights, smoothMicLevel } from "../../secretary/mic-wave";
 import { initialMotion, motionMode, stepMotion, type MotionState } from "../avatar-motion";
 import { funnyFromLine } from "../../secretary/funny";
 import { SettingsDialog } from "./SettingsDialog";
@@ -162,6 +162,8 @@ export function SecretaryOverlay({
   const motionRef = useRef<MotionState>(initialMotion(1100, 700, 480, 640));
   const saver = false;
   const smoothed = useRef(0);
+  const meterLevelRef = useRef(0);
+  const lastMeterMsRef = useRef(0);
   const funnyUntil = useRef(0);
   const [actorPose, setActorPose] = useState({ x: 0.5, y: 0.75 });
   const [flipActive, setFlipActive] = useState(false);
@@ -380,8 +382,8 @@ export function SecretaryOverlay({
       const fittedW = Math.round(fittedH * (240 / 320));
       motionRef.current = stepMotion(current, now, width, height, fittedW, fittedH);
       const liveLevel = desk.levelRef.current;
-      const jamieTalking = (demo === "listen" || (desk.micLive && liveLevel >= SPEECH_GATE)) && !(desk.muted || demo === "mute");
-      const micLevel = jamieTalking ? (demo === "listen" ? 0.62 : liveLevel) : 0;
+      const meterMuted = desk.muted || demo === "mute";
+      const jamieTalking = (demo === "listen" || (desk.micLive && liveLevel >= SPEECH_GATE)) && !meterMuted;
       const node = ringRef.current;
       if (node) {
         node.style.width = `${fittedW}px`;
@@ -393,7 +395,20 @@ export function SecretaryOverlay({
       }
       const micControl = micControlRef.current;
       if (micControl) micControl.dataset.speaking = jamieTalking ? "true" : "false";
-      const heights = micBarHeights(micLevel, now, jamieTalking);
+
+      // Mic meter: fast attack / gentle release, driven by the smoothed level.
+      const dtMs = lastMeterMsRef.current > 0 ? Math.max(0, Math.min(100, now - lastMeterMsRef.current)) : 16;
+      lastMeterMsRef.current = now;
+      let smoothed = 0;
+      if (meterMuted) {
+        meterLevelRef.current = 0;
+      } else {
+        const rawTarget = demo === "listen" ? 0.62 : desk.micLive ? liveLevel : liveLevel >= SPEECH_GATE ? liveLevel : 0;
+        smoothed = smoothMicLevel(meterLevelRef.current, rawTarget, dtMs);
+        meterLevelRef.current = smoothed;
+      }
+      const meterActive = (demo === "listen" || smoothed >= SPEECH_GATE) && !meterMuted;
+      const heights = micBarHeights(smoothed, now, meterActive);
       heights.forEach((height, index) => {
         const bar = barRefs.current[index];
         if (bar) bar.style.height = `${height.toFixed(1)}px`;
@@ -775,6 +790,7 @@ export function SecretaryOverlay({
             onCatClick={() => triggerCatMeow("click")}
             onCatPounce={() => triggerCatMeow("pounce")}
             onBallKick={triggerBallKick}
+            onCatLog={(line) => bridge.deskLog(line)}
           />
           {showPoppVideo ? (
             <LivingActor
@@ -792,6 +808,8 @@ export function SecretaryOverlay({
               lifeDemoRun={lifeDemoRun}
               wanderPaused={demoScene !== undefined || lifeDemo !== undefined || lifeDemoRun !== undefined}
               onPoseChange={setActorPose}
+              waking={wakeClip || desk.state.phase === "waking"}
+              onLog={(line) => bridge.deskLog(line)}
             >
               <div
                 className={`popbot-native-emote${isSleep ? " is-sleep" : ""}`}
@@ -825,6 +843,7 @@ export function SecretaryOverlay({
                     });
                     setPicked(null);
                   }}
+                  onLog={(line) => bridge.deskLog(line)}
                 />
               </div>
             </LivingActor>
