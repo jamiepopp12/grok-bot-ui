@@ -757,6 +757,9 @@ $script:WinCheckOk = $false
 $script:GrokWinElements = @()
 $script:GrokWinHwnds = @()
 $script:GrokWinPids = @()
+$script:GrokWinCachedAt = [DateTime]::MinValue
+$script:GrokWinCacheTtlSec = 15
+$script:GrokWinCacheHit = $false
 $script:NameCacheReq = $null
 try {
   if (-not ("GrokNative.GrokWinCheck" -as [type])) {
@@ -769,13 +772,23 @@ public static int PidOf(IntPtr h) { uint p = 0; GetWindowThreadProcessId(h, out 
   $script:WinCheckOk = [bool]("GrokNative.GrokWinCheck" -as [type])
 } catch { $script:WinCheckOk = $false }
 
-# Returns the cached Grok window elements when the cached pids are still Grok processes and a fresh HwndsFor returns exactly the cached hwnds; else $null.
+# Drops every cached Grok window element so the next Get-GrokWindows does a fresh discovery.
+function Clear-GrokWindowCache {
+  $script:GrokWinElements = @()
+  $script:GrokWinHwnds = @()
+  $script:GrokWinPids = @()
+  $script:GrokWinCachedAt = [DateTime]::MinValue
+}
+
+# Returns the cached Grok window elements when the cache is younger than the TTL, the cached pids are still Grok processes,
+# and a fresh HwndsFor returns exactly the cached hwnds; else $null.
 function Get-CachedGrokWindows {
   if (-not $script:WinCheckOk) { return $null }
   $els = @($script:GrokWinElements)
   $hw = @($script:GrokWinHwnds)
   $pp = @($script:GrokWinPids)
   if ($els.Count -eq 0 -or $hw.Count -ne $els.Count -or $pp.Count -ne $els.Count) { return $null }
+  if ($script:GrokWinCachedAt -eq [DateTime]::MinValue -or ((Get-Date) - $script:GrokWinCachedAt).TotalSeconds -ge $script:GrokWinCacheTtlSec) { return $null }
   try {
     $uniq = [int[]]@($pp | ForEach-Object { [int]$_ } | Sort-Object -Unique)
     foreach ($p in $uniq) {
@@ -830,11 +843,28 @@ function Get-SnapshotElements($window) {
   }
 }
 
+# True when a cached snapshot holds no Button/ListItem/Custom/Group/Hyperlink controls (or only the window element itself).
+function Test-SnapshotEmpty($snap) {
+  if (-not $snap -or -not [bool]$snap.cached) { return $false }
+  $els = @($snap.elements)
+  if ($els.Count -le 1) { return $true }
+  foreach ($element in $els) {
+    $type = ""
+    try { $type = [string]$element.Cached.ControlType.ProgrammaticName } catch { continue }
+    if ($type -match "Button|ListItem|Custom|Group|Hyperlink") { return $false }
+  }
+  return $true
+}
+
 function Get-GrokWindows {
   $script:WindowMiss = ""
   $cached = Get-CachedGrokWindows
-  if ($null -ne $cached) { return $cached }
-  $script:GrokWinElements = @()
+  if ($null -ne $cached) {
+    $script:GrokWinCacheHit = $true
+    return $cached
+  }
+  $script:GrokWinCacheHit = $false
+  Clear-GrokWindowCache
   $ids = New-Object System.Collections.Generic.List[int]
   $other = @()
   foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
@@ -894,8 +924,9 @@ function Get-GrokWindows {
         $script:GrokWinElements = @($found)
         $script:GrokWinHwnds = @($foundHwnds | ForEach-Object { [int64]$_ })
         $script:GrokWinPids = @($foundPids)
+        $script:GrokWinCachedAt = Get-Date
       }
-    } catch { $script:GrokWinElements = @() }
+    } catch { Clear-GrokWindowCache }
   }
   return $found
 }
@@ -1086,79 +1117,96 @@ function Invoke-Allowed($element) {
   return $true
 }
 
+function New-NoWindowSnapshot($id, $seq) {
+  $why = [string]$script:WindowMiss
+  if (-not $why) { $why = "unspecified" }
+  return @{
+    id = $id; ok = $false; error = "no_window"; ready = $false; call = "unknown"; connecting = $false
+    hangup = $false; mute = "unknown"; muted = $null; start = $false; returnToCall = $false; endChatModal = $false
+    treeReady = $false; seq = $seq
+    startName = ""; hangupName = ""; muteName = ""; returnName = ""; modalNames = @(); modalOpen = $false
+    cancelName = ""; endAndChatName = ""; endChat = $false
+    windows = 0; signals = @(); candidates = @(); note = $why
+  }
+}
+
 function Get-Snapshot($id) {
   $script:SnapSeq++
   $seq = $script:SnapSeq
   $windows = @(Get-GrokWindows)
-  if ($windows.Count -eq 0) {
-    $why = [string]$script:WindowMiss
-    if (-not $why) { $why = "unspecified" }
-    return @{
-      id = $id; ok = $false; error = "no_window"; ready = $false; call = "unknown"; connecting = $false
-      hangup = $false; mute = "unknown"; muted = $null; start = $false; returnToCall = $false; endChatModal = $false
-      treeReady = $false; seq = $seq
-      startName = ""; hangupName = ""; muteName = ""; returnName = ""; modalNames = @(); modalOpen = $false
-      cancelName = ""; endAndChatName = ""; endChat = $false
-      windows = 0; signals = @(); candidates = @(); note = $why
-    }
-  }
-  $startName = ""
-  $hangupName = ""
-  $returnName = ""
-  $muteName = ""
-  $muteState = "unknown"
-  $endAndChatName = ""
-  $cancelName = ""
-  $treeReady = $false
-  $signals = @()
-  $candidates = @()
-  $titles = @()
-  $connecting = $false
-  foreach ($window in $windows) {
-    try {
-      $title = ""
+  if ($windows.Count -eq 0) { return (New-NoWindowSnapshot $id $seq) }
+  $usedCache = [bool]$script:GrokWinCacheHit
+  $retried = $false
+  while ($true) {
+    $startName = ""
+    $hangupName = ""
+    $returnName = ""
+    $muteName = ""
+    $muteState = "unknown"
+    $endAndChatName = ""
+    $cancelName = ""
+    $treeReady = $false
+    $signals = @()
+    $candidates = @()
+    $titles = @()
+    $connecting = $false
+    foreach ($window in $windows) {
       try {
-        $hwndVal = [int64]$window.Current.NativeWindowHandle
-        if ($hwndVal -ne 0) {
-          $sb = New-Object System.Text.StringBuilder 512
-          $n = [SecretaryHost.Native]::GetWindowText([IntPtr]$hwndVal, $sb, $sb.Capacity)
-          if ($n -gt 0) { $title = $sb.ToString() }
-        }
-      } catch { $title = "" }
-      if (-not $title) { $title = [string]$window.Current.Name }
-      if ($title -and $titles -notcontains $title) { $titles += $title }
-    } catch {}
-    if (-not $connecting) { $connecting = Test-Connecting $window }
-    $snap = Get-SnapshotElements $window
-    $useCache = [bool]$snap.cached
-    foreach ($element in @($snap.elements)) {
-      $type = ""
-      try { if ($useCache) { $type = [string]$element.Cached.ControlType.ProgrammaticName } else { $type = [string]$element.Current.ControlType.ProgrammaticName } } catch { continue }
-      if ($type -match "Button|ListItem|Custom|Group|Hyperlink") { $treeReady = $true }
-      $button = $type -eq "ControlType.Button"
-      $link = $type -eq "ControlType.Hyperlink"
-      if (-not $button -and -not $link) { continue }
-      $text = ""
-      try { if ($useCache) { $text = [string]$element.Cached.Name } else { $text = [string]$element.Current.Name } } catch { continue }
-      if (-not $text) { continue }
-      $isReturn = Test-ReturnName $text
-      if ($link -and -not $isReturn) { continue }
-      # Chat messages must never impersonate call controls.
-      if (Test-InTranscript $element) { continue }
-      if ($candidates.Count -lt 16 -and $text.Length -le 80 -and -not ($candidates -contains $text)) { $candidates += $text }
-      $isLive = $button -and (Test-ExactName $text $script:LiveSignals)
-      if (($isLive -or $isReturn) -and -not ($signals -contains $text)) { $signals += $text }
-      if ($isReturn -and -not $returnName) { $returnName = $text }
-      if (-not $button) { continue }
-      if ((Test-StartName $text) -and -not $startName) { $startName = $text.Trim() }
-      if ((Test-HangupName $text) -and -not $hangupName) { $hangupName = $text.Trim() }
-      if ((Test-MuteName $text) -and -not $muteName) {
-        $muteName = $text.Trim()
-        $muteState = Get-ToggleStateText $element
+        $title = ""
+        try {
+          $hwndVal = [int64]$window.Current.NativeWindowHandle
+          if ($hwndVal -ne 0) {
+            $sb = New-Object System.Text.StringBuilder 512
+            $n = [SecretaryHost.Native]::GetWindowText([IntPtr]$hwndVal, $sb, $sb.Capacity)
+            if ($n -gt 0) { $title = $sb.ToString() }
+          }
+        } catch { $title = "" }
+        if (-not $title) { $title = [string]$window.Current.Name }
+        if ($title -and $titles -notcontains $title) { $titles += $title }
+      } catch {}
+      if (-not $connecting) { $connecting = Test-Connecting $window }
+      $snap = Get-SnapshotElements $window
+      # A cold or stale Chromium tree can return a cached scan with no web controls. Fall back to the uncached walk.
+      if (Test-SnapshotEmpty $snap) {
+        $snap = @{ cached = $false; elements = @(Get-WindowElements $window) }
       }
-      if ((Test-ExactName $text $script:EndAndChatNames) -and -not $endAndChatName) { $endAndChatName = $text.Trim() }
-      if ((Test-ExactName $text $script:CancelNames) -and -not $cancelName) { $cancelName = $text.Trim() }
+      $useCache = [bool]$snap.cached
+      foreach ($element in @($snap.elements)) {
+        $type = ""
+        try { if ($useCache) { $type = [string]$element.Cached.ControlType.ProgrammaticName } else { $type = [string]$element.Current.ControlType.ProgrammaticName } } catch { continue }
+        if ($type -match "Button|ListItem|Custom|Group|Hyperlink") { $treeReady = $true }
+        $button = $type -eq "ControlType.Button"
+        $link = $type -eq "ControlType.Hyperlink"
+        if (-not $button -and -not $link) { continue }
+        $text = ""
+        try { if ($useCache) { $text = [string]$element.Cached.Name } else { $text = [string]$element.Current.Name } } catch { continue }
+        if (-not $text) { continue }
+        $isReturn = Test-ReturnName $text
+        if ($link -and -not $isReturn) { continue }
+        # Chat messages must never impersonate call controls.
+        if (Test-InTranscript $element) { continue }
+        if ($candidates.Count -lt 16 -and $text.Length -le 80 -and -not ($candidates -contains $text)) { $candidates += $text }
+        $isLive = $button -and (Test-ExactName $text $script:LiveSignals)
+        if (($isLive -or $isReturn) -and -not ($signals -contains $text)) { $signals += $text }
+        if ($isReturn -and -not $returnName) { $returnName = $text }
+        if (-not $button) { continue }
+        if ((Test-StartName $text) -and -not $startName) { $startName = $text.Trim() }
+        if ((Test-HangupName $text) -and -not $hangupName) { $hangupName = $text.Trim() }
+        if ((Test-MuteName $text) -and -not $muteName) {
+          $muteName = $text.Trim()
+          $muteState = Get-ToggleStateText $element
+        }
+        if ((Test-ExactName $text $script:EndAndChatNames) -and -not $endAndChatName) { $endAndChatName = $text.Trim() }
+        if ((Test-ExactName $text $script:CancelNames) -and -not $cancelName) { $cancelName = $text.Trim() }
+      }
     }
+    # Done when the tree is ready, or when this pass already used fresh windows, or when we already retried once.
+    if ($treeReady -or -not $usedCache -or $retried) { break }
+    # Cached windows gave an empty tree: drop the cache and scan once more against fresh windows.
+    Clear-GrokWindowCache
+    $retried = $true
+    $windows = @(Get-GrokWindows)
+    if ($windows.Count -eq 0) { return (New-NoWindowSnapshot $id $seq) }
   }
   $call = "unknown"
   if ($hangupName) { $call = "live" }
@@ -1206,8 +1254,8 @@ function Find-ReturnLive {
   return $null
 }
 
-# Strict Button lookup: ControlType.Button, exact name from $names, not inside the transcript.
-function Find-ButtonByName($names) {
+# One strict Button scan over the current Grok windows.
+function Find-ButtonByNameScan($names) {
   foreach ($window in @(Get-GrokWindows)) {
     foreach ($element in @(Get-Buttons $window)) {
       if (-not (Test-Button $element)) { continue }
@@ -1215,6 +1263,18 @@ function Find-ButtonByName($names) {
       if (Test-InTranscript $element) { continue }
       return $element
     }
+  }
+  return $null
+}
+
+# Strict Button lookup: ControlType.Button, exact name from $names, not inside the transcript.
+# A miss on cached windows clears the cache and retries once against fresh windows.
+function Find-ButtonByName($names) {
+  $found = Find-ButtonByNameScan $names
+  if ($null -ne $found) { return $found }
+  if ($script:GrokWinCacheHit) {
+    Clear-GrokWindowCache
+    return (Find-ButtonByNameScan $names)
   }
   return $null
 }
@@ -1306,13 +1366,36 @@ function Invoke-VerifiedStartPoint {
   return Invoke-Allowed $element
 }
 
+# Collects Buttons from every window. A stale window that throws is skipped instead of failing the whole pass.
+function Get-AllButtons($windows) {
+  $buttons = @()
+  foreach ($one in @($windows)) {
+    try { $buttons += @(Get-Buttons $one) } catch {}
+  }
+  return $buttons
+}
+
 function Invoke-Sidebar($id, $queries) {
   $windows = @(Get-GrokWindows)
   if ($windows.Count -eq 0) { return @{ id = $id; ok = $false; error = "no_window" } }
   if (@($queries).Count -eq 0) { return @{ id = $id; ok = $false; error = "no-queries"; name = "" } }
-  $buttons = @()
-  foreach ($one in $windows) { $buttons += @(Get-Buttons $one) }
+  $buttons = @(Get-AllButtons $windows)
   $chosen = Find-Sidebar $buttons $queries
+  if (-not $chosen) {
+    # Stale or cold window tree: drop the cache, let the web tree wake up, then retry on fresh windows for up to 1500 ms.
+    Clear-GrokWindowCache
+    [void](Wait-GrokWebTree)
+    $deadline = (Get-Date).AddMilliseconds(1500)
+    while ($true) {
+      Clear-GrokWindowCache
+      $windows = @(Get-GrokWindows)
+      $buttons = @(Get-AllButtons $windows)
+      $chosen = Find-Sidebar $buttons $queries
+      if ($chosen) { break }
+      if ((Get-Date) -ge $deadline) { break }
+      Start-Sleep -Milliseconds 150
+    }
+  }
   if (-not $chosen) { return @{ id = $id; ok = $false; error = "sidebar-miss"; name = "" } }
   $name = Get-ButtonName $chosen
   try {

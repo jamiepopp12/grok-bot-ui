@@ -53,6 +53,13 @@ const BALL_GONE_MS = 9000;        // hidden before next appearance (fade + gone 
 const BALL_APPEAR_MS = 400;
 const GRAVITY = 2.4;
 
+/** Max time (ms) to wait for the incoming cat video slot before revealing it anyway. */
+const CAT_VIDEO_REVEAL_FALLBACK_MS = 250;
+/** Vertical distance (room units) at which the cat counts as "passing in front of" Popp Bot. */
+const CAT_CROSS_CLEARANCE_Y = 0.06;
+/** How far in front of (below) Popp Bot the cat walks when crossing to the other side. */
+const CAT_CROSS_OFFSET_Y = 0.08;
+
 const CAT_CLIP_GLOB = import.meta.glob("../../../assets/popbot/cat/*.webm", {
   eager: true,
   import: "default",
@@ -215,6 +222,47 @@ function steerOutside(c: CatState, actorX: number, gap: number, step: number): v
   c.x += Math.sign(tx - c.x) * m;
 }
 
+/** Modes in which the cat actively travels to a target and may walk past Popp Bot. */
+function isTravelMode(mode: CatMode): boolean {
+  return mode === "wander" || mode === "trot" || mode === "chase";
+}
+
+/** True when the cat is travelling to a target on the opposite side of Popp Bot. */
+function isCrossing(c: CatState, actorX: number, sleeping: boolean): boolean {
+  return !sleeping && isTravelMode(c.mode) && (c.x - actorX) * (c.targetX - actorX) < 0;
+}
+
+/**
+ * Lane (y) the cat walks along when passing in front of Popp Bot. Normally just in front
+ * (actorY + 0.08). If clamping to the floor would leave less than the clearance needed to
+ * skip the footprint push-out, the lane behind Popp Bot is used instead so the cat never
+ * gets pinned against an invisible wall.
+ */
+function crossLaneY(actorY: number): number {
+  const front = clamp(actorY + CAT_CROSS_OFFSET_Y, FLOOR_MIN_Y, FLOOR_MAX_Y);
+  if (Math.abs(front - actorY) >= CAT_CROSS_CLEARANCE_Y) return front;
+  const back = clamp(actorY - CAT_CROSS_OFFSET_Y, FLOOR_MIN_Y, FLOOR_MAX_Y);
+  return Math.abs(back - actorY) > Math.abs(front - actorY) ? back : front;
+}
+
+/**
+ * Move toward (c.targetX, c.targetY). When the target is on the other side of Popp Bot the
+ * cat first drifts to the crossing lane and heads for (c.targetX, crossY) instead.
+ * Returns true only when it arrived at the real target.
+ */
+function travelToTarget(
+  c: CatState, actorX: number, actorY: number, sleeping: boolean, speed: number, step: number,
+): boolean {
+  if (isCrossing(c, actorX, sleeping)) {
+    const crossY = crossLaneY(actorY);
+    const dy = crossY - c.y;
+    c.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.22 * step);
+    advance(c, c.targetX, crossY, speed, step);
+    return false;
+  }
+  return advance(c, c.targetX, c.targetY, speed, step);
+}
+
 export function stepCatBehavior(
   cat: CatState,
   actorX: number,
@@ -247,7 +295,7 @@ export function stepCatBehavior(
         c.mode = "chase";
         c.targetX = resolveOutside(ballTarget.x, actorX, gap);
         c.targetY = clamp(ballTarget.y, FLOOR_MIN_Y, FLOOR_MAX_Y);
-        advance(c, c.targetX, c.targetY, 0.34, step);
+        travelToTarget(c, actorX, actorY, sleeping, 0.34, step);
         c.facing = faceBall;
       } else {
         c.mode = "pounce";
@@ -268,7 +316,7 @@ export function stepCatBehavior(
         c.targetY = clamp(actorY, FLOOR_MIN_Y, FLOOR_MAX_Y);
       }
       const speed = c.mode === "wander" ? 0.14 : 0.22;
-      if (advance(c, c.targetX, c.targetY, speed, step)) {
+      if (travelToTarget(c, actorX, actorY, sleeping, speed, step)) {
         c.mode = "sit";
         c.modeUntil = now + 1500 + Math.random() * 1500;
       }
@@ -277,8 +325,12 @@ export function stepCatBehavior(
 
   c.y = clamp(c.y, FLOOR_MIN_Y, FLOOR_MAX_Y);
   // steerOutside is a no-op when the cat is already outside the footprint, so a sitting cat
-  // outside stays put; a sitting cat inside Popp Bot is steered out gently.
-  steerOutside(c, actorX, gap, step);
+  // outside stays put; a sitting cat inside Popp Bot is steered out gently. It is skipped only
+  // while the cat is actively travelling (wander/trot/chase) and is far enough in y from Popp
+  // Bot to walk past it (crossing in front), which removes the invisible wall at actorX +/- gap.
+  const passingInFront =
+    !sleeping && isTravelMode(c.mode) && Math.abs(c.y - actorY) >= CAT_CROSS_CLEARANCE_Y;
+  if (!passingInFront) steerOutside(c, actorX, gap, step);
   c.x = clamp(c.x, BALL_MIN_X, BALL_MAX_X);
   // Hard per-frame cap on total displacement (advance + steering + clamps): never jump.
   const maxMove = CAT_MAX_SPEED * step;
@@ -409,6 +461,33 @@ function EnergyBall({ spin }: { spin: number }) {
   );
 }
 
+/* ---------- cat video double buffer helpers ---------- */
+
+type CatSlot = "A" | "B";
+
+/** play() that never throws or leaves an unhandled rejection (autoplay policy, jsdom, no src). */
+function tryPlay(v: HTMLVideoElement): void {
+  try {
+    const p = v.play() as Promise<void> | undefined;
+    if (p && typeof p.catch === "function") p.catch(() => undefined);
+  } catch { /* not playable yet */ }
+}
+
+/** Style for one of the two persistent cat video slots. */
+function catSlotStyle(active: boolean): CSSProperties {
+  return {
+    position: "absolute",
+    inset: 0,
+    width: "100%",
+    height: "100%",
+    objectFit: "contain",
+    display: "block",
+    pointerEvents: "none",
+    opacity: active ? 1 : 0,
+    zIndex: active ? 1 : 0,
+  };
+}
+
 /* ---------- component ---------- */
 
 interface BallCycle {
@@ -434,7 +513,10 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
     ball: { x: 0.5, y: 0.8, vx: 0, vy: 0, spin: 0 },
   });
   const lastKeyRef = useRef<number | undefined>(props.ballPlayKey);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoARef = useRef<HTMLVideoElement | null>(null);
+  const videoBRef = useRef<HTMLVideoElement | null>(null);
+  const [activeSlot, setActiveSlot] = useState<CatSlot>("A");
+  const activeSlotRef = useRef<CatSlot>("A");
   const [sim, setSim] = useState<ViewPose>({ cat: INITIAL_CAT, ball: null, spin: 0, lift: 0, seek: null });
 
   const isDemo = demoScene !== undefined;
@@ -555,12 +637,123 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
   const clipId = catClipForMode(cat.mode, sleeping, inCall);
   const url = catClipUrl(clipId);
 
+  /* ---- cat video: two persistent slots (never re-keyed / unmounted by clip changes) ---- */
+  // Initial url is rendered into slot A (SSR + first paint). After that every src change is
+  // done imperatively on the hidden slot, so React never rewrites a src attribute (which would
+  // restart loading and flash).
+  const initialUrlRef = useRef<string | undefined>(url);
+  const slotUrlRef = useRef<Record<CatSlot, string | undefined>>({ A: url, B: undefined });
+  const propsPausedRef = useRef(propsPaused);
+  propsPausedRef.current = propsPaused;
+  const seekRef = useRef<number | null>(seek);
+  seekRef.current = seek;
+
+  const getSlot = (s: CatSlot): HTMLVideoElement | null => (s === "A" ? videoARef.current : videoBRef.current);
+
+  // If the layer was hidden (returns null) the <video> elements are recreated; re-sync their src.
   useEffect(() => {
-    const v = videoRef.current;
+    if (!visible) return;
+    (["A", "B"] as const).forEach((s) => {
+      const el = getSlot(s);
+      const want = slotUrlRef.current[s];
+      if (el && want && el.getAttribute("src") !== want) el.src = want;
+    });
+  }, [visible]);
+
+  // Clip change: load the new url into the hidden slot, reveal it once it has a frame.
+  useEffect(() => {
+    if (!visible || !url) return undefined;
+    const cur = activeSlotRef.current;
+    const nxt: CatSlot = cur === "A" ? "B" : "A";
+    const nv = getSlot(nxt);
+    const ov = getSlot(cur);
+    if (slotUrlRef.current[cur] === url) {
+      // Already showing this clip; drop any abandoned pending load on the hidden slot.
+      nv?.pause();
+      return undefined;
+    }
+    if (!nv) return undefined;
+    const incoming: HTMLVideoElement = nv;
+
+    let done = false;
+    let timer: number | undefined;
+    const detach = (): void => {
+      incoming.removeEventListener("loadeddata", reveal);
+      incoming.removeEventListener("canplay", reveal);
+      if (timer !== undefined) { window.clearTimeout(timer); timer = undefined; }
+    };
+    function reveal(): void {
+      if (done) return;
+      done = true;
+      detach();
+      const sk = seekRef.current;
+      if (sk != null) {
+        try { incoming.pause(); incoming.currentTime = sk; } catch { /* seek not ready yet */ }
+      } else if (!propsPausedRef.current) {
+        tryPlay(incoming);
+      }
+      activeSlotRef.current = nxt;
+      setActiveSlot(nxt);
+      // Previous slot stays visible until now; stop it once the incoming one is on screen.
+      ov?.pause();
+    }
+
+    nv.addEventListener("loadeddata", reveal);
+    nv.addEventListener("canplay", reveal);
+    timer = window.setTimeout(reveal, CAT_VIDEO_REVEAL_FALLBACK_MS);
+
+    let reused = false;
+    if (slotUrlRef.current[nxt] === url) {
+      // Hidden slot still holds this exact clip: rewind instead of reloading.
+      reused = true;
+      try { nv.currentTime = 0; } catch { /* not seekable yet */ }
+    } else {
+      nv.src = url;
+      slotUrlRef.current[nxt] = url;
+    }
+
+    if (!propsPausedRef.current && seekRef.current == null) tryPlay(nv);
+    else nv.pause();
+
+    if (reused && nv.readyState >= 2) reveal();
+
+    return () => {
+      done = true;
+      detach();
+    };
+  }, [url, visible]);
+
+  // Play / pause the active slot. Covers propsPaused true -> false (wake / unpause): play now and
+  // retry on loadeddata/canplay if the element is not decoded yet (readyState < 2).
+  useEffect(() => {
+    if (!visible) return undefined;
+    const v = getSlot(activeSlot);
     if (!v) return undefined;
-    if (propsPaused) v.pause();
-    else if (seek == null) void v.play()?.catch(() => undefined);
-    if (seek == null) return undefined;
+    if (propsPaused) {
+      v.pause();
+      return undefined;
+    }
+    if (seek != null) return undefined;
+    if (!url || slotUrlRef.current[activeSlot] !== url) return undefined; // swap in flight plays the incoming slot
+    tryPlay(v);
+    if (v.readyState >= 2) return undefined;
+    const retry = (): void => {
+      if (!propsPausedRef.current && seekRef.current == null) tryPlay(v);
+    };
+    v.addEventListener("loadeddata", retry);
+    v.addEventListener("canplay", retry);
+    return () => {
+      v.removeEventListener("loadeddata", retry);
+      v.removeEventListener("canplay", retry);
+    };
+  }, [visible, activeSlot, url, seek, propsPaused]);
+
+  // Demo scenes: pause the active slot on the requested frame (shown immediately).
+  useEffect(() => {
+    if (!visible || seek == null) return undefined;
+    const v = getSlot(activeSlot);
+    if (!v) return undefined;
+    if (!url || slotUrlRef.current[activeSlot] !== url) return undefined; // swap in flight seeks on reveal
     const apply = (): void => {
       try { v.pause(); v.currentTime = seek; } catch { /* seek not ready yet */ }
     };
@@ -571,13 +764,14 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       v.removeEventListener("loadeddata", apply);
       v.removeEventListener("canplay", apply);
     };
-  }, [clipId, url, seek, propsPaused]);
+  }, [visible, activeSlot, url, seek]);
 
   if (!visible) return null;
 
   const showBall = !!ball && ball.visible && ball.opacity > 0;
   const hn = ball ? clamp(ball.height / 0.2, 0, 1) : 0;
   const catShadowScale = 1 - 0.3 * lift;
+  const videoPreload = propsPaused ? "metadata" : "auto";
 
   return (
     <div
@@ -645,16 +839,25 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
         }}
       >
         <video
-          key={clipId}
-          ref={videoRef}
-          src={url}
-          autoPlay={!propsPaused}
-          preload={propsPaused ? "none" : "metadata"}
+          ref={videoARef}
+          data-slot="A"
+          src={initialUrlRef.current}
+          preload={videoPreload}
           loop
           muted
           playsInline
           className="room-cat-video"
-          style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", pointerEvents: "none" }}
+          style={catSlotStyle(activeSlot === "A")}
+        />
+        <video
+          ref={videoBRef}
+          data-slot="B"
+          preload={videoPreload}
+          loop
+          muted
+          playsInline
+          className="room-cat-video"
+          style={catSlotStyle(activeSlot === "B")}
         />
       </div>
 

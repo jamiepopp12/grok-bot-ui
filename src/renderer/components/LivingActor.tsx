@@ -308,6 +308,10 @@ const LIVING_ACTOR_CSS = `
   position: absolute;
   inset: 0;
 }
+/* The inner EmotePlayer already double-buffers clips with its own crossfade,
+   so this wrapper must never dip below opacity 1 (that caused a blank flash
+   on every clip change). The A/B animation names are kept so the animation
+   still restarts on each change; they just hold opacity at 1. */
 .living-clip.living-clip-fade[data-fade-phase="a"] {
   animation: livingClipFadeA ${CLIP_FADE_MS}ms ease-out both;
 }
@@ -419,11 +423,11 @@ const LIVING_ACTOR_CSS = `
   50% { transform: translateY(0.3%) scale(1.002, 0.996); }
 }
 @keyframes livingClipFadeA {
-  from { opacity: 0; }
+  from { opacity: 1; }
   to { opacity: 1; }
 }
 @keyframes livingClipFadeB {
-  from { opacity: 0; }
+  from { opacity: 1; }
   to { opacity: 1; }
 }
 @keyframes livingFlip360 {
@@ -711,8 +715,24 @@ export function LivingActor(props: LivingActorProps) {
   const floorY = lv ? depthToFloorY(lv.depth) : pose.y;
   const scaleOut = round4(pose.scale * (lv ? depthToScale(lv.depth) : 1));
   const stageUrl = lv && lv.clip !== "normal" ? stageClipUrl(lv.clip) : undefined;
+
+  // Stage video readiness: remember which URL has decoded a frame. Deriving
+  // the boolean from the URL means it is false in the very same render that
+  // stageUrl changes (no stale-true frame that could blank the main actor),
+  // i.e. it resets to false whenever stageUrl changes.
+  const [readyStageUrl, setReadyStageUrl] = useState<string | null>(null);
+  const stageVideoReady = stageUrl !== undefined && readyStageUrl === stageUrl;
+  const markStageVideoReady = useCallback((): void => {
+    setReadyStageUrl(stageUrl ?? null);
+  }, [stageUrl]);
+  // Clear when the stage clip goes away so a later reuse of the same URL
+  // starts from "not ready" again.
+  useEffect(() => {
+    if (!stageUrl) setReadyStageUrl(null);
+  }, [stageUrl]);
+
   const drinkMix = lv && lv.clip === "idle-drink" ? clamp(lv.drink, 0, 1) : 1;
-  const bodyOpacity = stageUrl ? 1 - drinkMix : 1;
+  const bodyOpacity = stageUrl && stageVideoReady ? 1 - drinkMix : 1;
 
   const style = {
     "--actor-x": lv ? lv.x : pose.x,
@@ -775,12 +795,18 @@ export function LivingActor(props: LivingActorProps) {
                 key={lv?.clip}
                 className="living-stage-clip"
                 src={stageUrl}
-                style={{ opacity: drinkMix }}
+                style={{
+                  opacity: stageVideoReady ? drinkMix : 0,
+                  transition: "opacity 150ms linear",
+                }}
                 muted
                 loop
                 autoPlay
                 playsInline
-                preload="none"
+                preload="auto"
+                onLoadedData={markStageVideoReady}
+                onCanPlay={markStageVideoReady}
+                onPlaying={markStageVideoReady}
                 aria-hidden="true"
               />
             ) : null}
