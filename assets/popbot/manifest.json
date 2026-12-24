@@ -265,7 +265,7 @@
     "file_webm": "emotes/backflip.webm",
     "file_mp4": "emotes/backflip.mp4",
     "loop": false,
-    "durationMs": 3050,
+    "durationMs": 3750,
     "state": "gesture",
     "category": "acrobatic"
   },
@@ -274,7 +274,7 @@
     "file_webm": "emotes/dance-floss.webm",
     "file_mp4": "emotes/dance-floss.mp4",
     "loop": false,
-    "durationMs": 3050,
+    "durationMs": 3750,
     "state": "gesture",
     "category": "dance"
   },
@@ -283,7 +283,7 @@
     "file_webm": "emotes/victory-pump.webm",
     "file_mp4": "emotes/victory-pump.mp4",
     "loop": false,
-    "durationMs": 3050,
+    "durationMs": 3750,
     "state": "gesture",
     "category": "celebration"
   },
@@ -292,7 +292,7 @@
     "file_webm": "emotes/pet-cat.webm",
     "file_mp4": "emotes/pet-cat.mp4",
     "loop": false,
-    "durationMs": 3050,
+    "durationMs": 3750,
     "state": "gesture",
     "category": "idle-fun"
   },
@@ -301,7 +301,7 @@
     "file_webm": "emotes/jetpack-hover.webm",
     "file_mp4": "emotes/jetpack-hover.mp4",
     "loop": false,
-    "durationMs": 3050,
+    "durationMs": 3750,
     "state": "gesture",
     "category": "acrobatic"
   },
@@ -310,8 +310,44 @@
     "file_webm": "emotes/holo-wave.webm",
     "file_mp4": "emotes/holo-wave.mp4",
     "loop": false,
-    "durationMs": 3050,
+    "durationMs": 3750,
     "state": "gesture",
     "category": "greeting"
+  },
+  {
+    "name": "run-left",
+    "file_webm": "emotes/run-left.webm",
+    "file_mp4": "emotes/run-left.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture",
+    "category": "travel"
+  },
+  {
+    "name": "run-right",
+    "file_webm": "emotes/run-right.webm",
+    "file_mp4": "emotes/run-right.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture",
+    "category": "travel"
+  },
+  {
+    "name": "drink",
+    "file_webm": "emotes/drink.webm",
+    "file_mp4": "emotes/drink.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture",
+    "category": "idle-fun"
+  },
+  {
+    "name": "drink-coffee",
+    "file_webm": "emotes/drink-coffee.webm",
+    "file_mp4": "emotes/drink-coffee.mp4",
+    "loop": false,
+    "durationMs": 4000,
+    "state": "gesture",
+    "category": "idle-fun"
   }
 ]

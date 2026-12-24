@@ -529,11 +529,31 @@ function EnergyBall({ spin }: { spin: number }) {
 
 type CatSlot = "A" | "B";
 
-/** play() that never throws or leaves an unhandled rejection (autoplay policy, jsdom, no src). */
-function tryPlay(v: HTMLVideoElement): void {
+/** Last play() rejection reason logged per video (so a repeating failure logs once). */
+const lastPlayRejection = new WeakMap<HTMLVideoElement, string>();
+
+/** Slot/clip labels used in play-rejected diagnostics. */
+interface PlayTag { slot: CatSlot; clip: CatClipId | undefined; }
+
+/**
+ * play() that never throws or leaves an unhandled rejection (autoplay policy, jsdom, no src).
+ * When play() rejects and onLog is given, logs once per change of rejection reason.
+ */
+function tryPlay(v: HTMLVideoElement, onLog?: (line: string) => void, tag?: PlayTag): void {
   try {
     const p = v.play() as Promise<void> | undefined;
-    if (p && typeof p.catch === "function") p.catch(() => undefined);
+    if (p && typeof p.then === "function") {
+      p.then(() => { lastPlayRejection.delete(v); }, (err: unknown) => {
+        if (!onLog) return;
+        try {
+          const e = err as { name?: string; message?: string } | null;
+          const reason = `${e?.name ?? "Error"}: ${e?.message ?? String(err)}`;
+          if (lastPlayRejection.get(v) === reason) return;
+          lastPlayRejection.set(v, reason);
+          onLog(`cat play-rejected slot=${tag?.slot ?? "?"} clip=${tag?.clip ?? "?"} reason=${reason}`);
+        } catch { /* logging must never throw */ }
+      });
+    }
   } catch { /* not playable yet */ }
 }
 
@@ -723,6 +743,10 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
   seekRef.current = seek;
 
   const getSlot = (s: CatSlot): HTMLVideoElement | null => (s === "A" ? videoARef.current : videoBRef.current);
+  
+  // play() with rejection logging (reads onCatLog via propsRef, so effects never see a stale callback).
+  const playSlot = (s: CatSlot, v: HTMLVideoElement): void =>
+    tryPlay(v, propsRef.current.onCatLog, { slot: s, clip: slotClipRef.current[s] ?? clipIdRef.current });
 
   // A cat <video> slot fired `error`: log it and keep the previous working slot visible.
   const handleVideoError = (slot: CatSlot): void => {
@@ -739,7 +763,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       activeSlotRef.current = other;
       setActiveSlot(other);
       const ov = getSlot(other);
-      if (ov && !propsPausedRef.current && seekRef.current == null) tryPlay(ov);
+      if (ov && !propsPausedRef.current && seekRef.current == null) playSlot(other, ov);
     }
   };
 
@@ -790,7 +814,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       if (sk != null) {
         try { incoming.pause(); incoming.currentTime = sk; } catch { /* seek not ready yet */ }
       } else if (!propsPausedRef.current) {
-        tryPlay(incoming);
+        playSlot(nxt, incoming);
       }
       activeSlotRef.current = nxt;
       setActiveSlot(nxt);
@@ -816,7 +840,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       slotClipRef.current[nxt] = clipIdRef.current;
     }
 
-    if (!propsPausedRef.current && seekRef.current == null) tryPlay(nv);
+    if (!propsPausedRef.current && seekRef.current == null) playSlot(nxt, nv);
     else nv.pause();
 
     if (reused && nv.readyState >= 2) reveal();
@@ -842,10 +866,10 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
     // swap in flight plays the incoming slot (unless the incoming clip failed to load and the
     // previous slot is still the one on screen)
     if (slotUrlRef.current[activeSlot] !== url && failedUrlRef.current !== url) return undefined;
-    tryPlay(v);
+    playSlot(activeSlot, v);
     if (v.readyState >= 2) return undefined;
     const retry = (): void => {
-      if (!propsPausedRef.current && seekRef.current == null) tryPlay(v);
+      if (!propsPausedRef.current && seekRef.current == null) playSlot(activeSlot, v);
     };
     v.addEventListener("loadeddata", retry);
     v.addEventListener("canplay", retry);
@@ -872,6 +896,122 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       v.removeEventListener("canplay", apply);
     };
   }, [visible, activeSlot, url, seek]);
+
+  // deskLog: props pause transitions (never per-frame).
+  const prevPropsPausedRef = useRef(propsPaused);
+  useEffect(() => {
+    if (prevPropsPausedRef.current === propsPaused) return;
+    prevPropsPausedRef.current = propsPaused;
+    if (isDemo) return;
+    const reason = propsRef.current.inCall ? "inCall" : "paused";
+    propsRef.current.onCatLog?.(`cat props paused=${propsPaused} reason=${reason}`);
+  }, [propsPaused, isDemo]);
+
+  // Playback watchdog (field diagnostics + recovery). Runs only while visible in the live sim.
+  useEffect(() => {
+    if (!visible || isDemo) return undefined;
+    const startedAt = performance.now();
+    let lastSlot: CatSlot | null = null;
+    let lastTime = -1;
+    let lastAdvanceAt = startedAt;
+    let stallStage = 0;
+    let lastReplayLog = -Infinity;
+    let lastStallLog = -Infinity;
+    let lastReloadLog = -Infinity;
+    let lastHeartbeat = startedAt;
+    let mismatchSince = 0;
+    let swapTimer: number | undefined;
+
+    const check = (): void => {
+      const now = performance.now();
+      const p = propsRef.current;
+      const log = p.onCatLog;
+      const slot = activeSlotRef.current;
+      const v = getSlot(slot);
+      if (!v) return;
+      const clip = slotClipRef.current[slot] ?? clipIdRef.current;
+      const running = !propsPausedRef.current;
+      const still = seekRef.current != null;
+      const hasSrc = Boolean(v.getAttribute("src") || v.currentSrc);
+
+      // 1. visible video paused/ended while the sim runs: replay (log at most once per 5 s)
+      if (running && !still && hasSrc && (v.paused || v.ended)) {
+        if (now - lastReplayLog >= 5000) {
+          lastReplayLog = now;
+          log?.(`cat replay slot=${slot} clip=${clip} paused=${v.paused} ended=${v.ended}`);
+        }
+        tryPlay(v, log, { slot, clip });
+      }
+
+      // 2. stall: currentTime has not advanced for >= 2500 ms while the sim runs
+      const t = v.currentTime;
+      if (!running || still || !hasSrc || slot !== lastSlot || Math.abs(t - lastTime) > 0.001) {
+        lastSlot = slot; lastTime = t; lastAdvanceAt = now; stallStage = 0;
+      } else if (now - lastAdvanceAt >= 2500) {
+        if (now - lastStallLog >= 10000) {
+          lastStallLog = now;
+          let opacity = "?";
+          try { opacity = window.getComputedStyle(v).opacity; } catch { /* ignore */ }
+          log?.(`cat stall slot=${slot} clip=${clip} t=${t.toFixed(2)} paused=${v.paused} readyState=${v.readyState} opacity=${opacity}`);
+        }
+        if (stallStage === 0) {
+          stallStage = 1;
+          tryPlay(v, log, { slot, clip });
+        } else {
+          stallStage = 0;
+          lastAdvanceAt = now;
+          if (now - lastReloadLog >= 10000) { lastReloadLog = now; log?.(`cat stall reload slot=${slot} clip=${clip}`); }
+          try { v.load(); } catch { /* ignore */ }
+          tryPlay(v, log, { slot, clip });
+        }
+      }
+
+      // 3. slot mismatch: shown clip differs from the clip the sim wants for >= 1500 ms
+      const want = clipIdRef.current;
+      const wantUrl = catClipUrl(want);
+      if (still || !wantUrl || slotClipRef.current[slot] === want || failedUrlRef.current === wantUrl) {
+        mismatchSince = 0;
+      } else if (mismatchSince === 0) {
+        mismatchSince = now;
+      } else if (now - mismatchSince >= 1500) {
+        mismatchSince = now;
+        log?.(`cat slot-mismatch want=${want} shown=${slotClipRef.current[slot] ?? "none"} active=${slot}`);
+        const nxt: CatSlot = slot === "A" ? "B" : "A";
+        const nv = getSlot(nxt);
+        if (nv) {
+          slotErrorRef.current[nxt] = false;
+          nv.src = wantUrl;
+          slotUrlRef.current[nxt] = wantUrl;
+          slotClipRef.current[nxt] = want;
+          if (!propsPausedRef.current) tryPlay(nv, log, { slot: nxt, clip: want }); else nv.pause();
+          if (swapTimer !== undefined) window.clearTimeout(swapTimer);
+          swapTimer = window.setTimeout(() => {
+            swapTimer = undefined;
+            if (activeSlotRef.current !== slot || nv.error || slotErrorRef.current[nxt]) return;
+            activeSlotRef.current = nxt;
+            setActiveSlot(nxt);
+            getSlot(slot)?.pause();
+          }, CAT_VIDEO_REVEAL_FALLBACK_MS);
+        }
+      }
+
+      // 4. heartbeat every 30 s so field logs show whether playback advances
+      if (now - lastHeartbeat >= 30000) {
+        lastHeartbeat = now;
+        const c = catRef.current;
+        const el = v.parentElement;
+        const x = el?.style.left || c.x.toFixed(2);
+        const y = el?.style.top || c.y.toFixed(2);
+        log?.(`cat heartbeat mode=${c.mode} clip=${clip} x=${x} y=${y} slot=${slot} t=${t.toFixed(2)} paused=${v.paused} propsPaused=${propsPausedRef.current} sleeping=${p.sleeping} inCall=${p.inCall ?? false}`);
+      }
+    };
+
+    const id = window.setInterval(check, 1000);
+    return () => {
+      window.clearInterval(id);
+      if (swapTimer !== undefined) window.clearTimeout(swapTimer);
+    };
+  }, [visible, isDemo]);
 
   if (!visible) return null;
 

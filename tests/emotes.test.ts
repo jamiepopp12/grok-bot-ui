@@ -44,7 +44,7 @@ describe("emote clips", () => {
 
   it("uses the shipped manifest: transparent webp first, speaking is talking, sleep is idle", () => {
     const shipped = parseEmoteManifest(JSON.parse(readFileSync(new URL("../assets/popbot/manifest.json", import.meta.url), "utf8")));
-    expect(shipped.clips).toHaveLength(35);
+    expect(shipped.clips).toHaveLength(39);
     expect(shipped.poster).toBe("poppbot-new.jpg");
     expect(shipped.clips.find((clip) => clip.id === "idle")).toMatchObject({ src: "emotes/idle.webm", fallback: "emotes/idle.mp4", loop: true });
     expect(shipped.clips.find((clip) => clip.id === "talking")?.loop).toBe(true);
@@ -72,10 +72,10 @@ describe("emote clips", () => {
     expect(shipped.clips.find((clip) => clip.id === "idle")?.category).toBe("core");
     const fun = pickFunEmote(shipped.clips, () => 0);
     expect(fun?.category).not.toBe("core");
-    expect(groupEmotes(shipped.clips).map((group) => group.category)).toEqual(["core", "gesture", "dance", "hero"]);
+    expect(groupEmotes(shipped.clips).map((group) => group.category)).toEqual(["core", "gesture", "dance", "hero", "travel", "idle-fun"]);
     for (let step = 0; step < shipped.clips.length; step += 1) {
       const fun = pickFunEmote(shipped.clips, () => step / shipped.clips.length);
-      expect(["gesture", "dance", "hero"]).toContain(fun?.category);
+      expect(["gesture", "dance", "hero", "idle-fun"]).toContain(fun?.category);
     }
     const dance = parseEmoteManifest([{ name: "spin", file_webm: "emotes/spin.webm", category: "dance", loop: false }]);
     expect(groupEmotes(dance.clips).map((group) => group.category)).toEqual(["dance"]);

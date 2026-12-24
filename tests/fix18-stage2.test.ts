@@ -205,19 +205,19 @@ describe("createEmoteRegistry", () => {
 });
 
 describe("nextIdleDelayMs", () => {
-  it("returns values within the default [14000, 32000] range", () => {
+  it("returns values within the default [8000, 18000] range", () => {
     const rng = seeded(42);
     for (let i = 0; i < 200; i++) {
       const v = nextIdleDelayMs(rng);
-      expect(v).toBeGreaterThanOrEqual(14_000);
-      expect(v).toBeLessThanOrEqual(32_000);
+      expect(v).toBeGreaterThanOrEqual(8_000);
+      expect(v).toBeLessThanOrEqual(18_000);
     }
   });
 
   it("hits the endpoints and midpoint for rng 0 / 0.5 / ~1", () => {
-    expect(nextIdleDelayMs(() => 0)).toBe(14_000);
-    expect(nextIdleDelayMs(() => 0.5)).toBe(23_000);
-    expect(nextIdleDelayMs(() => 0.9999999999)).toBeLessThanOrEqual(32_000);
+    expect(nextIdleDelayMs(() => 0)).toBe(8_000);
+    expect(nextIdleDelayMs(() => 0.5)).toBe(13_000);
+    expect(nextIdleDelayMs(() => 0.9999999999)).toBeLessThanOrEqual(18_000);
   });
 
   it("respects custom min/max and tolerates swapped bounds", () => {
@@ -234,8 +234,8 @@ describe("nextIdleDelayMs", () => {
 
   it("is robust against a bad rng", () => {
     const v = nextIdleDelayMs(() => Number.NaN);
-    expect(v).toBeGreaterThanOrEqual(14_000);
-    expect(v).toBeLessThanOrEqual(32_000);
+    expect(v).toBeGreaterThanOrEqual(8_000);
+    expect(v).toBeLessThanOrEqual(18_000);
   });
 });
 
@@ -260,8 +260,8 @@ describe("stepIdleEmoteScheduler", () => {
     expect(decision.play).not.toBeNull();
     expect(["wave", "flip"]).toContain(decision.play?.id);
     const play = decision.play as EmoteSlot;
-    expect(decision.nextAt).toBeGreaterThanOrEqual(input.now + play.durationMs + 14_000);
-    expect(decision.nextAt).toBeLessThanOrEqual(input.now + play.durationMs + 32_000);
+    expect(decision.nextAt).toBeGreaterThanOrEqual(input.now + play.durationMs + 8_000);
+    expect(decision.nextAt).toBeLessThanOrEqual(input.now + play.durationMs + 18_000);
     expect(decision.nextAt).toBeGreaterThan(input.now);
   });
 

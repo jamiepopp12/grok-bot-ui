@@ -1,4 +1,4 @@
-export const EMOTE_CATEGORIES = ["core", "gesture", "dance", "hero"] as const;
+export const EMOTE_CATEGORIES = ["core", "gesture", "dance", "hero", "travel", "idle-fun"] as const;
 export type EmoteCategory = (typeof EMOTE_CATEGORIES)[number];
 export const FUN_EMOTE_MS = 180_000;
 
@@ -203,9 +203,11 @@ export function thumbFor(clip: EmoteClip, urls: Map<string, string>): string | n
   return lookupClipUrl(urls, `thumbs/${clip.id}.jpg`);
 }
 
-const FUN_CATEGORIES = new Set<EmoteCategory>(["gesture", "dance", "hero"]);
+// "travel" (run-left / run-right) is deliberately absent: those clips only play while the actor wanders.
+// "idle-fun" is included because pet-cat used to fall back to "gesture" and must stay pickable.
+const FUN_CATEGORIES = new Set<EmoteCategory>(["gesture", "dance", "hero", "idle-fun"]);
 
-/** Gesture, dance, and hero clips. Core call states stay out of the idle surprise. */
+/** Gesture, dance, hero and idle-fun clips. Core call states and travel clips stay out of the idle surprise. */
 export function pickFunEmote(clips: EmoteClip[], random: () => number = Math.random): EmoteClip | null {
   const pool = clips.filter((clip) => FUN_CATEGORIES.has(clip.category));
   if (!pool.length) return null;

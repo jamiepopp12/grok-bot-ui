@@ -73,12 +73,26 @@ export const DEFAULT_EMOTE_SLOTS: readonly EmoteSlot[] = [
     durationMs: 4000,
   },
   // FIX20 real-alpha emotes (matched to the manifest by id or clipFile stem)
-  { id: "backflip", label: "Backflip", category: "acrobatic", clipFile: "backflip.webm", weight: 0.7, durationMs: 3050 },
-  { id: "dance-floss", label: "Floss Dance", category: "dance", clipFile: "dance-floss.webm", weight: 0.7, durationMs: 3050 },
-  { id: "victory-pump", label: "Victory Fist Pump", category: "celebration", clipFile: "victory-pump.webm", weight: 0.6, durationMs: 3050 },
-  { id: "pet-cat", label: "Pet the Cat", category: "idle-fun", clipFile: "pet-cat.webm", weight: 0.6, durationMs: 3050 },
-  { id: "jetpack-hover", label: "Jetpack Hover", category: "acrobatic", clipFile: "jetpack-hover.webm", weight: 0.6, durationMs: 3050 },
-  { id: "holo-wave", label: "Holo Wave", category: "idle-fun", clipFile: "holo-wave.webm", weight: 0.7, durationMs: 3050 },
+  { id: "backflip", label: "Backflip", category: "acrobatic", clipFile: "backflip.webm", weight: 0.7, durationMs: 3750 },
+  { id: "dance-floss", label: "Floss Dance", category: "dance", clipFile: "dance-floss.webm", weight: 0.7, durationMs: 3750 },
+  { id: "victory-pump", label: "Victory Fist Pump", category: "celebration", clipFile: "victory-pump.webm", weight: 0.6, durationMs: 3750 },
+  { id: "pet-cat", label: "Pet the Cat", category: "idle-fun", clipFile: "pet-cat.webm", weight: 0.6, durationMs: 3750 },
+  { id: "jetpack-hover", label: "Jetpack Hover", category: "acrobatic", clipFile: "jetpack-hover.webm", weight: 0.6, durationMs: 3750 },
+  { id: "holo-wave", label: "Holo Wave", category: "idle-fun", clipFile: "holo-wave.webm", weight: 0.7, durationMs: 3750 },
+  // Remaining bundled clips (matched to the manifest by id; durations from the manifest)
+  { id: "hero-landing", label: "Hero Landing", category: "acrobatic", weight: 0.7, durationMs: 4000 },
+  { id: "hero-blast", label: "Hero Blast", category: "celebration", weight: 0.7, durationMs: 4000 },
+  { id: "hero-powerup", label: "Hero Power-up", category: "celebration", weight: 0.7, durationMs: 4000 },
+  { id: "salute", label: "Salute", category: "idle-fun", weight: 0.9, durationMs: 4000 },
+  { id: "laugh", label: "Laugh", category: "idle-fun", weight: 1.0, durationMs: 4000 },
+  { id: "excited", label: "Excited", category: "celebration", weight: 1.0, durationMs: 4000 },
+  { id: "happy", label: "Happy", category: "idle-fun", weight: 0.9, durationMs: 4000 },
+  { id: "surprised", label: "Surprised", category: "idle-fun", weight: 0.8, durationMs: 4000 },
+  { id: "confused", label: "Confused", category: "idle-fun", weight: 0.8, durationMs: 4000 },
+  { id: "arm-swing", label: "Arm Swing", category: "dance", weight: 0.9, durationMs: 4000 },
+  // Fix27 idle-fun drinks (matched to the manifest by id / clipFile stem). run-left / run-right are NOT idle emotes.
+  { id: "drink", label: "Drink", category: "idle-fun", clipFile: "drink.webm", weight: 0.8, durationMs: 4000 },
+  { id: "drink-coffee", label: "Coffee", category: "idle-fun", clipFile: "drink-coffee.webm", weight: 0.6, durationMs: 4000 },
 ];
 
 export interface EmoteRegistry {
@@ -106,7 +120,17 @@ function rand(rng: () => number): number {
   return v >= 1 ? 0.999999999 : v;
 }
 
+/** Core state clips that must never be chosen as a random idle emote. */
+export const NON_IDLE_EMOTE_IDS: ReadonlySet<string> = new Set(["talking", "listening", "thinking", "sleep", "idle"]);
+
+/** Travel clips only play while the actor wanders (LivingActor); never as a random idle emote. */
+export const TRAVEL_EMOTE_IDS: ReadonlySet<string> = new Set(["run-left", "run-right"]);
+
 function isPickable(slot: EmoteSlot): boolean {
+  if (NON_IDLE_EMOTE_IDS.has(slot.id)) return false;
+  if (slot.clipFile && NON_IDLE_EMOTE_IDS.has(clipStem(slot.clipFile))) return false;
+  if (TRAVEL_EMOTE_IDS.has(slot.id)) return false;
+  if (slot.clipFile && TRAVEL_EMOTE_IDS.has(clipStem(slot.clipFile))) return false;
   return Number.isFinite(slot.weight) && slot.weight > 0;
 }
 
@@ -160,14 +184,14 @@ export interface IdleEmoteDecision {
   nextAt: number;
 }
 
-/** Randomized delay so idle emotes never look like a loop. Default 14s–32s. */
+/** Randomized delay so idle emotes never look like a loop. Default 8s–18s. */
 export function nextIdleDelayMs(
   rng: () => number = Math.random,
-  minMs = 14_000,
-  maxMs = 32_000,
+  minMs = 8_000,
+  maxMs = 18_000,
 ): number {
-  let lo = Number.isFinite(minMs) ? Math.max(0, minMs) : 14_000;
-  let hi = Number.isFinite(maxMs) ? Math.max(0, maxMs) : 32_000;
+  let lo = Number.isFinite(minMs) ? Math.max(0, minMs) : 8_000;
+  let hi = Number.isFinite(maxMs) ? Math.max(0, maxMs) : 18_000;
   if (hi < lo) [lo, hi] = [hi, lo];
   return Math.round(lo + rand(rng) * (hi - lo));
 }

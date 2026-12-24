@@ -10,22 +10,25 @@ function lineOf(transcript: string): string {
   return transcript.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
-/** Spoken phrases that press unmute. Checked before MUTE_PATTERNS. */
-const UNMUTE_PATTERNS: readonly RegExp[] = [
-  /\bunmute yourself\b/,
-  /\bunmute (?:the )?(?:mic|microphone|popp ?bot|pop ?bot)\b/,
-  /^(?:(?:hey|ok|okay)\s+)?(?:popp ?bot\s+|pop ?bot\s+)?(?:please\s+)?(?:can you\s+|could you\s+)?unmute(?:\s+(?:me|now|please|mic|the mic|microphone))?$/,
-  /\bturn (?:the )?mic(?:rophone)? (?:back )?on\b/,
-];
+/** Leading filler, an optional "Popp" address and trailing please/now are ignored. */
+const LEAD_FILLER = /^(?:(?:hey|ok|okay|please|can you|could you)\s+)+/;
+const LEAD_ADDRESS = /^(?:poppy|popp ?bot|pop ?bot|popp|pop)\s+/;
+const TRAIL_FILLER = /\s+(?:please|now)(?:\s+(?:please|now))*$/;
 
-/** Spoken phrases that press mute. */
-const MUTE_PATTERNS: readonly RegExp[] = [
-  /\bmute yourself\b/,
-  /\bmute (?:the )?(?:mic|microphone|popp ?bot|pop ?bot)\b/,
-  /^(?:(?:hey|ok|okay)\s+)?(?:popp ?bot\s+|pop ?bot\s+)?(?:please\s+)?(?:can you\s+|could you\s+)?mute(?:\s+(?:me|now|please|mic|the mic|microphone))?$/,
-  /\bgo on mute\b/,
-  /\bturn (?:the )?mic(?:rophone)? off\b/,
-];
+/** Strips filler, the "Popp" address and trailing please/now. What is left must be the whole command. */
+function commandCore(line: string): string {
+  const stripped = line.replace(LEAD_FILLER, "").replace(LEAD_ADDRESS, "").replace(LEAD_FILLER, "");
+  return stripped.replace(TRAIL_FILLER, "").trim();
+}
+
+/** What a mute command may be aimed at: me, the mic, or Popp. */
+const TARGET = "(?:\\s+(?:me|yourself|(?:the )?(?:mic|microphone|poppy|popp ?bot|pop ?bot|popp|pop)))?";
+
+/** Whole-utterance unmute commands. Checked before MUTE_CORE. */
+const UNMUTE_CORE = new RegExp(`^(?:un ?mute${TARGET}|take me off mute|mic on|turn (?:the )?mic(?:rophone)? (?:back )?on)$`);
+
+/** Whole-utterance mute commands. */
+const MUTE_CORE = new RegExp(`^(?:mute${TARGET}|go on mute|put me on mute|on mute|mic off|turn (?:the )?mic(?:rophone)? off)$`);
 
 /**
  * The spoken control for the on-screen mute button.
@@ -34,8 +37,9 @@ const MUTE_PATTERNS: readonly RegExp[] = [
 export function selfMuteCommand(transcript: string): MuteCommand | null {
   const line = lineOf(transcript);
   if (!line) return null;
-  if (UNMUTE_PATTERNS.some((re) => re.test(line))) return "unmute";
-  if (MUTE_PATTERNS.some((re) => re.test(line))) return "mute";
+  const core = commandCore(line);
+  if (UNMUTE_CORE.test(core)) return "unmute";
+  if (MUTE_CORE.test(core)) return "mute";
   return null;
 }
 

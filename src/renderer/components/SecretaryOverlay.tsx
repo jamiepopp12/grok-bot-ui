@@ -28,6 +28,7 @@ import { funnyFromLine } from "../../secretary/funny";
 import { SettingsDialog } from "./SettingsDialog";
 import { RoomStage } from "./RoomStage";
 import { LivingActor } from "./LivingActor";
+import type { TravelClip } from "./LivingActor";
 import { RoomProps } from "./RoomProps";
 import type { DemoScene } from "./RoomProps";
 import { canPlayCatMeow, playCatMeow, CAT_MEOW_VOLUME } from "../../secretary/cat-meow";
@@ -35,6 +36,8 @@ import catMeowUrl from "../../../assets/popbot/cat/meow.ogg";
 import { createEmoteRegistry, nextIdleDelayMs, stepIdleEmoteScheduler } from "../../secretary/emote-registry";
 import { isStageBusy } from "../stage-life";
 import "../room-stage.css";
+import { MessagePanel } from "./MessagePanel";
+import { appendMessage, createMessage, type MessageEntry, type MessageTone } from "../messages/message-log";
 
 const MAX_VISIBLE_NOTICES = 3;
 const SPEECH_GATE = 0.08;
@@ -86,6 +89,14 @@ export function SecretaryOverlay({
   const [wakeClip, setWakeClip] = useState(false);
   const [popping, setPopping] = useState(false);
   const [notices, setNotices] = useState<DeskNotice[]>([]);
+  // Fix27: run-left / run-right chosen by LivingActor while a wander run is in flight.
+  const [travelClip, setTravelClip] = useState<TravelClip | null>(null);
+  // Fix27 item 14: message panel log (collapsed by default).
+  const [messages, setMessages] = useState<MessageEntry[]>([]);
+  const seenNoticeIds = useRef<Set<string>>(new Set());
+  const msgPhaseWas = useRef<string>(desk.state.phase);
+  const pushMessage = (text: string, tone: MessageTone = "info") =>
+    setMessages((current) => appendMessage(current, createMessage(text, tone)));
   const activityRef = useRef(Date.now());
   const asleepRef = useRef(false);
   const botMark = useRef(desk.state.botId);
@@ -128,6 +139,8 @@ export function SecretaryOverlay({
 
   const isMuted = desk.muted || demo === "mute";
   const callStatus: GrokCallStatus = isMuted ? "muted" : desk.state.phase === "calling" ? "live" : "idle";
+  // Fix27: a call is live (not idle). Mic activity only blocks stage life / wander while this is true.
+  const callLive = desk.status !== "idle";
   const stageBusy = isStageBusy({
     inCall: desk.status !== "idle",
     phase: desk.state.phase,
@@ -150,10 +163,14 @@ export function SecretaryOverlay({
   const stageBotId = demo === "other" ? "homer" : view.avatarBotId;
   const showPoppVideo = stageBotId === POPP_BOT_ID;
   const stageKind = showPoppVideo ? "video" : "gif";
-  const shownClip = isMuted || demo === "sleep" ? sleepClip : popbotClip;
+  const baseClip = (isMuted && !reaction) || demo === "sleep" ? sleepClip : popbotClip;
   const bodyShown = !(picked && !asleep && !wakeClip && !reaction);
-  const isSleep = isMuted || demo === "sleep" || (bodyShown && bodyKey === "sleep") || (shownClip as { id?: string }).id === "sleep";
+  const isSleep = (isMuted && !reaction) || demo === "sleep" || (bodyShown && bodyKey === "sleep") || (baseClip as { id?: string }).id === "sleep";
   const stageClip: string = isSleep ? "sleep" : bodyShown ? String(bodyKey) : String(picked);
+  // Travel clip replaces the idle body clip only (never a reaction, picked emote, sleep, or wake) and only if it resolves.
+  const travelResolved = travelClip ? { ...resolveClipById(library.manifest, travelClip, library.urls), loop: false } : null;
+  const travelOn = Boolean(travelClip && travelResolved?.src && !reaction && !picked && !isSleep && !asleep && !wakeClip && String(bodyKey) === "idle");
+  const shownClip = travelOn && travelResolved ? travelResolved : baseClip;
 
   const avatar = transferredAvatar(view.avatarBotId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   const portrait = avatar.src;
@@ -229,11 +246,14 @@ export function SecretaryOverlay({
     funEmotes: settings.funEmotes !== false,
     clips: library.manifest.clips,
   };
+  const logEmotePlay = (id: string, source: "idle" | "phrase" | "event") => {
+    bridge.deskLog(`emote play id=${id} source=${source}`);
+  };
   useEffect(() => {
     const timer = setInterval(() => {
       const live = idleLiveRef.current;
       const now = Date.now();
-      const manifestClipIds = new Set(Object.keys(live.clips ?? {}));
+      const manifestClipIds = new Set((live.clips ?? []).map((c) => c.id));
       const decision = stepIdleEmoteScheduler({
         now,
         nextAt: nextIdleEmoteAtRef.current,
@@ -252,6 +272,7 @@ export function SecretaryOverlay({
       lastIdleEmoteRef.current = play.id;
       activeIdleUntilRef.current = now + play.durationMs;
       if (play.transformEffect === "flip" && !manifestClipIds.has(play.id)) {
+        logEmotePlay(play.id, "idle");
         setFlipActive(true);
         if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
         flipTimerRef.current = setTimeout(() => {
@@ -259,8 +280,10 @@ export function SecretaryOverlay({
           flipTimerRef.current = null;
         }, play.durationMs);
       } else if (play.id === "ball-play") {
+        logEmotePlay(play.id, "idle");
         setBallPlayKey((k) => k + 1);
       } else if (manifestClipIds.has(play.id)) {
+        logEmotePlay(play.id, "idle");
         setReaction({ clips: [play.id], index: 0, fly: false });
       }
     }, 1000);
@@ -270,6 +293,33 @@ export function SecretaryOverlay({
       if (kickTimerRef.current) clearTimeout(kickTimerRef.current);
     };
   }, []);
+  // Log the idle-emote setting once on mount.
+  useEffect(() => {
+    bridge.deskLog(`idle emotes enabled=${settings.funEmotes !== false} funEmotes setting=${String(settings.funEmotes)}`);
+  }, []);
+
+  // Mute beat: salute on mute, thumbs up on unmute (Popp Bot only, not asleep, never on first render).
+  const muteMark = useRef<boolean | null>(null);
+  useEffect(() => {
+    const previous = muteMark.current;
+    muteMark.current = desk.muted;
+    if (previous === null || previous === desk.muted) return;
+    if (desk.state.botId !== POPP_BOT_ID || asleep) return;
+    const id = desk.muted ? "salute" : "thumbsup";
+    if (!library.manifest.clips.some((clip) => clip.id === id)) return;
+    setReaction({ clips: [id], index: 0, fly: false });
+    logEmotePlay(id, "event");
+  }, [desk.muted]);
+
+  // Safety: a reaction can never stick while muted (the sleep clip loops, so onEnded may not fire).
+  useEffect(() => {
+    if (!reaction || !isMuted) return;
+    const clip = library.manifest.clips.find((item) => item.id === reaction.clips[reaction.index]);
+    const timer = window.setTimeout(() => {
+      setReaction((current) => (current === reaction ? null : current));
+    }, (clip?.durationMs ?? 4000) + 600);
+    return () => window.clearTimeout(timer);
+  }, [reaction, isMuted]);
   const statusMark = useRef("");
   const statusWas = useRef<GrokCallStatus>(callStatus);
   const stageMark = useRef("");
@@ -308,6 +358,57 @@ export function SecretaryOverlay({
     }, Math.max(0, nextExpiry - Date.now()) + 20);
     return () => window.clearTimeout(timer);
   }, [notices]);
+
+  // Message panel: every desk notice (new id) is logged to the panel.
+  useEffect(() => {
+    const seen = seenNoticeIds.current;
+    for (const notice of desk.notices) {
+      if (seen.has(notice.id)) continue;
+      seen.add(notice.id);
+      pushMessage(notice.text, notice.tone);
+    }
+    if (seen.size > 200) seenNoticeIds.current = new Set(desk.notices.map((n) => n.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desk.notices]);
+
+  // Message panel: error notes shown as toasts.
+  const panelNoteWas = useRef("");
+  useEffect(() => {
+    const note = desk.note;
+    if (!note || panelNoteWas.current === note) {
+      if (!note) panelNoteWas.current = "";
+      return;
+    }
+    panelNoteWas.current = note;
+    pushMessage(note, "error");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desk.note]);
+
+  // Message panel: what Popp Bot heard.
+  useEffect(() => {
+    const line = desk.heardLine.trim();
+    if (line) pushMessage("heard: " + line);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desk.heardLine]);
+
+  // Message panel: command captions (hang up, transfer to X).
+  useEffect(() => {
+    if (desk.command) pushMessage("command: " + desk.command.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desk.command?.id]);
+
+  // Message panel: wake / transfer / call-end results, from phase changes.
+  useEffect(() => {
+    const previous = msgPhaseWas.current;
+    const next: string = desk.state.phase;
+    msgPhaseWas.current = next;
+    if (previous === next) return;
+    const name = botNameForStage ?? "the bot";
+    if (previous === "waking" && next === "calling") pushMessage("wake ok: call connected (" + name + ")");
+    else if (previous === "transferring" && next === "calling") pushMessage("transfer ok: now talking to " + name);
+    else if (previous === "calling" && next === "idle") pushMessage("call ended");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desk.state.phase]);
 
   useEffect(() => {
     const key = `${view.badge.id}:${view.badge.label}`;
@@ -550,6 +651,7 @@ export function SecretaryOverlay({
     if (!gated.reaction) return;
     setReaction({ clips: gated.reaction.clips, index: 0, fly: gated.reaction.fly });
     bridge.deskLog(`reaction ${gated.reaction.clips.join(" ")}`);
+    gated.reaction.clips.forEach((id) => logEmotePlay(id, "phrase"));
   }, [bridge, desk.heardLine, desk.state.botId]);
 
   useEffect(() => {
@@ -563,6 +665,7 @@ export function SecretaryOverlay({
     if (!landing) return;
     setReaction({ clips: [landing], index: 0, fly: false });
     bridge.deskLog(`reaction ${landing}`);
+    logEmotePlay(landing, "event");
   }, [bridge, desk.state.botId, desk.state.phase]);
 
   useEffect(() => {
@@ -570,7 +673,10 @@ export function SecretaryOverlay({
     const timer = window.setInterval(() => {
       if (desk.state.pose !== "idle") return;
       const fun = pickFunEmote(library.manifest.clips);
-      if (fun) setPicked(fun.id);
+      if (fun) {
+        setPicked(fun.id);
+        logEmotePlay(fun.id, "idle");
+      }
     }, FUN_EMOTE_MS);
     return () => window.clearInterval(timer);
   }, [asleep, desk.state.pose, library.manifest.clips, settings.funEmotes]);
@@ -803,11 +909,16 @@ export function SecretaryOverlay({
               flipActive={flipActive}
               kickActive={kickActive}
               demoElevation={demoScene === "hop" ? 0.85 : undefined}
-              lifeBusy={stageBusy || (desk.micLive && !isMuted)}
+              lifeBusy={stageBusy || (callLive && desk.micLive && !isMuted)}
+              callLive={callLive}
               lifeDemo={lifeDemo}
               lifeDemoRun={lifeDemoRun}
               wanderPaused={demoScene !== undefined || lifeDemo !== undefined || lifeDemoRun !== undefined}
               onPoseChange={setActorPose}
+              onTravelClip={(clip) => {
+                setTravelClip(clip);
+                if (clip) bridge.deskLog(`travel clip ${clip}`);
+              }}
               waking={wakeClip || desk.state.phase === "waking"}
               onLog={(line) => bridge.deskLog(line)}
             >
@@ -818,6 +929,7 @@ export function SecretaryOverlay({
                 data-pose={isSleep ? "sleep" : "stand"}
                 data-clip={isSleep ? "sleep" : stageClip}
                 data-media="video"
+                data-travel={travelOn ? (travelClip ?? "none") : "none"}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
@@ -889,6 +1001,7 @@ export function SecretaryOverlay({
           </p>
         ) : null}
       </section>
+      <MessagePanel messages={messages} />
       {menuOpen || contextAt || emotesOpen || aboutOpen
         ? createPortal(
             <div className="popbot-overlay-root">

@@ -15,6 +15,8 @@ export const NEAR_MISS_MS = 12_000;
  */
 
 const GREETINGS = new Set(["hello", "hey", "hi", "hiya", "yo"]);
+/** "ok popp" counts as a greeting for the bare name, but only at the start of the line. */
+const OK_WORDS = new Set(["ok", "okay"]);
 /** Words that may sit in front of a weak pair and still count as "addressing" the bot. */
 const LEAD_WORDS = new Set([...GREETINGS, "ok", "okay", "oh", "you", "uh", "um", "hmm"]);
 /** Whisper puts these between "pop" and "bot" ("pop-a-bot"). */
@@ -22,6 +24,8 @@ const MID_FILLER = new Set(["a", "uh", "um"]);
 
 /** "pop" and "popp" are the real name. */
 const POP_HEADS = new Set(["pop", "popp"]);
+/** Whisper mishears of "bot" that only count straight after pop/popp ("pop pod", "pop bod"). */
+const POP_MISHEAR_TAILS = new Set(["pod", "bod"]);
 /**
  * First word of a two-word name. Pop spellings plus the Whisper mishears Jamie gets:
  * poppa/pappa/papa (the "pa" onset), hop/top/hot (clipped p), pup/pub/bob/bop (vowel/stop swaps).
@@ -67,9 +71,21 @@ const TAIL_BLOCK = new Set([
 const GREET_POP_BLOCK = new Set([
   "art", "star", "stars", "music", "corn", "culture", "song", "songs", "bottle", "quiz", "tart", "tarts", "rocks",
 ]);
+/** Extra nouns that follow "poppy" in normal speech. Only used for "hello poppy". */
+const GREET_POPPY_BLOCK = new Set([...GREET_POP_BLOCK, "seed", "seeds", "field", "fields", "flower", "flowers"]);
+/** Nouns that follow "hotpot" in ordinary speech. Only used by the hotpot form. */
+const ORDINARY_NOUNS = new Set([
+  "ad", "ads", "window", "windows", "menu", "menus", "blocker", "store", "stores", "shop", "shops",
+  "book", "books", "tent", "tents", "notification", "notifications", "sale", "sales", "card", "cards",
+  "message", "messages", "dialog", "box", "banner", "kitchen", "night", "party", "soup", "broth", "sauce", "base",
+]);
 
-/** Glued single tokens (Whisper dropped the space or hyphen). weak = needs the weak-pair position rule. */
-const GLUED = new Map<string, { score: number; weak: boolean }>([
+/**
+ * Glued single tokens (Whisper dropped the space or hyphen).
+ * weak = needs the weak-pair position rule.
+ * strict = (weak only) the next word must also not be in ORDINARY_NOUNS.
+ */
+const GLUED = new Map<string, { score: number; weak: boolean; strict?: boolean }>([
   ["popbot", { score: 1, weak: false }],
   ["poppbot", { score: 1, weak: false }],
   ["popbott", { score: 0.92, weak: false }],
@@ -90,6 +106,10 @@ const GLUED = new Map<string, { score: number; weak: boolean }>([
   ["ohbot", { score: 0.86, weak: false }],
   ["obot", { score: 0.86, weak: false }],
   ["topspot", { score: 0.86, weak: true }],
+  // "hot pot" with the space dropped. Ordinary English, so position and tail rules apply.
+  ["hotpot", { score: 0.86, weak: true, strict: true }],
+  // "pop pod" glued. Not an English word, so no position rule.
+  ["poppod", { score: 0.9, weak: false }],
 ]);
 
 const HALLUCINATIONS = new Set([
@@ -150,6 +170,42 @@ function tailClear(words: string[], end: number, extra?: Set<string>): boolean {
   return !TAIL_BLOCK.has(next) && !(extra?.has(next) ?? false);
 }
 
+/**
+ * Greeting at index i followed by a bare name ("hey popp", "hello pop", "hi poppy", "ok popp").
+ * Returns 0 when there is no match.
+ *
+ * - Greeting at the start of the line (only lead words before it): popp 0.95, pop/poppy 0.9.
+ * - Greeting later in the line: the old rule only, "hello pop"/"hello popp" at 0.86.
+ * - "ok"/"okay" and "poppy" only count at the start of the line.
+ */
+function greetingScore(words: string[], i: number): number {
+  const head = words[i] ?? "";
+  const name = words[i + 1] ?? "";
+  const atStart = leadOnly(words, i);
+  const greeting = GREETINGS.has(head) || (OK_WORDS.has(head) && atStart);
+  if (!greeting) return 0;
+
+  if (name === "popp") {
+    if (atStart) return tailClear(words, i + 2, GREET_POP_BLOCK) || !isBlockedByNoun(words, i + 2, GREET_POP_BLOCK) ? 0.95 : 0;
+    return tailClear(words, i + 2, GREET_POP_BLOCK) ? 0.86 : 0;
+  }
+  if (name === "pop") {
+    if (!tailClear(words, i + 2, GREET_POP_BLOCK)) return 0;
+    return atStart ? 0.9 : 0.86;
+  }
+  if (name === "poppy") {
+    if (!atStart || !tailClear(words, i + 2, GREET_POPPY_BLOCK)) return 0;
+    return 0.9;
+  }
+  return 0;
+}
+
+/** True when the word at `index` is one of the plain nouns in `nouns` (ignores TAIL_BLOCK). */
+function isBlockedByNoun(words: string[], index: number, nouns: Set<string>): boolean {
+  const next = words[index];
+  return next !== undefined && nouns.has(next);
+}
+
 function variantHit(words: string[], variants: string[]): WakeScore | null {
   const limit = Math.min(words.length, 6);
   for (const variant of variants) {
@@ -169,7 +225,7 @@ function variantHit(words: string[], variants: string[]): WakeScore | null {
 
 /**
  * Name match on whole tokens only. A head word plus a tail word from the explicit
- * sets above, a glued token from GLUED, or a short greeting form. The rest of the
+ * sets above, a glued token from GLUED, or a greeting form. The rest of the
  * line is the command.
  */
 export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: WakeTune): WakeScore {
@@ -185,19 +241,22 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: W
   for (let i = 0; i < limit; i++) {
     const head = words[i] ?? "";
 
-    // One token: "popbot", "hopbot", "topspot" ...
+    // One token: "popbot", "hopbot", "topspot", "hotpot" ...
     const glued = GLUED.get(head);
-    if (glued && (!glued.weak || (leadOnly(words, i) && tailClear(words, i + 1)))) {
+    if (
+      glued &&
+      (!glued.weak ||
+        (leadOnly(words, i) && tailClear(words, i + 1, glued.strict ? ORDINARY_NOUNS : undefined)))
+    ) {
       best = better(best, glued.score, i + 1);
     }
 
     const next = words[i + 1];
     if (next === undefined) continue;
 
-    // "hello pop", "hey popp"
-    if (GREETINGS.has(head) && POP_HEADS.has(next) && tailClear(words, i + 2, GREET_POP_BLOCK)) {
-      best = better(best, 0.86, i + 2);
-    }
+    // "hello pop", "hey popp", "hi poppy", "ok popp"
+    const greet = greetingScore(words, i);
+    if (greet > 0) best = better(best, greet, i + 2);
 
     // "oh bot", "up bot" (clipped onset), only near the start
     if ((head === "oh" || head === "o" || head === "up") && BOT_TAILS.has(next) && i <= 2) {
@@ -207,6 +266,11 @@ export function scorePoppWake(transcript: string, window = NAME_WINDOW, tune?: W
     // "pop pop": start of line only, never part of a 3+ loop
     if (POP_HEADS.has(head) && next === head && i <= 1 && words[i + 2] !== head && words[i - 1] !== head) {
       best = better(best, 0.86, i + 2);
+    }
+
+    // "pop pod", "pop bod": Whisper mishears of "bot" after pop/popp
+    if (POP_HEADS.has(head) && POP_MISHEAR_TAILS.has(next)) {
+      best = better(best, 0.9, i + 2);
     }
 
     // Two-word name

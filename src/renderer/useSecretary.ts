@@ -5,7 +5,8 @@ import { poppAddress } from "../bots/handoff";
 import { BOTS } from "../bots/map";
 import { classifyIntent, intentLog, localIntent } from "../secretary/intent";
 import { muteSessionLevel } from "../core/window-chrome";
-import { createMuteLogGate, nextMute, selfMuteCommand, type MutePress } from "../secretary/mute";
+import { createMuteLogGate, selfMuteCommand, type MutePress } from "../secretary/mute";
+import { shortNameCommand } from "../secretary/short-name";
 /** Maps settings onto WakeTune. Only fields WakeTune defines are passed (threshold); wakeSensitivity has no WakeTune field. */
 function wakeTuneFrom(settings: { wakeThreshold?: number | null }): { threshold?: number } {
   return typeof settings.wakeThreshold === "number" ? { threshold: settings.wakeThreshold } : {};
@@ -30,6 +31,7 @@ import { deriveDeskView, type DeskView, type TransferJobView as DeskJob } from "
 import { initialSilenceState, stepSilenceBookkeeping, type SilenceBookkeepingState } from "../secretary/machine";
 import type { Settings } from "../core/types";
 import { MicLoop } from "./audio/mic";
+import { createRecognizerLog, recognizerShouldRun } from "./audio/recognizer-state";
 import { getBridge } from "./bridge";
 import { WhisperClient } from "./stt/whisperClient";
 
@@ -44,9 +46,16 @@ const WAKE_PARTIAL_SCORE = 0.95;
 const PROBE_END_MS = 1700;
 /** Wait before the single silent retry of a transient call-start failure. */
 const START_RETRY_MS = 400;
+/** Grace before a failed call-start notice is shown (the call may still come up). */
+const FAILURE_GRACE_MS = 20_000;
+/** How long the avatar stays on a job's target after the job ends or fails. */
+const STICKY_HOLD_MS = 45_000;
 
 type Bridge = ReturnType<typeof getBridge>;
 type PollResult = Awaited<ReturnType<Bridge["secretaryPoll"]>>;
+
+/** Where a mute press came from. */
+type MuteSource = "voice" | "click";
 
 /** Derived view of the old machine state. Everything here comes from real UIA status plus the runner job. */
 export interface SecretaryViewState {
@@ -158,7 +167,7 @@ export function useSecretary(settings: Settings): {
   resting: boolean;
   command: { id: number; text: string } | null;
   muted: boolean;
-  pressMute: (press: MutePress) => void;
+  pressMute: (press: MutePress, source?: MuteSource) => void;
   callLevelRef: { current: number };
   status: GrokCallStatus;
   desk: DeskView;
@@ -215,10 +224,36 @@ export function useSecretary(settings: Settings): {
   const latestSnapRef = useRef<GrokUiState | null>(null);
   const muteRunningRef = useRef(false);
   const queuedMuteRef = useRef<"on" | "off" | null>(null);
+  const queuedMuteSourceRef = useRef<MuteSource>("click");
+  const lastMuteActionAtRef = useRef(0);
+  const stickyBotRef = useRef<{ botId: string; until: number } | null>(null);
+  const jobEndedAtRef = useRef(0);
+  const heldNoticeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const diagLogAt = useRef(0);
 
   const setJob = (next: DeskJob | null) => {
     jobRef.current = next;
     setJobState(next);
+  };
+
+  /** Cancels a pending deferred failure notice. */
+  const cancelHeldNotice = () => {
+    if (heldNoticeRef.current) {
+      clearTimeout(heldNoticeRef.current);
+      heldNoticeRef.current = null;
+    }
+  };
+
+  /** True while the avatar should stay on the last job's target during idle. */
+  const stickyHoldActive = (): boolean => {
+    const sticky = stickyBotRef.current;
+    if (!sticky) return false;
+    if (jobRef.current || heldNoticeRef.current) return true;
+    if (sticky.until === Number.POSITIVE_INFINITY) {
+      // Job finished ok: hold only until STICKY_HOLD_MS after it ended.
+      sticky.until = (jobEndedAtRef.current || Date.now()) + STICKY_HOLD_MS;
+    }
+    return Date.now() < sticky.until;
   };
 
   /** Local (app-side) mute: works with no call. Silences the mic path and blocks wake/transfer. */
@@ -262,8 +297,12 @@ export function useSecretary(settings: Settings): {
 
   /** Back to Popp Bot only when idle and nothing is in flight. A transfer's brief idle must not flicker the avatar. */
   const syncIdleAvatar = () => {
-    if (statusRef.current === "idle") verifiedJobBotRef.current = null;
-    if (statusRef.current === "idle" && !jobRef.current && pendingRef.current === 0) {
+    const idle = statusRef.current === "idle";
+    // Sticky hold: keep the job's target avatar (and its refs) through a failed or just-finished job.
+    if (idle && stickyHoldActive()) return;
+    if (idle && stickyBotRef.current) stickyBotRef.current = null;
+    if (idle) verifiedJobBotRef.current = null;
+    if (idle && !jobRef.current && pendingRef.current === 0) {
       lastJobTargetRef.current = null;
       setAvatar({ type: "status-idle" });
     }
@@ -295,7 +334,13 @@ export function useSecretary(settings: Settings): {
       const kept = clearErrorsOnStatusChange(noticesRef.current, prev, next);
       if (kept !== noticesRef.current) commitNotices(kept);
       if (next !== "muted" && !localMutedRef.current) muteGateRef.current.reset();
-      if (next === "idle") verifiedJobBotRef.current = null;
+      if (next === "idle" && !stickyHoldActive()) verifiedJobBotRef.current = null;
+      if (next === "live" || next === "muted") {
+        // The call came up: drop a held failure notice and any shown start/transfer failure.
+        cancelHeldNotice();
+        const cleared = noticesRef.current.filter((n) => n.text !== "Couldn't start call" && !/^Transfer to .* failed$/.test(n.text));
+        if (cleared.length !== noticesRef.current.length) commitNotices(cleared);
+      }
       if (next === "muted") {
         speakingRef.current = false;
         setMicLive(false);
@@ -326,6 +371,15 @@ export function useSecretary(settings: Settings): {
       if (observed && observed !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: observed });
     }
 
+    // Call-start diagnostics: neither start nor hang-up visible while a job runs or the sticky hold is active.
+    if ((jobRef.current || stickyHoldActive()) && !snap.start && !snap.hangup && now - diagLogAt.current >= 2000) {
+      diagLogAt.current = now;
+      const extra = poll as { connecting?: unknown; renderPeak?: unknown };
+      bridge.deskLog(
+        `call diag status=${next} treeReady=${poll.treeReady} start=${snap.startName ?? ""} hangup=${snap.hangupName ?? ""} muteName=${poll.muteName ?? ""} return=${poll.returnToCall} connecting=${extra.connecting} titles=${(poll.titles ?? []).join("|")} candidates=${(poll.candidates ?? []).slice(0, 16).join("|")} peak=${extra.renderPeak}`,
+      );
+    }
+
     const busy = jobRef.current !== null || (poll.windows ?? 0) === 0;
     if (busy) {
       const key = `${poll.windows ?? 0}|${next}|${snap.hangup}|${snap.mute}|${snap.start}|${snap.endChatModal}|${poll.note ?? ""}`;
@@ -334,7 +388,7 @@ export function useSecretary(settings: Settings): {
         pollLogAt.current = now;
         const reason = (poll.windows ?? 0) === 0 ? ` reason=${poll.note || "unspecified"}` : "";
         bridge.deskLog(
-          `poll windows=${poll.windows ?? 0} status=${next} hangup=${snap.hangupName ?? ""} mute=${snap.mute} start=${snap.startName ?? ""} modal=${snap.endChatModal}${reason}`,
+          `poll windows=${poll.windows ?? 0} status=${next} treeReady=${poll.treeReady} hangup=${snap.hangupName ?? ""} mute=${snap.mute} start=${snap.startName ?? ""} modal=${snap.endChatModal}${reason}`,
         );
       }
     }
@@ -413,6 +467,11 @@ export function useSecretary(settings: Settings): {
     setJob({ kind, targetBotId: bot.id, targetName: bot.name, step: "queued" });
     if (kind === "wake") setResting(false);
     const currentBotId = statusRef.current === "idle" ? null : avatarRef.current.confirmedBotId;
+    cancelHeldNotice();
+    setAvatar({ type: "job-verified", botId: bot.id });
+    bridge.deskLog(`avatar target ${bot.id} (job start)`);
+    stickyBotRef.current = { botId: bot.id, until: Number.POSITIVE_INFINITY };
+    jobEndedAtRef.current = 0;
     pendingRef.current += 1;
     const startedAt = Date.now();
     const attempt = (): Promise<TransferOutcome> =>
@@ -445,6 +504,10 @@ export function useSecretary(settings: Settings): {
 
     if (outcome.ok) {
       verifiedJobBotRef.current = outcome.botId;
+      if (jobSeqRef.current === id) {
+        stickyBotRef.current = { botId: outcome.botId, until: Number.POSITIVE_INFINITY };
+        jobEndedAtRef.current = Date.now();
+      }
       setAvatar({ type: "job-verified", botId: outcome.botId });
       bridge.deskLog(`${kind} verified ${outcome.botId}${outcome.noop ? " noop" : ""}`);
     } else if (outcome.reason === "superseded" || outcome.reason === "cancelled") {
@@ -453,7 +516,24 @@ export function useSecretary(settings: Settings): {
       bridge.deskLog(`transfer error ${outcome.reason} at ${outcome.stage}${outcome.detail ? ` ${outcome.detail}` : ""}`);
       const startFailed = outcome.reason === "start-not-available" || outcome.reason === "no-hangup";
       if (startFailed) lastFailedStartRef.current = { botId: bot.id, kind, at: Date.now() };
-      addNotice(kind === "wake" || startFailed ? "Couldn't start call" : `Transfer to ${bot.name} failed`);
+      const text = kind === "wake" || startFailed ? "Couldn't start call" : `Transfer to ${bot.name} failed`;
+      if (jobSeqRef.current === id && stickyBotRef.current?.botId === bot.id) {
+        stickyBotRef.current = { botId: bot.id, until: Date.now() + STICKY_HOLD_MS };
+      }
+      if (outcome.reason === "no-hangup" || outcome.reason === "start-not-available" || outcome.reason === "error") {
+        bridge.deskLog(`${kind} failed ${outcome.reason}; holding failure notice`);
+        cancelHeldNotice();
+        heldNoticeRef.current = setTimeout(() => {
+          heldNoticeRef.current = null;
+          if (statusRef.current === "idle" && jobSeqRef.current === id && !jobRef.current) {
+            addNotice(text);
+            bridge.deskLog("failure notice shown after grace");
+          }
+          syncIdleAvatar();
+        }, FAILURE_GRACE_MS);
+      } else {
+        addNotice(text);
+      }
     }
     syncIdleAvatar();
   };
@@ -462,6 +542,7 @@ export function useSecretary(settings: Settings): {
     const runner = runnerRef.current;
     if (!runner || jobRef.current?.kind === "hangup") return;
     const id = (jobSeqRef.current += 1);
+    stickyBotRef.current = null;
     bridge.deskLog(`hangup request ${why}`);
     setCommand({ id: Date.now(), text: "hang up" });
     setJob({ kind: "hangup", step: "hanging-up" });
@@ -481,11 +562,12 @@ export function useSecretary(settings: Settings): {
     syncIdleAvatar();
   };
 
-  const runMute = async (wanted: "on" | "off") => {
+  const runMute = async (wanted: "on" | "off", source: MuteSource = "click") => {
     const runner = runnerRef.current;
     if (!runner) return;
     if (muteRunningRef.current) {
       queuedMuteRef.current = wanted;
+      queuedMuteSourceRef.current = source;
       return;
     }
     try {
@@ -498,10 +580,11 @@ export function useSecretary(settings: Settings): {
         reason: error instanceof Error ? error.message : String(error),
       }));
       pendingRef.current -= 1;
+      bridge.deskLog(`mute result source=${source} target=${wanted} ok=${result.ok} reason=${result.reason ?? "none"}`);
       if (!result.ok) {
         if (result.reason === "no-call") {
-          bridge.deskLog("mute skipped no-call");
-          addNotice("No call to mute", "info");
+          bridge.deskLog(`mute fallback local ${wanted} after no-call source=${source}`);
+          setLocalMute(wanted === "on");
         } else {
           bridge.deskLog(`mute error ${result.reason ?? "failed"}`);
           addNotice("Couldn't change mute", "error");
@@ -510,25 +593,39 @@ export function useSecretary(settings: Settings): {
     } finally {
       muteRunningRef.current = false;
       const q = queuedMuteRef.current;
+      const qSource = queuedMuteSourceRef.current;
       queuedMuteRef.current = null;
-      if (q) void runMute(q);
+      if (q) void runMute(q, qSource);
     }
   };
 
-  const pressMute = (press: MutePress) => {
-    const liveCall = statusRef.current !== "idle" && latestSnapRef.current?.hangup !== false;
+  const pressMute = (press: MutePress, source: MuteSource = "click") => {
+    const nowMs = Date.now();
+    if (source === "click" && nowMs - lastMuteActionAtRef.current < 400) {
+      bridge.deskLog("mute click ignored debounce");
+      return;
+    }
+    lastMuteActionAtRef.current = nowMs;
+    // A false idle can still be a live call: also trust the hang-up button or a verified job.
+    const stickyLive = stickyBotRef.current !== null && verifiedJobBotRef.current !== null;
+    const liveCall = statusRef.current !== "idle" || latestSnapRef.current?.hangup === true || stickyLive;
+    // Current = real Grok state from the latest UIA snapshot when a call is up, else status/local mute.
+    const snapMute = latestSnapRef.current?.mute ?? "unknown";
+    const currentlyMuted =
+      liveCall && (snapMute === "on" || snapMute === "off")
+        ? snapMute === "on" || localMutedRef.current
+        : statusRef.current === "muted" || localMutedRef.current;
+    const wanted: "on" | "off" = press === "mute" ? "on" : press === "unmute" ? "off" : currentlyMuted ? "off" : "on";
+    bridge.deskLog(`mute action source=${source} press=${press} target=${wanted} path=${liveCall ? "grok" : "local"} status=${statusRef.current} current=${currentlyMuted} snapMute=${snapMute}`);
     if (liveCall) {
-      // Live Grok call: toggle Grok's own Mute button. A local mute counts as "currently muted".
-      const currentlyMuted = statusRef.current === "muted" || localMutedRef.current;
-      const wanted = nextMute(currentlyMuted, press) ? "on" : "off";
+      // Live Grok call: drive Grok's own Mute button to the wanted state.
       if (wanted === "off" && localMutedRef.current) setLocalMute(false);
-      void runMute(wanted);
+      void runMute(wanted, source);
       return;
     }
     // No call: mute locally instead of refusing.
-    const wantLocal = nextMute(localMutedRef.current, press);
-    setLocalMute(wantLocal);
-    bridge.deskLog(`mute local ${wantLocal ? "on" : "off"}`);
+    setLocalMute(wanted === "on");
+    bridge.deskLog(`mute local ${wanted}`);
   };
   const pressMuteRef = useRef(pressMute);
   pressMuteRef.current = pressMute;
@@ -537,7 +634,7 @@ export function useSecretary(settings: Settings): {
     const key = `${utteranceId}:${press}`;
     if (muteKeyRef.current === key) return;
     muteKeyRef.current = key;
-    pressMuteRef.current(press);
+    pressMuteRef.current(press, "voice");
   };
 
   const gateLog = (now: number) => {
@@ -597,6 +694,33 @@ export function useSecretary(settings: Settings): {
     debouncerRef.current?.onPartial(utteranceId, text, now);
   };
 
+  /** Short-name voice command ("Homer", "hey Bart"). Returns true when the text was consumed. */
+  const runShortName = (text: string, source: "final" | "probe"): boolean => {
+    const r = shortNameCommand(text);
+    if (r.kind === "none") return false;
+    if (r.kind === "ambiguous") {
+      bridge.deskLog(`short name ambiguous ${r.alias} ${r.botIds.join(",")}`);
+      return true;
+    }
+    if (jobRef.current) {
+      bridge.deskLog(`short name ${r.botId} ignored job running`);
+      return true;
+    }
+    if (statusRef.current === "idle") {
+      bridge.deskLog(`short name call ${r.botId} (${source})`);
+      void startJob("wake", r.botId);
+      return true;
+    }
+    if (r.botId === avatarRef.current.confirmedBotId) {
+      bridge.deskLog(`short name ${r.botId} already on call`);
+      return true;
+    }
+    bridge.deskLog(`short name transfer ${r.botId} (${source})`);
+    setCommand({ id: Date.now(), text: `transfer to ${r.botName}`.slice(0, 42) });
+    void startJob("transfer", r.botId);
+    return true;
+  };
+
   const handleFinalText = async (utteranceId: string, text: string) => {
     const now = Date.now();
     // Self mute/unmute is checked FIRST so a spoken "unmute" always works while muted.
@@ -611,6 +735,8 @@ export function useSecretary(settings: Settings): {
       return;
     }
     muteGateRef.current.shouldLog(now, false);
+    // While a transfer job runs while idle, leave the debouncer path.
+    if ((current === "idle" ? jobRef.current?.kind !== "transfer" : true) && runShortName(text, "final")) return;
 
     if (current === "idle") {
       const addr = poppAddress(text, wakeTuneFrom(settingsRef.current));
@@ -667,6 +793,14 @@ export function useSecretary(settings: Settings): {
     void bridge.applyCallVolume(level);
     bridge.deskLog(`mute button ${status === "muted" ? "muted" : "open"} session=${level}`);
   }, [bridge, status]);
+
+  // Proof the recognizer is not stopped by call state or mute: logs only when status or localMuted changes.
+  useEffect(() => {
+    const running = recognizerShouldRun({ status, localMuted, jobRunning: jobRef.current !== null, sleeping: resting });
+    bridge.deskLog(`recognizer running state=${status} localMuted=${localMuted}${running ? "" : " VIOLATION"}`);
+    // `resting` is read for the check only; it must not trigger extra log lines.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridge, status, localMuted]);
 
   useEffect(() => {
     const whisper = new WhisperClient(() => undefined);
@@ -752,10 +886,12 @@ export function useSecretary(settings: Settings): {
       if (selfMuteCommand(text) || speechGated()) return;
       if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
         // Wake phrase while idle: behave like a mic segment final. Other idle probe phrases stay dropped.
+        if (!jobRef.current && runShortName(text, "probe")) return;
         if (!jobRef.current && poppAddress(text, wakeTuneFrom(settingsRef.current)).matched) void handleFinalText(utteranceId, text);
         return;
       }
       const result = debouncerRef.current?.onFinal(utteranceId, text, Date.now()) ?? "none";
+      if (result === "none" && !isMessageLine(text) && statusRef.current !== "idle" && runShortName(text, "probe")) return;
       // onFinal above already marked this utterance done, so handleFinalText would see "duplicate"
       // and never reach its hang-up branch. Run the same hang-up action directly.
       if (result !== "none" || isMessageLine(text) || localIntent(text).type !== "hangup") return;
@@ -788,6 +924,9 @@ export function useSecretary(settings: Settings): {
     });
 
     loop.setGate(settingsRef.current.micGate ?? 0.08);
+    // The recognizer runs in every state (idle, asleep, live, muted, mid-transfer). Only unmount stops it.
+    const recognizerLog = createRecognizerLog();
+    bridge.deskLog("recognizer starting reason=mount");
     void loop
       .start(settingsRef.current.micDeviceId, {
         onStart() {
@@ -809,10 +948,17 @@ export function useSecretary(settings: Settings): {
         },
       })
       .then(() => {
-        if (!stopped) setMicReady(true);
+        if (stopped) return;
+        setMicReady(true);
+        const line = recognizerLog.change("started", "mount");
+        if (line) bridge.deskLog(line);
       })
-      .catch(() => {
-        if (!stopped) setMicReady(false);
+      .catch((error: unknown) => {
+        if (stopped) return;
+        setMicReady(false);
+        const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        const line = recognizerLog.change("failed", reason);
+        if (line) bridge.deskLog(line);
       });
 
     let polling = false;
@@ -871,6 +1017,8 @@ export function useSecretary(settings: Settings): {
       runnerRef.current?.cancel();
       debouncerRef.current = null;
       void loop.stop();
+      const stoppedLine = recognizerLog.change("stopped", "unmount");
+      if (stoppedLine) bridge.deskLog(stoppedLine);
     };
     // Every closure below the hook body reads refs and stable setters only.
     // eslint-disable-next-line react-hooks/exhaustive-deps

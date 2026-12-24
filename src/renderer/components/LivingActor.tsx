@@ -37,7 +37,8 @@ interface ReturnTween {
   startAt: number;
 }
 
-type WanderWalkClip = "walk-left" | "walk-right";
+export type TravelClip = "run-left" | "run-right";
+type WanderWalkClip = "walk-left" | "walk-right" | TravelClip;
 
 /** Stage-life routines are enabled (stage clips normalized to the 88.3% foot baseline; shadow and feet stay pinned at every depth). */
 const STAGE_LIFE_ENABLED = true;
@@ -67,6 +68,8 @@ export interface LivingActorProps {
   wanderPaused?: boolean;
   /** Visual-only: suppress stage-life routines while the desk is busy. */
   lifeBusy?: boolean;
+  /** Fix27: true while a Grok call is live. "listening" (mic activity) only blocks stage life / wander when this is true. Default false. */
+  callLive?: boolean;
   lifeDemo?: LifeDemo;
   lifeDemoRun?: LifeRoutineId;
   /** Normalized elevation in [0, 1], e.g. 0.85 for a mid-hop screenshot. */
@@ -76,6 +79,8 @@ export interface LivingActorProps {
   /** Optional diagnostics sink (e.g. stage video decode errors). */
   onLog?: (line: string) => void;
   onPoseChange?: (pose: { x: number; y: number }) => void;
+  /** Fix27: the 640x640 run clip to show in the MAIN emote slot while a wander run is in flight (null = none). */
+  onTravelClip?: (clip: TravelClip | null) => void;
   children: ReactNode;
 }
 
@@ -97,6 +102,7 @@ const WANDER_RANGE_X = 0.14; // +/- of center
 const WANDER_RANGE_Y = 0.035; // subtle depth shift
 const MIN_STEP_X = 0.06; // avoid tiny, pointless drifts
 const WALK_MIN_DX = 0.015; // smaller moves are not worth a walk clip
+const RUN_MIN_DX = 0.09; // moves at least this far (fraction of room width) jog with run-left/run-right
 const MAX_TILT_DEG = 4;
 const SCALE_NEAR_FAR_MIN = 0.94; // scale at y = Y_MIN (farther)
 const SCALE_NEAR_FAR_MAX = 1.04; // scale at y = Y_MAX (closer)
@@ -541,11 +547,13 @@ export function LivingActor(props: LivingActorProps) {
     demoElevation,
     wanderPaused,
     lifeBusy,
+    callLive,
     lifeDemo,
     lifeDemoRun,
     waking,
     onLog,
     onPoseChange,
+    onTravelClip,
     children,
   } = props;
 
@@ -558,6 +566,16 @@ export function LivingActor(props: LivingActorProps) {
   useEffect(() => {
     onPoseChangeRef.current = onPoseChange;
   }, [onPoseChange]);
+
+  // Latest-value refs so callbacks stay stable (the scheduler effect must not restart on re-render).
+  const onTravelClipRef = useRef<LivingActorProps["onTravelClip"]>(onTravelClip);
+  onTravelClipRef.current = onTravelClip;
+  const onLogRef = useRef<LivingActorProps["onLog"]>(onLog);
+  onLogRef.current = onLog;
+  const log = useCallback((line: string): void => {
+    const cb = onLogRef.current;
+    if (cb) cb(line);
+  }, []);
 
   const commit = useCallback((next: ActorPose): void => {
     poseRef.current = next;
@@ -580,10 +598,17 @@ export function LivingActor(props: LivingActorProps) {
   const schedRef = useRef<ReturnType<typeof initialLifeScheduler> | null>(null);
   const loopRef = useRef<boolean>(false);
   const rafRef = useRef<number | null>(null);
-  const interrupted = Boolean(lifeBusy || sleeping || talking || listening);
+  // Fix27: mic activity ("listening") only blocks stage life / wander during a live call.
+  const callIsLive = Boolean(callLive);
+  const visualInterrupted = Boolean(lifeBusy || sleeping || talking || listening); // visuals only (animation pause, idle micro-motion)
+  const interrupted = Boolean(lifeBusy || sleeping || talking || (listening && callIsLive)); // blocks routines, interrupt, wander
   const isWaking = Boolean(waking);
   // Anything that should cancel stage routines and wandering right now.
   const stageBusy = interrupted || isWaking;
+  // Why the stage is busy (used for logs only).
+  const busyReason: string | null = listening && callIsLive ? "listening" : talking ? "talking" : sleeping ? "sleeping" : isWaking ? "waking" : lifeBusy ? "busy" : null;
+  const busyReasonRef = useRef<string | null>(busyReason);
+  busyReasonRef.current = busyReason;
 
   const showView = useCallback((v: LifeView | null): void => {
     viewRef.current = v;
@@ -626,10 +651,11 @@ export function LivingActor(props: LivingActorProps) {
   }, [showView]);
 
   const startRoutine = useCallback((id: LifeRoutineId): void => {
+    log(`stage life routine start ${id}`);
     routineRef.current = { id, startedAt: performance.now() };
     returnRef.current = null;
     if (rafRef.current === null) rafRef.current = requestAnimationFrame(frame);
-  }, [frame]);
+  }, [frame, log]);
 
   // Scheduler: cheap 1 s tick; routines only start when the stage is calm.
   const canLife =
@@ -640,6 +666,20 @@ export function LivingActor(props: LivingActorProps) {
     !wanderPaused &&
     !lifeDemo &&
     !lifeDemoRun;
+  // Log why routines cannot run, once per change.
+  const lifeBlockReason: string | null = !STAGE_LIFE_ENABLED
+    ? "disabled"
+    : !active
+      ? "inactive"
+      : reducedMotion
+        ? "reducedMotion"
+        : busyReason ?? (wanderPaused ? "wanderPaused" : lifeDemo || lifeDemoRun ? "demo" : null);
+  const blockLogRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (blockLogRef.current === lifeBlockReason) return;
+    blockLogRef.current = lifeBlockReason;
+    if (lifeBlockReason) log(`stage life blocked ${lifeBlockReason}`);
+  }, [lifeBlockReason, log]);
   useEffect(() => {
     if (!canLife) return undefined;
     schedRef.current = initialLifeScheduler(performance.now());
@@ -661,11 +701,12 @@ export function LivingActor(props: LivingActorProps) {
   useEffect(() => {
     if (!stageBusy || !routineRef.current) return;
     const v = viewRef.current;
+    log(`stage life interrupted reason=${busyReasonRef.current ?? "busy"}`);
     routineRef.current = null;
     loopRef.current = false;
     returnRef.current = { fromX: v ? v.x : poseRef.current.x, fromDepth: v ? v.depth : 0, startAt: performance.now() };
     if (rafRef.current === null) rafRef.current = requestAnimationFrame(frame);
-  }, [stageBusy, frame]);
+  }, [stageBusy, frame, log]);
 
   // Demo hooks for screenshots: static pose, or a looping routine.
   useEffect(() => {
@@ -735,8 +776,14 @@ export function LivingActor(props: LivingActorProps) {
         if (cancelled) return;
         const current = poseRef.current;
         const target = pickWanderTarget(current);
-        if (Math.abs(target.x - current.x) > WALK_MIN_DX) {
-          setWanderWalkClipState(target.x < current.x ? "walk-left" : "walk-right");
+        const dx = Math.abs(target.x - current.x);
+        if (dx > WALK_MIN_DX) {
+          const left = target.x < current.x;
+          // Meaningful moves jog (run clip in the main emote slot); short ones keep the stage walk clip.
+          // A stage-life routine in flight never gets a run clip.
+          const run = dx >= RUN_MIN_DX && viewRef.current === null;
+          const clip: WanderWalkClip = run ? (left ? "run-left" : "run-right") : left ? "walk-left" : "walk-right";
+          setWanderWalkClipState(clip);
           if (walkTimer !== undefined) clearTimeout(walkTimer);
           walkTimer = setTimeout(() => {
             if (cancelled) return;
@@ -807,9 +854,27 @@ export function LivingActor(props: LivingActorProps) {
   const lv = lifeView;
   const floorY = lv ? depthToFloorY(lv.depth) : pose.y;
   const scaleOut = round4(pose.scale * (lv ? depthToScale(lv.depth) : 1));
+  // run-* clips are 640x640 emote-slot clips (not the 300x400 stage overlay), so only walk-* use the stage video.
+  const wanderStageClip = wanderWalkClip === "walk-left" || wanderWalkClip === "walk-right" ? wanderWalkClip : null;
+  const travelClip: TravelClip | null = !lv && (wanderWalkClip === "run-left" || wanderWalkClip === "run-right") ? wanderWalkClip : null;
   const activeStageClip: string | null =
-    lv && lv.clip !== "normal" ? lv.clip : wanderWalkClip;
+    lv && lv.clip !== "normal" ? lv.clip : wanderStageClip;
   const stageUrl = activeStageClip ? stageClipUrl(activeStageClip) : undefined;
+
+  // Tell the overlay which run clip to render in the main emote player (null when the move ends or is blocked).
+  useEffect(() => {
+    onTravelClipRef.current?.(travelClip);
+  }, [travelClip]);
+  useEffect(() => () => { onTravelClipRef.current?.(null); }, []);
+
+  // Log stage-life clip changes once per change.
+  const lifeClipName = lv && lv.clip !== "normal" ? lv.clip : null;
+  const lifeClipLogRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lifeClipLogRef.current === lifeClipName) return;
+    lifeClipLogRef.current = lifeClipName;
+    if (lifeClipName) log(`stage life clip ${lifeClipName}`);
+  }, [lifeClipName, log]);
 
   // Stage video readiness: remember which URL has decoded a frame. Deriving
   // the boolean from the URL means it is false in the very same render that
@@ -855,7 +920,7 @@ export function LivingActor(props: LivingActorProps) {
       : 1
     : 1;
 
-  const idleMotion = !interrupted && !reducedMotion;
+  const idleMotion = !visualInterrupted && !reducedMotion;
 
   const style = {
     "--actor-x": lv ? lv.x : pose.x,
@@ -885,8 +950,9 @@ export function LivingActor(props: LivingActorProps) {
       data-life-routine={lv?.routine ?? "none"}
       data-life-depth={lv ? round2(lv.depth) : 0}
       data-life-clip={lv ? lv.clip : "normal"}
-      data-stage-paused={interrupted ? "true" : "false"}
-      data-walking={wanderWalkClip ? "true" : "false"}
+      data-stage-paused={visualInterrupted ? "true" : "false"}
+      data-walking={wanderStageClip ? "true" : "false"}
+      data-traveling={travelClip ?? "none"}
       data-stage-ready={stageVideoReady ? "true" : "false"}
       data-idle-motion={idleMotion ? "on" : "off"}
       style={style}

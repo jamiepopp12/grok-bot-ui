@@ -90,7 +90,7 @@ const DEFAULT_END_TIMEOUT_MS = 6000;
 /** Long enough for a swallowed first "End and chat" click to be retried (click 2 fires ~500 ms later). */
 const DEFAULT_MODAL_TIMEOUT_MS = 9000;
 const DEFAULT_START_TIMEOUT_MS = 6000;
-const DEFAULT_VERIFY_TIMEOUT_MS = 10000;
+const DEFAULT_VERIFY_TIMEOUT_MS = 16000;
 const MUTE_VERIFY_MS = 3000;
 /** Max End and chat clicks while the modal stays open. */
 const MODAL_MAX_CLICKS = 3;
@@ -344,7 +344,14 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
 
     // Step 4: Start voice chat (or already live after End and chat).
     job.stage = "starting";
-    const ready = await poll(token, startTimeoutMs, (snap) => snap.start || (snap.hangup && hangupAbsentSeen));
+    let startWaitLogged = false;
+    const ready = await poll(token, startTimeoutMs, (snap) => {
+      if (!snap.start && !snap.hangup && !startWaitLogged) {
+        startWaitLogged = true;
+        log("start absent, waiting for Hang up");
+      }
+      return snap.start || (snap.hangup && hangupAbsentSeen);
+    });
     if (!ready) throw new Fail("start-not-available", "no start button and no live call");
     if (!ready.hangup) {
       const hit = await port.clickStartVoiceChat();
@@ -361,10 +368,20 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     job.stage = "verifying";
     const verifyStartedAt = port.now();
     const startRetryAfterMs = 3000; // Start still visible this long after the click: retry once.
+    let lastVerifyLogAt = Number.NEGATIVE_INFINITY;
+    const verifyReady = (snap: GrokUiState): boolean => {
+      const ok = snap.hangup && (hangupAbsentSeen || snap.seq > startSeq);
+      const t = port.now();
+      if (!ok && t - lastVerifyLogAt >= 2000) {
+        lastVerifyLogAt = t;
+        log(`verify waiting start=${snap.start} hangup=${snap.hangup}`);
+      }
+      return ok;
+    };
     let live = await poll(
       token,
       Math.min(startRetryAfterMs, verifyTimeoutMs),
-      (snap) => snap.hangup && (hangupAbsentSeen || snap.seq > startSeq),
+      verifyReady,
     );
     if (!live && !ready.hangup) {
       // We clicked Start but it did not take. Click it one more time, then keep verifying.
@@ -379,7 +396,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       live = await poll(
         token,
         Math.max(0, verifyTimeoutMs - (port.now() - verifyStartedAt)),
-        (snap) => snap.hangup && (hangupAbsentSeen || snap.seq > startSeq),
+        verifyReady,
       );
     }
     if (!live) throw new Fail("no-hangup", "Hang up never appeared");
