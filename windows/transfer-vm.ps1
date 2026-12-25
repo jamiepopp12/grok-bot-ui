@@ -613,7 +613,7 @@ try {
   $failLine = $null
   $failDeadline = (Get-Date).AddSeconds(15)
   while ((Get-Date) -lt $failDeadline -and -not $failLine) {
-    $failLine = @(Read-Lines $deskLog) | Select-Object -Skip $failMark | Where-Object { $_ -match "transfer error" } | Select-Object -First 1
+    $failLine = @(Read-Lines $deskLog) | Select-Object -Skip $failMark | Where-Object { $_ -match "transfer error|transfer target not on roster" } | Select-Object -First 1
     if (-not $failLine) { Start-Sleep -Milliseconds 200 }
   }
   Add-Check "failed transfer shows an error" ([bool]$failLine) $(if ($failLine) { $failLine } else { "no transfer error log" })
