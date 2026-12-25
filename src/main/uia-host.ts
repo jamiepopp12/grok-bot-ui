@@ -44,11 +44,16 @@ function isExplicit(command: HostRequest): command is ExplicitHostCommand {
   return EXPLICIT_COMMANDS.has(command.cmd);
 }
 
+const RESTART_AFTER_TIMEOUTS = 3;
+const RESTART_BACKOFF_MS = 15000;
+
 export class UiaHost {
   private child: ChildProcessWithoutNullStreams | null = null;
   private buffer = "";
   private seq = 1;
   private readonly pending = new Map<number, { resolve: (value: RawHostResponse) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
+  private failures = 0;
+  private lastRestartAt = 0;
 
   constructor(
     private readonly scriptPath: () => string,
@@ -71,12 +76,9 @@ export class UiaHost {
       if (line) this.log(`uia-host ${line}`);
     });
     child.on("exit", () => {
+      if (this.child && this.child !== child) return;
       this.child = null;
-      for (const [id, waiter] of this.pending) {
-        clearTimeout(waiter.timer);
-        waiter.reject(new Error("uia host exited"));
-        this.pending.delete(id);
-      }
+      this.flushPending("uia host exited");
     });
   }
 
@@ -84,6 +86,26 @@ export class UiaHost {
     const child = this.child;
     this.child = null;
     child?.kill();
+  }
+
+  private noteFailure(): void {
+    this.failures += 1;
+    if (this.failures < RESTART_AFTER_TIMEOUTS) return;
+    const now = Date.now();
+    if (now - this.lastRestartAt < RESTART_BACKOFF_MS) return;
+    this.log(`uia host restart after ${this.failures} timeouts`);
+    this.failures = 0;
+    this.lastRestartAt = now;
+    this.stop();
+    this.flushPending("uia host restarted");
+  }
+
+  private flushPending(reason: string): void {
+    for (const [id, waiter] of this.pending) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error(reason));
+      this.pending.delete(id);
+    }
   }
 
   request(command: HostRequest, timeoutMs = 8000): Promise<RawHostResponse> {
@@ -95,6 +117,7 @@ export class UiaHost {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        this.noteFailure();
         reject(new Error("uia host timeout"));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
@@ -103,6 +126,7 @@ export class UiaHost {
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);
+        this.noteFailure();
         reject(error instanceof Error ? error : new Error("uia host write failed"));
       }
     });
@@ -134,6 +158,7 @@ export class UiaHost {
       if (!waiter) continue;
       clearTimeout(waiter.timer);
       this.pending.delete(message.id);
+      this.failures = 0;
       waiter.resolve({ ...message, raw: parseRaw(line) });
     }
   }

@@ -745,6 +745,7 @@ if (Test-Path $signalFile) {
 $script:StartButtons = @($script:StartButtons | Where-Object { $_ -and $_ -ne "Voice chat" -and $_ -ne "Call" })
 $script:SnapSeq = 0
 $script:LastMethod = ""
+$script:PrevHangup = $false
 
 Add-Type -TypeDefinition @'
 using System;
@@ -879,6 +880,21 @@ function Test-SnapshotEmpty($snap) {
     if ($type -match "Button|ListItem|Custom|Group|Hyperlink") { return $false }
   }
   return $true
+}
+
+# fix31: uncached read of the call controls only (Buttons and Hyperlinks). Live UIA queries, no CacheRequest.
+# Used to confirm a suspicious call state. Falls back to the full uncached walk on any error.
+function Get-FreshElements($window) {
+  $els = @($window)
+  try {
+    foreach ($ct in @([System.Windows.Automation.ControlType]::Button, [System.Windows.Automation.ControlType]::Hyperlink)) {
+      $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $ct)
+      $els += @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond))
+    }
+  } catch {
+    return @(Get-WindowElements $window)
+  }
+  return $els
 }
 
 function Get-GrokWindows {
@@ -1155,9 +1171,11 @@ function New-NoWindowSnapshot($id, $seq) {
   }
 }
 
-function Get-Snapshot($id) {
+function Get-Snapshot($id, $fresh = $false) {
   $script:SnapSeq++
   $seq = $script:SnapSeq
+  $fresh = [bool]$fresh
+  if ($fresh) { Clear-GrokWindowCache }
   $windows = @(Get-GrokWindows)
   if ($windows.Count -eq 0) { return (New-NoWindowSnapshot $id $seq) }
   $usedCache = [bool]$script:GrokWinCacheHit
@@ -1192,7 +1210,7 @@ function Get-Snapshot($id) {
         if ($title -and $titles -notcontains $title) { $titles += $title }
       } catch {}
       if (-not $connecting) { $connecting = Test-Connecting $window }
-      $snap = Get-SnapshotElements $window
+      if ($fresh) { $snap = @{ cached = $false; elements = @(Get-FreshElements $window) } } else { $snap = Get-SnapshotElements $window }
       # A cold or stale Chromium tree can return a cached scan with no web controls. Fall back to the uncached walk.
       if (Test-SnapshotEmpty $snap) {
         $snap = @{ cached = $false; elements = @(Get-WindowElements $window) }
@@ -1228,6 +1246,7 @@ function Get-Snapshot($id) {
       }
     }
     if ($treeReady) { break }
+    if ($fresh) { break }
     if (-not $usedCache -or $retried) {
       # fix30: this pass used fresh windows and the tree is still empty. Covered Chromium windows can stop exposing UIA.
       # Wake accessibility (WM_GETOBJECT only), then re-read. At most 2 wakes, bounded to about 1200 ms.
@@ -1275,8 +1294,33 @@ function Get-Snapshot($id) {
     startName = $startName; hangupName = $hangupName; muteName = $muteName; returnName = $returnName
     modalNames = @($modalNames); modalOpen = $modalOpen; cancelName = $cancelName; endAndChatName = $endAndChatName
     endChat = $endChat
-    windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles)
+    windows = $windows.Count; signals = @($signals); candidates = @($candidates); titles = @($titles); fresh = $fresh
   }
+}
+
+# fix31: snapshot with fresh-read confirmation. The normal poll stays one cached scan.
+# A suspicious real read (Hang up together with Start voice chat, or a live call whose Hang up vanished)
+# is re-read uncached before it is trusted. An unreadable fresh read never replaces the cached one,
+# and windows=0 / treeReady=false / errors never count as a call end (call-hold keeps the live state).
+function Invoke-Snapshot($id, [bool]$fresh) {
+  $snap = Get-Snapshot $id $fresh
+  $real = ($snap.ok -eq $true) -and ($snap.treeReady -eq $true)
+  if ($real -and -not $fresh) {
+    $why = ""
+    if ($snap.hangup -and $snap.start) { $why = "hangup+start" }
+    elseif ((-not $snap.hangup) -and $script:PrevHangup) { $why = "live-drop" }
+    if ($why) {
+      $again = Get-Snapshot $id $true
+      if (($again.ok -eq $true) -and ($again.treeReady -eq $true)) {
+        $again.note = "fresh-confirm $why cached=$($snap.hangup) fresh=$($again.hangup)"
+        $snap = $again
+      } else {
+        $snap.note = "fresh-confirm $why unreadable keep-cached"
+      }
+    }
+  }
+  if (($snap.ok -eq $true) -and ($snap.treeReady -eq $true)) { $script:PrevHangup = [bool]$snap.hangup }
+  return $snap
 }
 
 # Hyperlink is allowed only together with a return-to-call name match.
@@ -1324,8 +1368,32 @@ function Find-ButtonByName($names) {
   return $null
 }
 
-function Wait-CallEnded {
-  $deadline = (Get-Date).AddSeconds(3)
+# fix31 retry fallback: LegacyIAccessible DoDefaultAction on Grok Bot's own "Hang up" Button only
+# (strict Button, exact name from call-signals.json, never inside the transcript).
+function Invoke-LegacyHangup($element) {
+  if (-not $element -or -not (Test-Button $element)) { return $false }
+  if (-not (Test-HangupName (Get-ButtonName $element))) { return $false }
+  if (Test-InTranscript $element) { return $false }
+  $legacy = $null
+  $ok = $false
+  try { $ok = $element.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$legacy) } catch { $ok = $false }
+  if (-not $ok -or -not $legacy) { return $false }
+  try { $legacy.DoDefaultAction() } catch { return $false }
+  $script:LastMethod = "uia-default"
+  return $true
+}
+
+function Invoke-HangupLegacyClick($id) {
+  $element = Find-ButtonByName $script:HangupButtons
+  if (-not $element) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
+  $name = Get-ButtonName $element
+  $script:LastMethod = ""
+  if (-not (Invoke-LegacyHangup $element)) { return @{ id = $id; ok = $false; error = "invoke-unavailable"; name = $name } }
+  return @{ id = $id; ok = $true; name = $name; method = "uia-default" }
+}
+
+function Wait-CallEnded([double]$seconds = 3) {
+  $deadline = (Get-Date).AddSeconds($seconds)
   do {
     if (-not (Find-ButtonByName $script:HangupButtons) -and -not (Find-ReturnLive)) { return $true }
     Start-Sleep -Milliseconds 75
@@ -1560,7 +1628,13 @@ function Invoke-Click($id, $target, $queries) {
   $invoked = Invoke-Allowed $chosen
   if (-not $invoked) { return @{ id = $id; ok = $false; error = "click-failed"; name = $name } }
   if ($target -eq "hang-up" -and -not (Wait-CallEnded)) {
-    return @{ id = $id; ok = $false; error = "call-still-live"; name = $name }
+    # fix31: the click did not end the call. Fall back to LegacyIAccessible on Grok Bot's own Hang up button, then re-verify.
+    $again = Find-ButtonByName $script:HangupButtons
+    $ended = ((-not $again) -and (-not (Find-ReturnLive)))
+    if ((-not $ended) -and $again -and (Invoke-LegacyHangup $again)) { $ended = Wait-CallEnded 2 }
+    if (-not $ended) {
+      return @{ id = $id; ok = $false; error = "call-still-live"; name = $name }
+    }
   }
   $method = if ($script:LastMethod) { $script:LastMethod } else { "uia-invoke" }
   return @{ id = $id; ok = $true; name = $name; method = $method }
@@ -1695,6 +1769,7 @@ function Invoke-Explicit($id, [string]$cmd, $command) {
   if ($cmd -eq "click-hangup") {
     $hwnd = [SecretaryHost.Window]::FindGrok()
     if ($hwnd -ne [IntPtr]::Zero -and [SecretaryHost.Native]::IsIconic($hwnd)) { [void](Wait-GrokWebTree) }
+    if ([string]$command.method -eq "legacy") { return Invoke-HangupLegacyClick $id }
     return Invoke-ExplicitClick $id $script:HangupButtons "hang-up-absent"
   }
   if ($cmd -eq "click-start") {
@@ -1739,7 +1814,7 @@ while ($true) {
       $focused = [SecretaryHost.Window]::Focus()
       if ($focused) { Write-Reply @{ id = $id; ok = $true } } else { Write-Reply @{ id = $id; ok = $false; error = "no_window" } }
     } elseif ($cmd -eq "snapshot") {
-      Write-Reply (Get-Snapshot $id)
+      Write-Reply (Invoke-Snapshot $id ($command.fresh -eq $true))
     } elseif ($cmd -eq "volume") {
       $raised = [SecretaryHost.Volume]::RaiseGrok()
       Write-Reply @{ id = $id; ok = [bool]$raised.Ok; before = [double]$raised.Before; after = [double]$raised.After }

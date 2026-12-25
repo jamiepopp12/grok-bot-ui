@@ -1,0 +1,6 @@
+/* fix31 B6: two stacked portraits (grid cell), crossfade, never cropped. */
+.portrait-swap { display: grid; place-items: center; }
+.portrait-swap > .secretary-portrait { grid-area: 1 / 1; }
+.holo-screen-frame .secretary-portrait { object-fit: contain; }
+.secretary-portrait.is-fade-in { animation: portrait-swap-in 150ms linear both; }
+@keyframes portrait-swap-in { from { opacity: 0; } to { opacity: 1; } }

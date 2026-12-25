@@ -1867,3 +1867,24 @@ body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
     text-align: left;
   }
 }
+
+/* fix31 B5: End Call button (reuses .popbot-mute as the base look) */
+.popbot-mute.popbot-end-call {
+  -webkit-app-region: no-drag;
+  color: #ff6b6b;
+  background: rgba(255, 70, 70, 0.1);
+  border-color: rgba(255, 90, 90, 0.45);
+}
+.popbot-mute.popbot-end-call:hover:not(:disabled) {
+  color: #ff8a8a;
+  background: rgba(255, 70, 70, 0.2);
+  border-color: rgba(255, 110, 110, 0.7);
+}
+.popbot-mute.popbot-end-call:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.popbot-mute.popbot-end-call svg {
+  transform: rotate(135deg);
+}
+

@@ -6,7 +6,11 @@ import { BOTS } from "../bots/map";
 import { classifyIntent, intentLog, localIntent } from "../secretary/intent";
 import { muteSessionLevel } from "../core/window-chrome";
 import { createMuteLogGate, selfMuteCommand, type MutePress } from "../secretary/mute";
+import { createMuteInterlock, type MuteBadge, type MuteView, type SnapshotToken } from "../secretary/mute-interlock";
 import { shortNameCommand } from "../secretary/short-name";
+import { createCallHold, type HeldStatus } from "../secretary/call-hold";
+import { detectLiveBotFromSpeech } from "../secretary/live-identity";
+import { parseExplicitTransferCommand } from "../secretary/target-match";
 /** Maps settings onto WakeTune. Only fields WakeTune defines are passed (threshold); wakeSensitivity has no WakeTune field. */
 function wakeTuneFrom(settings: { wakeThreshold?: number | null }): { threshold?: number } {
   return typeof settings.wakeThreshold === "number" ? { threshold: settings.wakeThreshold } : {};
@@ -51,6 +55,10 @@ const START_RETRY_MS = 400;
 const FAILURE_GRACE_MS = 20_000;
 /** How long the avatar stays on a job's target after the job ends or fails. */
 const STICKY_HOLD_MS = 45_000;
+/** A wake heard while the call looks live is replayed if the call ends within this window. */
+const WAKE_GRACE_MS = 15_000;
+/** A model-recognized transfer only counts when the utterance has a transfer-like word. */
+const TRANSFER_WORD = /\b(?:transfer|transferred|switch|through|connect|go to|talk to|transformed)\b/i;
 
 type Bridge = ReturnType<typeof getBridge>;
 type PollResult = Awaited<ReturnType<Bridge["secretaryPoll"]>>;
@@ -176,6 +184,10 @@ export function useSecretary(settings: Settings): {
   desk: DeskView;
   notices: DeskNotice[];
   confirmedBotId: string;
+  muteBadge: MuteBadge;
+  muteLabel: string | null;
+  endCall: () => void;
+  endingCall: boolean;
 } {
   const bridge = getBridge();
   const settingsRef = useRef(settings);
@@ -193,7 +205,10 @@ export function useSecretary(settings: Settings): {
   const [heardLine, setHeardLine] = useState("");
   const [resting, setResting] = useState(false);
   const [command, setCommand] = useState<{ id: number; text: string } | null>(null);
-  const [localMuted, setLocalMuted] = useState(false);
+  const interlockRef = useRef(createMuteInterlock());
+  const [muteView, setMuteView] = useState<MuteView>(() => interlockRef.current.view());
+  /** Popp Bot's own (no-call) mute. During a call, the call's mute is the one state. */
+  const localMuted = muteView.mode === "idle" && muteView.muted;
 
   const levelRef = useRef(0);
   const callLevelRef = useRef(0);
@@ -226,14 +241,18 @@ export function useSecretary(settings: Settings): {
   const liveBotRef = useRef(createLiveBotTracker());
   const lastFailedStartRef = useRef<{ botId: string; kind: "wake" | "transfer"; at: number } | null>(null);
   const latestSnapRef = useRef<GrokUiState | null>(null);
-  const muteRunningRef = useRef(false);
-  const queuedMuteRef = useRef<"on" | "off" | null>(null);
-  const queuedMuteSourceRef = useRef<MuteSource>("click");
-  const lastMuteActionAtRef = useRef(0);
+  const muteTargetRef = useRef<"on" | "off" | null>(null);
   const stickyBotRef = useRef<{ botId: string; until: number } | null>(null);
   const jobEndedAtRef = useRef(0);
   const heldNoticeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const diagLogAt = useRef(0);
+  const titleBotRef = useRef<string | null>(null);
+  const callHoldRef = useRef(createCallHold());
+  const heldLoggedRef = useRef(false);
+  const displayedLiveBotRef = useRef<string | null>(null);
+  const avatarBeforeJobRef = useRef<string | null>(null);
+  const lastHeardRef = useRef<{ text: string; at: number } | null>(null);
+  const wakeBufferRef = useRef<{ at: number } | null>(null);
 
   const setJob = (next: DeskJob | null) => {
     jobRef.current = next;
@@ -260,15 +279,38 @@ export function useSecretary(settings: Settings): {
     return Date.now() < sticky.until;
   };
 
-  /** Local (app-side) mute: works with no call. Silences the mic path and blocks wake/transfer. */
-  const setLocalMute = (next: boolean) => {
-    localMutedRef.current = next;
-    setLocalMuted(next);
-    if (next) {
+  /** Pushes the interlock view to render state and the local-mute ref (no-call mute only). */
+  const publishMute = (): MuteView => {
+    const v = interlockRef.current.view();
+    setMuteView((was) => (was.badge === v.badge && was.muted === v.muted && was.mode === v.mode ? was : v));
+    const local = v.mode === "idle" && v.muted;
+    if (local !== localMutedRef.current) {
+      localMutedRef.current = local;
+      if (local) {
+        speakingRef.current = false;
+        setMicLive(false);
+        levelRef.current = 0;
+      }
+    }
+    return v;
+  };
+
+  /** publishMute, then moves live/muted status to the call's real mute (never while an action is pending). */
+  const syncMute = () => {
+    const v = publishMute();
+    const cur = statusRef.current;
+    if (v.mode !== "call" || v.pending || (cur !== "live" && cur !== "muted")) return;
+    const want: GrokCallStatus = v.muted ? "muted" : "live";
+    if (want === cur) return;
+    statusRef.current = want;
+    setStatus(want);
+    bridge.deskLog(`call ${cur}->${want} (mute state)`);
+    if (want === "muted") {
       speakingRef.current = false;
       setMicLive(false);
       levelRef.current = 0;
-    }
+      callLevelRef.current = 0;
+    } else if (!localMutedRef.current) muteGateRef.current.reset();
   };
 
   /** True when speech must not wake or transfer (Grok call muted, or local mute on). */
@@ -312,17 +354,98 @@ export function useSecretary(settings: Settings): {
     }
   };
 
-  const ingest = (snap: GrokUiState, poll: PollResult) => {
+  /** Identity from speech: a self-introduction or native transfer announcement names the bot actually on the call. */
+  const identifyLiveBot = (text: string): boolean => {
+    if (statusRef.current === "idle") return false;
+    const kind = jobRef.current?.kind;
+    if (kind === "wake" || kind === "transfer") return false;
+    const match = detectLiveBotFromSpeech(text);
+    if (!match) return false;
+    displayedLiveBotRef.current = match.botId;
+    liveBotRef.current.observed(match.botId);
+    if (match.botId !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: match.botId });
+    bridge.deskLog(`live bot ${match.botId} from speech ${match.kind}`);
+    return true;
+  };
+
+  /** Every heard final: remember it (for a call that shows up just after) and try to identify the live bot. */
+  const onHeardSpeech = (text: string) => {
+    lastHeardRef.current = { text, at: Date.now() };
+    identifyLiveBot(text);
+  };
+
+  /** A wake / transfer job is in flight (a hangup job does not block a wake). */
+  const wakeBlocked = (): boolean => {
+    const kind = jobRef.current?.kind;
+    return kind === "wake" || kind === "transfer";
+  };
+
+  /** The call just ended (confirmed idle): start the Popp Bot wake call if a wake was buffered within the grace window. */
+  const replayBufferedWake = (now: number) => {
+    const buffered = wakeBufferRef.current;
+    if (!buffered) return;
+    wakeBufferRef.current = null;
+    const age = now - buffered.at;
+    if (age > WAKE_GRACE_MS) {
+      bridge.deskLog(`wake buffer expired age=${age}ms`);
+      return;
+    }
+    if (wakeBlocked()) {
+      bridge.deskLog(`wake replay skipped job running age=${age}ms`);
+      return;
+    }
+    bridge.deskLog(`wake replayed age=${age}ms (call ended)`);
+    void startJob("wake", "popp-bot", "replay");
+  };
+
+  const ingest = (snap: GrokUiState, poll: PollResult, token: SnapshotToken) => {
     const now = Date.now();
-    const next = deriveCallStatus(snap);
+    const derived = deriveCallStatus(snap);
+    // A poll that is not a real read (host error, no windows, no UIA tree) must not turn a live call idle.
+    const raw = poll as { ok?: unknown; error?: unknown };
+    const held = callHoldRef.current.ingest(
+      {
+        ok: typeof raw.ok === "boolean" ? raw.ok : undefined,
+        windows: poll.windows,
+        treeReady: poll.treeReady,
+        hangup: snap.hangup,
+        error: typeof raw.error === "string" && raw.error ? raw.error : undefined,
+      },
+      derived as HeldStatus,
+    );
+    const mi = interlockRef.current;
+    // A held (unreadable) poll never ends a call. A real read follows hangup; a stale mute read is dropped.
+    if (held.held) {
+      if (held.status !== "idle") mi.setCallLive(true);
+    } else {
+      const obs = mi.observe(token, { hangup: snap.hangup, mute: snap.mute });
+      if (obs.stale) bridge.deskLog(`mute poll ignored (stale) seq=${snap.seq} read=${snap.mute}`);
+    }
+    const muteNow = publishMute();
+    // Live/muted comes from the interlock (single source of truth). A pending action keeps the last real value.
+    let next: GrokCallStatus = held.status;
+    if (next !== "idle" && muteNow.mode === "call") {
+      next = muteNow.pending ? (statusRef.current === "muted" ? "muted" : "live") : muteNow.muted ? "muted" : "live";
+    }
+    if (held.held) {
+      if (!heldLoggedRef.current) {
+        heldLoggedRef.current = true;
+        bridge.deskLog("call state held (uia unavailable)");
+      }
+    } else {
+      heldLoggedRef.current = false;
+    }
     // Idle seen via runner snapshots (poll is skipped during jobs) must clear the quiet clock.
     if (next === "idle") {
       silenceRef.current = initialSilenceState();
       // No Hang up, no call: the bot that was on it is gone. A new call must be observed or verified again.
       liveBotRef.current.ended();
+      displayedLiveBotRef.current = null;
+      titleBotRef.current = null;
     }
     const prev = statusRef.current;
     latestSnapRef.current = snap;
+    if (typeof poll.note === "string" && poll.note.startsWith("fresh-confirm")) bridge.deskLog(`${poll.note} seq=${snap.seq}`);
 
     if (!polledRef.current) {
       polledRef.current = true;
@@ -343,6 +466,7 @@ export function useSecretary(settings: Settings): {
       if (kept !== noticesRef.current) commitNotices(kept);
       if (next !== "muted" && !localMutedRef.current) muteGateRef.current.reset();
       if (next === "idle" && !stickyHoldActive()) verifiedJobBotRef.current = null;
+      if (next === "idle" && !held.held) replayBufferedWake(now);
       if (next === "live" || next === "muted") {
         // The call came up: drop a held failure notice and any shown start/transfer failure.
         cancelHeldNotice();
@@ -365,21 +489,35 @@ export function useSecretary(settings: Settings): {
       if (failed && now - failed.at <= 30_000 && !jobRef.current) {
         lastFailedStartRef.current = null;
         setAvatar({ type: "job-verified", botId: failed.botId });
+        displayedLiveBotRef.current = failed.botId;
         bridge.deskLog(`${failed.kind} verified ${failed.botId} late`);
         commitNotices(noticesRef.current.filter((n) => n.text !== "Couldn't start call"));
       } else if (!jobRef.current) {
         // Window titles only: sidebar candidates/signals contain other bots' names.
         const observed = liveBotFromLabels(poll.titles ?? [], []);
         // Only a window title proves which bot is live. The guess below is for the avatar display only.
-        if (observed) liveBotRef.current.observed(observed);
-        const target = observed ?? verifiedJobBotRef.current ?? lastJobTargetRef.current;
-        if (target && target !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: target });
+        if (observed) {
+          titleBotRef.current = observed;
+          displayedLiveBotRef.current = observed;
+          liveBotRef.current.observed(observed);
+        }
+        // Speech wins over a stale guess: an intro heard just before the call was detected.
+        const recent = lastHeardRef.current;
+        const spoken = !observed && recent !== null && now - recent.at <= 10_000 && identifyLiveBot(recent.text);
+        // No job and no verified job means Popp Bot did not start this call: never default to popp-bot.
+        const target = observed ?? verifiedJobBotRef.current ?? (stickyHoldActive() ? lastJobTargetRef.current : null) ?? displayedLiveBotRef.current;
+        if (!spoken && target && target !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: target });
+        if (!spoken && !target) bridge.deskLog("live bot unknown; label stays plain Live");
       }
     } else if (next !== "idle" && !jobRef.current) {
       // Window titles only: never let noisy sidebar labels overwrite a transferred bot.
       const observed = liveBotFromLabels(poll.titles ?? [], []);
-      if (observed) liveBotRef.current.observed(observed);
-      if (observed && observed !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: observed });
+      if (observed && observed !== titleBotRef.current) {
+        titleBotRef.current = observed;
+        displayedLiveBotRef.current = observed;
+        liveBotRef.current.observed(observed);
+        if (observed !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: observed });
+      }
     }
 
     // Call-start diagnostics: neither start nor hang-up visible while a job runs or the sticky hold is active.
@@ -409,12 +547,14 @@ export function useSecretary(settings: Settings): {
 
   /** One read of the real Grok Bot UI. Used by both the poll loop and the transfer runner. */
   const refresh = async (): Promise<GrokUiState> => {
+    // Token BEFORE the request is sent: a poll that started before a mute action finished is stale.
+    const token = interlockRef.current.snapshotStarted();
     const t0 = Date.now();
     const poll = await bridge.secretaryPoll();
     if (Date.now() - t0 > 1000) bridge.deskLog(`poll ms=${Date.now() - t0}`);
     seqRef.current += 1;
     const snap = pollToGrokUiState(poll, seqRef.current);
-    ingest(snap, poll);
+    ingest(snap, poll, token);
     return snap;
   };
 
@@ -442,7 +582,9 @@ export function useSecretary(settings: Settings): {
       clickStartVoiceChat: () => drive([{ type: "start-voice-chat" }]),
       clickMuteToggle: async () => {
         try {
-          const res = await bridge.muteGrok(statusRef.current !== "muted");
+          // Explicit target (set muted / set unmuted), never a flip based on a possibly stale status.
+          const target = muteTargetRef.current;
+          const res = await bridge.muteGrok(target ? target === "on" : statusRef.current !== "muted");
           return { ok: res.ok, reason: (res as { reason?: string }).reason };
         } catch (error) {
           return { ok: false, reason: error instanceof Error ? error.message : "mute-click-failed" };
@@ -461,7 +603,7 @@ export function useSecretary(settings: Settings): {
 
   if (!runnerRef.current) runnerRef.current = createTransferRunner(guardPort(makePort(), (line) => bridge.deskLog(line)));
 
-  const startJob = async (kind: "wake" | "transfer", botId: string) => {
+  const startJob = async (kind: "wake" | "transfer", botId: string, source = "wake") => {
     const runner = runnerRef.current;
     const bot = BOTS.find((item) => item.id === botId);
     if (!runner || !bot) {
@@ -469,8 +611,11 @@ export function useSecretary(settings: Settings): {
       return;
     }
     const id = (jobSeqRef.current += 1);
+    if (kind === "wake") bridge.deskLog(`call start attempt ${bot.id} source=${source}`);
     lastJobTargetRef.current = bot.id;
     lastFailedStartRef.current = null;
+    const priorJob = jobRef.current;
+    if (!priorJob || (priorJob.kind !== "wake" && priorJob.kind !== "transfer")) avatarBeforeJobRef.current = avatarRef.current.confirmedBotId;
     setJob({ kind, targetBotId: bot.id, targetName: bot.name, step: "queued" });
     if (kind === "wake") setResting(false);
     // Noop / immediate Hang up decisions use the bot actually on the live call (verified or window-observed),
@@ -478,6 +623,11 @@ export function useSecretary(settings: Settings): {
     const currentBotId = transferCurrentBot(statusRef.current === "idle", liveBotRef.current.get());
     bridge.deskLog(`transfer decision ${kind} target=${bot.id} current=${currentBotId ?? "none"} avatar=${avatarRef.current.confirmedBotId}`);
     cancelHeldNotice();
+    // A mute action still running on the old call must not leak onto the new one.
+    if (kind === "transfer" && interlockRef.current.view().pending) {
+      interlockRef.current.newCall();
+      publishMute();
+    }
     setAvatar({ type: "job-verified", botId: bot.id });
     bridge.deskLog(`avatar target ${bot.id} (job start)`);
     stickyBotRef.current = { botId: bot.id, until: Number.POSITIVE_INFINITY };
@@ -511,10 +661,18 @@ export function useSecretary(settings: Settings): {
 
     pendingRef.current -= 1;
     if (jobSeqRef.current === id) setJob(null);
+    if (kind === "wake") {
+      if (outcome.ok) bridge.deskLog(`call start result ${bot.id} ok`);
+      else {
+        const word = outcome.reason === "no-hangup" || (outcome.reason as string) === "timeout" ? "timeout" : "failed";
+        bridge.deskLog(`call start result ${bot.id} ${word} ${outcome.reason}${outcome.detail ? ` ${outcome.detail}` : ""}`);
+      }
+    }
 
     if (outcome.ok) {
       verifiedJobBotRef.current = outcome.botId;
       liveBotRef.current.verified(outcome.botId);
+      displayedLiveBotRef.current = outcome.botId;
       if (jobSeqRef.current === id) {
         stickyBotRef.current = { botId: outcome.botId, until: Number.POSITIVE_INFINITY };
         jobEndedAtRef.current = Date.now();
@@ -531,7 +689,16 @@ export function useSecretary(settings: Settings): {
       if (jobSeqRef.current === id && stickyBotRef.current?.botId === bot.id) {
         stickyBotRef.current = { botId: bot.id, until: Date.now() + STICKY_HOLD_MS };
       }
-      if (outcome.reason === "no-hangup" || outcome.reason === "start-not-available" || outcome.reason === "error") {
+      const oldBot = avatarBeforeJobRef.current;
+      const endFailed = (outcome.reason as string) === "end-failed";
+      if (jobSeqRef.current === id && (endFailed || (kind === "transfer" && liveBotRef.current.get() === oldBot)) && statusRef.current !== "idle" && oldBot && oldBot !== avatarRef.current.confirmedBotId) {
+        // The old call is still live: the avatar goes back to the bot actually on it, not the failed target.
+        stickyBotRef.current = null;
+        displayedLiveBotRef.current = oldBot;
+        setAvatar({ type: "live-observed", botId: oldBot });
+        bridge.deskLog(`avatar restored ${oldBot} (${kind} to ${bot.id} failed, old call still live)`);
+      }
+      if (kind !== "wake" && (outcome.reason === "no-hangup" || outcome.reason === "start-not-available" || outcome.reason === "error")) {
         bridge.deskLog(`${kind} failed ${outcome.reason}; holding failure notice`);
         cancelHeldNotice();
         heldNoticeRef.current = setTimeout(() => {
@@ -566,6 +733,7 @@ export function useSecretary(settings: Settings): {
     if (jobSeqRef.current === id) setJob(null);
     if (result.ok) {
       liveBotRef.current.ended();
+      displayedLiveBotRef.current = null;
       setResting(true);
     } else if (result.reason !== "cancelled" && result.reason !== "superseded") {
       bridge.deskLog(`hangup error ${result.reason ?? "failed"}`);
@@ -574,70 +742,60 @@ export function useSecretary(settings: Settings): {
     syncIdleAvatar();
   };
 
+  const endCall = () => {
+    bridge.deskLog("end call button");
+    void runHangup("button");
+  };
+  const endCallRef = useRef(endCall);
+  endCallRef.current = endCall;
+
   const runMute = async (wanted: "on" | "off", source: MuteSource = "click") => {
     const runner = runnerRef.current;
+    const mi = interlockRef.current;
     if (!runner) return;
-    if (muteRunningRef.current) {
-      queuedMuteRef.current = wanted;
-      queuedMuteSourceRef.current = source;
-      return;
-    }
-    try {
-      muteRunningRef.current = true;
-      pendingRef.current += 1;
-      const result = await runner.setMute(wanted).catch((error) => ({
-        ok: false,
-        toggled: false,
-        mute: "unknown" as const,
-        reason: error instanceof Error ? error.message : String(error),
-      }));
-      pendingRef.current -= 1;
-      bridge.deskLog(`mute result source=${source} target=${wanted} ok=${result.ok} reason=${result.reason ?? "none"}`);
-      if (!result.ok) {
-        if (result.reason === "no-call") {
-          bridge.deskLog(`mute fallback local ${wanted} after no-call source=${source}`);
-          setLocalMute(wanted === "on");
-        } else {
-          bridge.deskLog(`mute error ${result.reason ?? "failed"}`);
-          addNotice("Couldn't change mute", "error");
-        }
+    const epoch = mi.actionStarted();
+    muteTargetRef.current = wanted;
+    pendingRef.current += 1;
+    const result = await runner.setMute(wanted).catch((error) => ({
+      ok: false,
+      toggled: false,
+      mute: "unknown" as const,
+      reason: error instanceof Error ? error.message : String(error),
+    }));
+    pendingRef.current -= 1;
+    muteTargetRef.current = null;
+    bridge.deskLog(`mute result source=${source} target=${wanted} ok=${result.ok} reason=${result.reason ?? "none"}`);
+    // Verified read-back becomes the real state; a failed action keeps the last known one.
+    const applied = mi.actionFinished(epoch, { ok: result.ok, mute: result.mute });
+    if (!applied) {
+      bridge.deskLog(`mute result dropped (call changed) source=${source} target=${wanted}`);
+    } else if (!result.ok) {
+      if (result.reason === "no-call") {
+        // The call is gone: fall back to the local (Popp Bot) mute.
+        bridge.deskLog(`mute fallback local ${wanted} after no-call source=${source}`);
+        mi.setCallLive(false);
+        mi.press(wanted === "on" ? "mute" : "unmute", source);
+      } else {
+        bridge.deskLog(`mute error ${result.reason ?? "failed"}`);
+        addNotice("Couldn't change mute", "error");
       }
-    } finally {
-      muteRunningRef.current = false;
-      const q = queuedMuteRef.current;
-      const qSource = queuedMuteSourceRef.current;
-      queuedMuteRef.current = null;
-      if (q) void runMute(q, qSource);
     }
+    syncMute();
   };
 
   const pressMute = (press: MutePress, source: MuteSource = "click") => {
-    const nowMs = Date.now();
-    if (source === "click" && nowMs - lastMuteActionAtRef.current < 400) {
-      bridge.deskLog("mute click ignored debounce");
+    const mi = interlockRef.current;
+    // Held-live (UIA unavailable) still counts as a live call for mute mode.
+    if (callHoldRef.current.heldLive()) mi.setCallLive(true);
+    // Explicit target only. The interlock drops repeat taps while a mute is in flight.
+    const r = mi.press(press, source);
+    if (r.action === "none") {
+      bridge.deskLog(`mute action dropped source=${source} press=${press} reason=${r.dropped ?? "none"}`);
       return;
     }
-    lastMuteActionAtRef.current = nowMs;
-    // A false idle can still be a live call: also trust the hang-up button or a verified job.
-    const stickyLive = stickyBotRef.current !== null && verifiedJobBotRef.current !== null;
-    const liveCall = statusRef.current !== "idle" || latestSnapRef.current?.hangup === true || stickyLive;
-    // Current = real Grok state from the latest UIA snapshot when a call is up, else status/local mute.
-    const snapMute = latestSnapRef.current?.mute ?? "unknown";
-    const currentlyMuted =
-      liveCall && (snapMute === "on" || snapMute === "off")
-        ? snapMute === "on" || localMutedRef.current
-        : statusRef.current === "muted" || localMutedRef.current;
-    const wanted: "on" | "off" = press === "mute" ? "on" : press === "unmute" ? "off" : currentlyMuted ? "off" : "on";
-    bridge.deskLog(`mute action source=${source} press=${press} target=${wanted} path=${liveCall ? "grok" : "local"} status=${statusRef.current} current=${currentlyMuted} snapMute=${snapMute}`);
-    if (liveCall) {
-      // Live Grok call: drive Grok's own Mute button to the wanted state.
-      if (wanted === "off" && localMutedRef.current) setLocalMute(false);
-      void runMute(wanted, source);
-      return;
-    }
-    // No call: mute locally instead of refusing.
-    setLocalMute(wanted === "on");
-    bridge.deskLog(`mute local ${wanted}`);
+    bridge.deskLog(`mute action source=${source} press=${press} target=${r.target} path=${r.action === "set-grok" ? "grok" : "local"} status=${statusRef.current}`);
+    syncMute(); // "Muting…" / "Unmuting…" (or the local mute) shows immediately
+    if (r.action === "set-grok" && r.target) void runMute(r.target, source);
   };
   const pressMuteRef = useRef(pressMute);
   pressMuteRef.current = pressMute;
@@ -697,7 +855,7 @@ export function useSecretary(settings: Settings): {
       if (!jobRef.current) {
         const addr = poppAddress(text, wakeTuneFrom(settingsRef.current));
         if (addr.matched && addr.score >= WAKE_PARTIAL_SCORE) {
-          bridge.deskLog("wake phrase heard (partial)");
+          bridge.deskLog(`wake phrase heard (partial) text=${text.slice(0, 60)}`);
           void startJob("wake", "popp-bot");
         }
       }
@@ -720,22 +878,71 @@ export function useSecretary(settings: Settings): {
     }
     if (statusRef.current === "idle") {
       bridge.deskLog(`short name call ${r.botId} (${source})`);
-      void startJob("wake", r.botId);
+      void startJob("wake", r.botId, "short-name");
       return true;
     }
-    // "Already on call" only when that bot is genuinely on the live call, not the sticky/optimistic avatar.
-    if (liveBotRef.current.get() === r.botId) {
-      bridge.deskLog(`short name ${r.botId} already on call`);
-      return true;
-    }
-    bridge.deskLog(`short name transfer ${r.botId} (${source})`);
-    setCommand({ id: Date.now(), text: `transfer to ${r.botName}`.slice(0, 42) });
-    void startJob("transfer", r.botId);
+    // Screen interlock: a live (or held-live) call ignores bare bot names. Only an explicit transfer command moves it.
+    bridge.deskLog(`short name ${r.botId} ignored call live (${source})`);
     return true;
+  };
+
+  /** A wake phrase heard while the call still looks live: read the UI now, then start the wake call or buffer it. */
+  const handleWakeWhileLive = async (text: string) => {
+    const heardAt = Date.now();
+    bridge.deskLog(`wake phrase heard while call live; snapshot now text=${text.slice(0, 60)}`);
+    try {
+      await refresh();
+    } catch (error) {
+      bridge.deskLog(`wake snapshot error ${error instanceof Error ? error.message : "failed"}`);
+    }
+    // refresh() runs ingest(): idle here is a real read (a held, unreadable poll keeps the old status).
+    if (statusRef.current === "idle" && !callHoldRef.current.heldLive()) {
+      if (wakeBlocked()) {
+        bridge.deskLog("wake ignored job running");
+        return;
+      }
+      bridge.deskLog("wake phrase heard; call already ended");
+      void startJob("wake", "popp-bot");
+      return;
+    }
+    wakeBufferRef.current = { at: heardAt };
+    bridge.deskLog(`wake buffered (call still live) grace=${WAKE_GRACE_MS}ms`);
+  };
+
+  /** Live (or held live) call: explicit loose transfer commands and the Popp Bot wake phrase. True when consumed. */
+  const liveCallCommand = (text: string, now: number): boolean => {
+    if (statusRef.current === "idle" && !callHoldRef.current.heldLive()) return false;
+    const cmd = parseExplicitTransferCommand(text);
+    if (cmd.kind === "tie") {
+      bridge.deskLog(`transfer tie ${cmd.candidates.map((c) => c.botId).join(",")}`);
+      addNotice(cmd.question, "info");
+      return true;
+    }
+    if (cmd.kind === "transfer") {
+      const liveBot = transferCurrentBot(false, liveBotRef.current.get());
+      if (jobRef.current && lastJobTargetRef.current === cmd.botId) {
+        bridge.deskLog(`transfer ${cmd.botId} already in progress (explicit)`);
+      } else if (cmd.botId === liveBot) {
+        bridge.deskLog(`transfer ${cmd.botId} ignored already live (explicit)`);
+      } else if (callHoldRef.current.heldLive()) {
+        bridge.deskLog(`transfer ${cmd.botId} deferred (uia unavailable); following native transfer`);
+      } else {
+        bridge.deskLog(`transfer commit ${cmd.botId} (explicit)`);
+        setCommand({ id: now, text: `transfer to ${cmd.botName}`.slice(0, 42) });
+        void startJob("transfer", cmd.botId);
+      }
+      return true;
+    }
+    if (!wakeBlocked() && poppAddress(text, wakeTuneFrom(settingsRef.current)).matched) {
+      void handleWakeWhileLive(text);
+      return true;
+    }
+    return false;
   };
 
   const handleFinalText = async (utteranceId: string, text: string) => {
     const now = Date.now();
+    onHeardSpeech(text);
     // Self mute/unmute is checked FIRST so a spoken "unmute" always works while muted.
     const press = selfMuteCommand(text);
     if (press) {
@@ -748,6 +955,8 @@ export function useSecretary(settings: Settings): {
       return;
     }
     muteGateRef.current.shouldLog(now, false);
+    // Live (or held live) call: explicit transfer commands and the wake grace buffer.
+    if (liveCallCommand(text, now)) return;
     // While a transfer job runs while idle, leave the debouncer path.
     if ((current === "idle" ? jobRef.current?.kind !== "transfer" : true) && runShortName(text, "final")) return;
 
@@ -790,8 +999,24 @@ export function useSecretary(settings: Settings): {
         return body;
       });
       bridge.deskLog(intentLog("final", text, intent, "model"));
-      // The model may only hang up. Transfers come from the utterance debouncer alone.
-      if (intent.type === "hangup" && statusRef.current !== "idle") void runHangup("model");
+      // The model may hang up, or transfer a live call when the line has a transfer-like word. Message commands never reach here.
+      const modelIntent = intent as { type: string; botId?: string };
+      const callLiveNow = statusRef.current !== "idle" || callHoldRef.current.heldLive();
+      if (intent.type === "hangup" && statusRef.current !== "idle") {
+        void runHangup("model");
+      } else if (modelIntent.type === "transfer" && callLiveNow) {
+        const target = BOTS.find((bot) => bot.id === modelIntent.botId);
+        const liveBot = transferCurrentBot(false, liveBotRef.current.get());
+        if (target && !jobRef.current && target.id !== liveBot && TRANSFER_WORD.test(text)) {
+          if (callHoldRef.current.heldLive()) {
+            bridge.deskLog(`transfer ${target.id} deferred (uia unavailable); following native transfer`);
+          } else {
+            bridge.deskLog(`transfer commit ${target.id} (model)`);
+            setCommand({ id: Date.now(), text: `transfer to ${target.name}`.slice(0, 42) });
+            void startJob("transfer", target.id);
+          }
+        }
+      }
     } catch {
       bridge.deskLog(intentLog("final", text, { type: "none" }, "model"));
     }
@@ -890,6 +1115,7 @@ export function useSecretary(settings: Settings): {
     // debouncer final, as a mic segment would close it (a commit already made is a duplicate; an unknown name reports a miss).
     const probeTimers = new Set<ReturnType<typeof setTimeout>>();
     const endProbeUtterance = (utteranceId: string, text: string) => {
+      onHeardSpeech(text);
       if (speechGated() && statusRef.current !== "idle" && !selfMuteCommand(text) && localIntent(text).type === "hangup") {
         // A spoken hang-up must still end the call while muted.
         bridge.deskLog("probe hangup delivered");
@@ -904,6 +1130,8 @@ export function useSecretary(settings: Settings): {
         return;
       }
       const result = debouncerRef.current?.onFinal(utteranceId, text, Date.now()) ?? "none";
+      // Live or held-live call: explicit transfer / wake phrase heard on the probe path (debouncer ran once, above).
+      if (result === "none" && !isMessageLine(text) && liveCallCommand(text, Date.now())) return;
       if (result === "none" && !isMessageLine(text) && statusRef.current !== "idle" && runShortName(text, "probe")) return;
       // onFinal above already marked this utterance done, so handleFinalText would see "duplicate"
       // and never reach its hang-up branch. Run the same hang-up action directly.
@@ -1037,14 +1265,18 @@ export function useSecretary(settings: Settings): {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge]);
 
-  const effectiveMuted = status === "muted" || localMuted;
+  const effectiveMuted = muteView.muted;
+  const muteLabel = muteView.badge === "muting" ? "Muting…" : muteView.badge === "unmuting" ? "Unmuting…" : null;
   if (effectiveMuted) levelRef.current = 0;
   const micLiveShown = effectiveMuted ? false : micLive;
+  // Never show Live/Muted without a real Hang up read (or a state held from the last confirmed live read).
+  const liveConfirmed = status === "idle" || callHoldRef.current.heldLive() || latestSnapRef.current?.hangup === true;
+  const shownStatus: GrokCallStatus = liveConfirmed ? status : "idle";
   const dozing = resting && status === "idle";
   const confirmedBotId = binding.confirmedBotId;
 
   const desk = deriveDeskView({
-    status,
+    status: shownStatus,
     job,
     confirmedBotId,
     dozing,
@@ -1054,7 +1286,7 @@ export function useSecretary(settings: Settings): {
   });
 
   const phase: SecretaryViewState["phase"] =
-    job?.kind === "wake" ? "waking" : job?.kind === "transfer" ? "transferring" : status === "idle" ? "idle" : "calling";
+    job?.kind === "wake" ? "waking" : job?.kind === "transfer" ? "transferring" : shownStatus === "idle" ? "idle" : "calling";
 
   useEffect(() => {
     const previous = prevPhaseRef.current;
@@ -1067,13 +1299,13 @@ export function useSecretary(settings: Settings): {
   const state: SecretaryViewState = {
     phase,
     botId: confirmedBotId,
-    pose: job ? "connecting" : status === "idle" ? "idle" : "calling",
+    pose: job ? "connecting" : shownStatus === "idle" ? "idle" : "calling",
     actions: [],
   };
 
   const callState: "live" | "connecting" | "idle" | "unknown" = !polled
     ? "unknown"
-    : status !== "idle"
+    : shownStatus !== "idle"
       ? "live"
       : job && job.kind !== "hangup"
         ? "connecting"
@@ -1096,10 +1328,14 @@ export function useSecretary(settings: Settings): {
     muted: effectiveMuted,
     pressMute,
     callLevelRef,
-    status,
+    status: shownStatus,
     desk,
     notices,
     confirmedBotId,
+    muteBadge: muteView.badge,
+    muteLabel,
+    endCall: () => endCallRef.current(),
+    endingCall: job?.kind === "hangup",
   };
 }
 

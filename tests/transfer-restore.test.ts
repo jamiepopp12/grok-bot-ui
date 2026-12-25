@@ -249,7 +249,8 @@ describe("transfer restore (2.5.0)", () => {
     };
     const endFailed = await createTransferRunner(sticky.port, { pollMs: 100, endTimeoutMs: 500 }).startCall(HOMER, "popp-bot");
     expect(endFailed).toMatchObject({ ok: false, reason: "end-failed", stage: "ending-old-call" });
-    expect(sticky.sim.calls).toEqual(["hangup"]);
+    // fix31: a stuck hang-up is retried (3 clicks in total), still ends end-failed, and the target is never opened.
+    expect(sticky.sim.calls).toEqual(["hangup", "hangup", "hangup"]);
 
     // Start is clicked but Hang up never appears: no-hangup, never assumed live.
     const never = makeSim(ui({ start: true }));

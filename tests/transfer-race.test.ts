@@ -219,7 +219,8 @@ describe("transfer race", () => {
       "popp-bot",
     );
     expect(transfer).toMatchObject({ ok: false, botId: "homer", reason: "end-failed", stage: "ending-old-call", detail: "hang up still present" });
-    expect(fake.calls).toEqual(["hangup"]);
+    // fix31: a stuck hang-up is retried (3 clicks in total), still ends end-failed, and the target is never opened.
+    expect(fake.calls).toEqual(["hangup", "hangup", "hangup"]);
 
     const plain = await createTransferRunner(stuck, { endTimeoutMs: 1000 }).hangup();
     expect(plain).toEqual({ ok: false, reason: "end-failed" });

@@ -29,9 +29,16 @@ describe("fix30 transfer portraits", () => {
   it("has claude and gemini in wake-map.json with the right agent ids", () => {
     const claude = wakeMap.bots.find((b) => b.id === "claude");
     const gemini = wakeMap.bots.find((b) => b.id === "gemini");
-    expect(claude?.name).toBe("Claude - Consultant");
+    expect(claude?.name).toBe("Claude - Programmer");
     expect(claude?.wakePhrase).toBe("Claude");
-    expect(claude?.aliases).toEqual(["Claude - Consultant", "Claude Consultant"]);
+    expect(claude?.aliases).toEqual([
+      "Claude - Programmer",
+      "Claude Programmer",
+      "Claude-Programmer",
+      "the programmer",
+      "Claude - Consultant",
+      "Claude Consultant",
+    ]);
     expect(JSON.stringify(claude)).toContain("08808fd6-90a4-4403-a19a-5b07d95581d9");
     expect(gemini?.name).toBe("Gemini - Consultant");
     expect(gemini?.wakePhrase).toBe("Gemini");

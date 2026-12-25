@@ -3,14 +3,20 @@ import { muteTogglePlan, type ToggleRead } from "./mute";
 import { liveBotFromLabels } from "./avatar";
 import { endFailedIsAlreadyOnTarget, liveChatMatchesTarget } from "./live-target";
 
+// Jamie's rule (Dec 25, 2026): on transfer, pass ONLY task-specific context to the receiving bot,
+// never the previous bot's unrelated conversation topics. Popp Bot's transfer sends no text to the receiving bot.
+
 export interface PortResult {
   ok: boolean;
   reason?: string;
 }
 
+export type HangupMethod = "invoke" | "legacy";
+
 export interface UiaPort {
   snapshot(): Promise<GrokUiState>;
-  clickHangup(): Promise<PortResult>;
+  /** "legacy" asks the host for the LegacyIAccessible DoDefaultAction fallback (hang-up retry). Default is InvokePattern. */
+  clickHangup(method?: HangupMethod): Promise<PortResult>;
   openDeepLink(url: string): Promise<PortResult>;
   clickSidebarBot(name: string): Promise<PortResult>;
   clickEndAndChat(): Promise<PortResult>;
@@ -98,6 +104,13 @@ const MUTE_VERIFY_MS = 3000;
 const MODAL_MAX_CLICKS = 3;
 /** Minimum gap between End and chat clicks (never below one poll). */
 const MODAL_RETRY_GAP_MS = 500;
+
+/** Verified hang-up: at most this many Hang up clicks in total (attempt 2 uses the LegacyIAccessible fallback). */
+const HANGUP_MAX_ATTEMPTS = 3;
+/** No new hang-up retry once this long has passed since the first attempt left the call live. */
+const HANGUP_RETRY_BUDGET_MS = 10_000;
+/** Retry attempts wait at most this long for Hang up and Return to call to disappear (attempt 1 uses endTimeoutMs). */
+const HANGUP_RETRY_VERIFY_MS = 3000;
 
 type StopReason = "cancelled" | "superseded";
 
@@ -217,10 +230,37 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     }
   }
 
-  /** End-before-start gate: the old Hang up must be observed gone before anything else is opened. */
-  async function verifyHangupGone(token: number): Promise<void> {
-    const gone = await poll(token, endTimeoutMs, (snap) => !snap.hangup);
-    if (!gone) throw new Fail("end-failed", "hang up still present");
+  /**
+   * End-before-start gate: Hang up and Return to call must be observed gone before anything else is opened.
+   * `first` is the result of the caller's first Hang up click. When it leaves the call live (call-still-live, or
+   * Hang up is still there after the verify wait) retry: attempt 2 asks the host for the LegacyIAccessible
+   * fallback, attempt 3 invokes again. At most HANGUP_MAX_ATTEMPTS clicks in total inside HANGUP_RETRY_BUDGET_MS.
+   * Throws Fail("end-failed") when every attempt left the call live.
+   */
+  async function verifyHangupGone(token: number, first: PortResult): Promise<void> {
+    const gone = (snap: GrokUiState): boolean => !snap.hangup && !snap.returnToCall;
+    let budgetEnd = 0;
+    let hit = first;
+    for (let attempt = 1; ; attempt += 1) {
+      let reason = hit.reason ?? "unknown";
+      if (hit.ok) {
+        const verifyMs = attempt === 1 ? endTimeoutMs : Math.min(endTimeoutMs, HANGUP_RETRY_VERIFY_MS);
+        if (await poll(token, verifyMs, gone)) return;
+        reason = "hang up still present";
+      } else if (hit.reason === "hang-up-absent") {
+        // The button vanished between attempts: the call may have ended on its own.
+        const snap = await readSnapshot();
+        guard(token);
+        if (gone(snap)) return;
+      }
+      if (attempt >= HANGUP_MAX_ATTEMPTS) throw new Fail("end-failed", reason);
+      if (attempt === 1) budgetEnd = port.now() + HANGUP_RETRY_BUDGET_MS;
+      else if (port.now() >= budgetEnd) throw new Fail("end-failed", reason);
+      log(`hangup retry ${attempt + 1}/${HANGUP_MAX_ATTEMPTS} ${reason}`);
+      hit = attempt === 1 ? await port.clickHangup("legacy") : await port.clickHangup();
+      guard(token);
+      if (hit.ok) hangupAlreadyClicked = true;
+    }
   }
 
   /**
@@ -270,7 +310,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       if (hit.ok) hangupAlreadyClicked = true;
       guard(token);
       if (hit.ok) {
-        await verifyHangupGone(token);
+        await verifyHangupGone(token, hit);
         endedOld = true;
       } else if (hit.reason === "hang-up-absent") {
         log("transfer hang-up-absent on immediate click; snapshot fallback");
@@ -279,7 +319,9 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
           log(`transfer end-failed but already live on ${target.botId}; treating as success`);
           return { ok: true, botId: target.botId };
         }
-        throw new Fail("end-failed", hit.reason);
+        if (hit.reason !== "call-still-live") throw new Fail("end-failed", hit.reason);
+        await verifyHangupGone(token, hit);
+        endedOld = true;
       }
     }
 
@@ -302,9 +344,9 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
             log(`transfer end-failed but already live on ${target.botId}; treating as success`);
             return { ok: true, botId: target.botId };
           }
-          throw new Fail("end-failed", hit.reason);
+          if (hit.reason !== "call-still-live") throw new Fail("end-failed", hit.reason);
         }
-        await verifyHangupGone(token);
+        await verifyHangupGone(token, hit);
       } else {
         // A previous job already clicked Hang up (or no call): do not click again.
         hangupAbsentSeen = true;

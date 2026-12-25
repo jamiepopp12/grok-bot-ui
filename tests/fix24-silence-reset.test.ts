@@ -30,7 +30,8 @@ function readSource(rel: string): string {
 describe("fix24: ingest() resets the silence clock on idle", () => {
   it("source: ingest() contains the idle reset statement", () => {
     const src = readSource("src/renderer/useSecretary.ts");
-    const startMarker = "const ingest = (snap: GrokUiState, poll: PollResult) => {";
+    // fix31: ingest() takes a third argument (token: SnapshotToken); match the declaration up to it.
+    const startMarker = "const ingest = (snap: GrokUiState, poll: PollResult,";
     const start = src.indexOf(startMarker);
     expect(start, "ingest() declaration not found").toBeGreaterThanOrEqual(0);
 

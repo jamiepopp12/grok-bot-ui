@@ -38,6 +38,8 @@ import catMeowUrl from "../../../assets/popbot/cat/meow.ogg";
 import { createEmoteRegistry, nextIdleDelayMs, stepIdleEmoteScheduler } from "../../secretary/emote-registry";
 import { isStageBusy } from "../stage-life";
 import "../room-stage.css";
+import "../portrait-swap.css";
+import { usePortraitSwap } from "../portrait-swap";
 import { MessagePanel } from "./MessagePanel";
 import { appendMessage, createMessage, type MessageEntry, type MessageTone } from "../messages/message-log";
 
@@ -114,6 +116,15 @@ export function SecretaryOverlay({
   settingsRef.current = settings;
   const demo = typeof location !== "undefined" ? new URLSearchParams(location.hash.replace(/^#/, "")).get("demo") : null;
   const bot = BOTS.find((item) => item.id === desk.state.botId) ?? BOTS[0];
+  const muteShown = desk.muted || demo === "mute";
+  const muteTitle = desk.muteLabel
+    ? desk.muteLabel
+    : muteShown
+      ? desk.status === "idle" && desk.muteBadge === "muted"
+        ? "Popp Bot muted"
+        : "Unmute"
+      : "Mute";
+  const showEndCall = desk.status !== "idle";
   const name = bot?.name ?? "Popp Bot";
   const accent = bot?.accent || character.accent;
   const library = popbotLibrary();
@@ -157,7 +168,7 @@ export function SecretaryOverlay({
   });
   const stageBotKey = demo === "other" ? "homer" : desk.state.botId;
   const botNameForStage = demo === "other" ? "Homer" : stageBotKey && stageBotKey !== POPP_BOT_ID ? stageBotKey.split(/[-_\s]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") : undefined;
-  const view = deriveDeskView({
+  const targetView = deriveDeskView({
     status: callStatus,
     job: readJob(desk, desk.state.phase),
     confirmedBotId: stageBotKey,
@@ -168,7 +179,20 @@ export function SecretaryOverlay({
     reaction: null,
   });
 
-  const stageBotId = demo === "other" ? "homer" : view.avatarBotId;
+  const deskJob = readJob(desk, desk.state.phase);
+  const targetBotId = demo === "other" ? "homer" : targetView.avatarBotId;
+  const targetAvatar = transferredAvatar(targetBotId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
+  // fix31 B6: stageBotId is the DISPLAYED bot. It only changes after the target portrait is decoded, and it never
+  // falls back to Popp Bot while a transfer/wake/hangup job is in flight and another bot is on screen.
+  const shownIdRef = useRef(targetBotId);
+  const swap = usePortraitSwap(targetBotId, targetAvatar.src, deskJob !== null && targetBotId === POPP_BOT_ID && shownIdRef.current !== POPP_BOT_ID);
+  const stageBotId = swap.cur.id;
+  shownIdRef.current = stageBotId;
+  const viewRef = useRef(targetView);
+  const swapPending = stageBotId !== targetBotId;
+  const view = swapPending ? { ...viewRef.current, caption: targetView.caption } : targetView; // name + status pill stay with the displayed portrait
+  if (!swapPending) viewRef.current = targetView;
+  const shownBot = BOTS.find((item) => item.id === stageBotId) ?? bot;
   const showPoppVideo = stageBotId === POPP_BOT_ID;
   const stageKind = showPoppVideo ? "video" : "gif";
   const sleepBase = ((isMuted || asleep) && !reaction) || demo === "sleep";
@@ -202,8 +226,7 @@ export function SecretaryOverlay({
   }
   const actorClipKey = actorClipKeyRef.current.n;
 
-  const avatar = transferredAvatar(view.avatarBotId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
-  const portrait = avatar.src;
+  const avatar = targetAvatar;
   const ringRef = useRef<HTMLDivElement>(null);
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const motionRef = useRef<MotionState>(initialMotion(1100, 700, 480, 640));
@@ -857,7 +880,7 @@ export function SecretaryOverlay({
         if (!asleepRef.current) return;
         dozeWakeRef.current();
       }}
-      style={{ ["--accent" as string]: accent, ["--accent-2" as string]: bot?.accentSecondary || character.accentSecondary }}
+      style={{ ["--accent" as string]: shownBot?.accent || character.accent, ["--accent-2" as string]: shownBot?.accentSecondary || character.accentSecondary }}
     >
       <header className="popbot-titlebar">
         <button
@@ -909,13 +932,27 @@ export function SecretaryOverlay({
             className={`popbot-mute${desk.muted || demo === "mute" ? " is-muted" : ""}`}
             data-testid="mute"
             data-state={desk.muted || demo === "mute" ? "muted" : "open"}
+            data-pending={desk.muteLabel ? "true" : undefined}
             aria-pressed={desk.muted || demo === "mute"}
-            aria-label={desk.muted || demo === "mute" ? "Unmute" : "Mute"}
-            title={desk.muted || demo === "mute" ? "Unmute" : "Mute"}
+            aria-label={muteTitle}
+            title={muteTitle}
             onClick={() => desk.pressMute("toggle")}
           >
             {desk.muted || demo === "mute" ? <MutedMicIcon /> : <OpenMicIcon />}
           </button>
+          {showEndCall ? (
+            <button
+              type="button"
+              className="popbot-mute popbot-end-call"
+              data-testid="end-call"
+              aria-label="End call"
+              title="End call"
+              disabled={desk.endingCall}
+              onClick={() => desk.endCall()}
+            >
+              <EndCallIcon />
+            </button>
+          ) : null}
         </div>
         <div className="popbot-window-controls">
           <button type="button" aria-label="Minimize" title="Minimize window" data-testid="minimize" onClick={() => void bridge.windowControl("minimize")}>
@@ -1051,14 +1088,16 @@ export function SecretaryOverlay({
               </div>
             </LivingActor>
           ) : (
-            <div className="popbot-gif-stage" data-frame="none" data-testid="avatar-other" data-bot={stageBotId}>
+            <div className="popbot-gif-stage" data-frame="none" data-testid="avatar-other" data-bot={stageBotId} data-pop={popping ? "1" : "0"}>
               <div className="holo-screen" data-testid="holo-screen">
                 <div className="holo-screen-frame">
+                  <div className="portrait-swap" data-testid="portrait-swap" data-shown={stageBotId}>
+                  {swap.prev ? <img key={swap.prev.src} className="secretary-portrait" src={swap.prev.src} alt="" aria-hidden="true" /> : null}
                   <img
-                    key={stageBotId}
-                    className={`secretary-portrait${popping ? " is-pop" : ""}`}
-                    src={demo === "other" ? PORTRAITS.homer : portrait}
-                    alt={name}
+                    key={swap.cur.src}
+                    className={`secretary-portrait${swap.fading ? " is-fade-in" : ""}`}
+                    src={swap.cur.src}
+                    alt={shownBot?.name ?? name}
                     ref={(el) => {
                       if (el && el.complete && el.naturalWidth > 0 && el.dataset.nwLogged !== "1") {
                         el.dataset.nwLogged = "1";
@@ -1077,6 +1116,7 @@ export function SecretaryOverlay({
                       img.src = img.src.endsWith(assetSrc) ? PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent) : assetSrc;
                     }}
                   />
+                  </div>
                   <div className="holo-scanline" aria-hidden="true" />
                 </div>
                 <div className="holo-reflection" aria-hidden="true" />
@@ -1423,6 +1463,17 @@ function MicGlyph({ muted }: { muted: boolean }) {
           <path d="M5.2 5.2 18.8 18.8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
         </>
       ) : null}
+    </svg>
+  );
+}
+
+function EndCallIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" shapeRendering="geometricPrecision">
+      <path
+        d="M3.2 14.3c0-1 .5-1.7 1.4-2.1 4.7-2.3 10.1-2.3 14.8 0 .9.4 1.4 1.1 1.4 2.1v1.6c0 .6-.5 1-1 .9l-3.2-.6c-.5-.1-.8-.5-.8-1v-1.4c-2.1-.7-4.5-.7-6.6 0v1.4c0 .5-.3.9-.8 1l-3.2.6c-.6.1-1-.3-1-.9v-1.6z"
+        fill="currentColor"
+      />
     </svg>
   );
 }

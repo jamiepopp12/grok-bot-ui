@@ -1227,9 +1227,13 @@
     },
     {
       "id": "claude",
-      "name": "Claude - Consultant",
+      "name": "Claude - Programmer",
       "wakePhrase": "Claude",
       "aliases": [
+        "Claude - Programmer",
+        "Claude Programmer",
+        "Claude-Programmer",
+        "the programmer",
         "Claude - Consultant",
         "Claude Consultant"
       ],

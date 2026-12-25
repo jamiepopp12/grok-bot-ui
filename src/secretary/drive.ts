@@ -25,13 +25,15 @@ export interface UiaPort {
   focus(): Promise<{ ok: boolean }>;
   snapshot(): Promise<UiaSnapshot>;
   clickStart(): Promise<{ ok: boolean; name?: string }>;
-  clickHangup(): Promise<{ ok: boolean; name?: string; error?: string }>;
+  /** method "legacy" asks the host for LegacyIAccessible DoDefaultAction (hang-up retry fallback). Default is InvokePattern. */
+  clickHangup(method?: "invoke" | "legacy"): Promise<{ ok: boolean; name?: string; error?: string }>;
   /** Return to the live call when Hang up is not mounted because another chat is showing. */
   clickReturn?(): Promise<{ ok: boolean; name?: string }>;
   /** Restore a minimized Grok Bot so its web tree exists, then put Popp Bot back on top. */
   ensureGrokReady?(): Promise<{ ok: boolean }>;
   clickSidebar(queries: string[]): Promise<{ ok: boolean; name?: string }>;
   wait(ms: number): Promise<void>;
+  log?(line: string): void;
 }
 
 export interface DriveReport {
