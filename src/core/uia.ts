@@ -1,5 +1,5 @@
 export const DEFAULT_CALL_NAMES = "Start voice chat, Call, Voice chat";
-export const DEFAULT_HANGUP_NAMES = "Hang up, End call, End voice chat";
+export const DEFAULT_HANGUP_NAMES = "Hang up, End call, End voice chat, End and chat";
 
 export interface LearnedButton {
   name: string;
@@ -24,6 +24,23 @@ export function splitButtonNames(value: string, fallback: string): string[] {
   if (names.length) return names;
   if (!fallback || fallback === value) return [];
   return splitButtonNames(fallback, "");
+}
+
+/** Hang-up names that always count, whatever the saved "Hang up button names" setting says. */
+export const REQUIRED_HANGUP_NAMES = ["Hang up", "End and chat"];
+
+/**
+ * Hang-up button names to give the host: the saved setting (or DEFAULT_HANGUP_NAMES when it is empty)
+ * plus any REQUIRED_HANGUP_NAMES it lacks. Case-insensitive de-dupe, order kept, so settings that
+ * already list "End and chat" come back unchanged.
+ */
+export function hangupButtonNames(value: string): string[] {
+  const names = splitButtonNames(value, DEFAULT_HANGUP_NAMES);
+  const seen = new Set(names.map((name) => name.toLowerCase()));
+  for (const required of REQUIRED_HANGUP_NAMES) {
+    if (!seen.has(required.toLowerCase())) names.push(required);
+  }
+  return names;
 }
 
 export function parseLearnedButton(raw: unknown): LearnedButton | null {

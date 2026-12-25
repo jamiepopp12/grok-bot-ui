@@ -1,5 +1,5 @@
 {
-  "hangup": ["Hang up"],
+  "hangup": ["Hang up", "End and chat"],
   "start": ["Start voice chat"],
   "returnToCall": ["Return to the voice chat"],
   "mute": ["Mute", "Unmute"],

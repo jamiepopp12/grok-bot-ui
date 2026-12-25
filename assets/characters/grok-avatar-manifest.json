@@ -334,5 +334,29 @@
     "file": "grok-avatar.png",
     "sha256": "1f3bd77078f927ee2c7324d207b861d930ef83d3733c92cac17f45877a213bc6",
     "format": "PNG"
+  },
+  "amazon": {
+    "agentId": "7d458359-a1eb-4ca6-8b16-97bc39910cad",
+    "file": "grok-avatar.png",
+    "sha256": "5b024c262d884b6d36ec3703d0f13053c0d42ada91ca68823690ab0ce3d3ba4c",
+    "format": "PNG"
+  },
+  "home-assistant": {
+    "agentId": "b122d68b-0d1c-4fee-94f5-430a0aad2186",
+    "file": "grok-avatar.png",
+    "sha256": "598c4eec1787afbe347eb5f947be081ab9d0a3a75446108e98192579bced67de",
+    "format": "PNG"
+  },
+  "ring": {
+    "agentId": "af3f30b8-7c93-487e-be63-90929943d4a1",
+    "file": "grok-avatar.png",
+    "sha256": "a9ff41ffd5ad2d1423cb9f3f965e82d306c5e2817ba82dd26c528dd500da76b2",
+    "format": "PNG"
+  },
+  "fat-tony": {
+    "agentId": "b852de75-7449-409f-87fb-c8e581ff1942",
+    "file": "grok-avatar.png",
+    "sha256": "a857b67672a6c1cfc229099eda1d5e0121e399e5aa9de44d74e88fe2e183d271",
+    "format": "PNG"
   }
 }

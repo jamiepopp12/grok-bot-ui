@@ -169,6 +169,7 @@ export function SecretaryOverlay({
   const targetView = deriveDeskView({
     status: callStatus,
     job: readJob(desk, desk.state.phase),
+    phase: desk.state.phase,
     confirmedBotId: stageBotKey,
     avatarName: botNameForStage,
     dozing: resting,
@@ -202,7 +203,7 @@ export function SecretaryOverlay({
     }
   }, [jobTarget, deskJob === null, desk.state.phase, desk.state.botId]);
   const baseTargetBotId = demo === "other" ? "homer" : targetView.avatarBotId;
-  const targetBotId = demo === "other" ? "homer" : resolveCommittedTarget({ viewTargetBotId: baseTargetBotId, committedBotId: commit.committed, failedRestoreBotId: commit.restore });
+  const targetBotId = demo === "other" ? "homer" : resolveCommittedTarget({ viewTargetBotId: baseTargetBotId, committedBotId: commit.committed, failedRestoreBotId: commit.restore, jobTargetBotId: jobTarget });
   const targetAvatar = transferredAvatar(targetBotId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   useEffect(() => {
     preloadPortrait(targetAvatar.src);
@@ -210,8 +211,13 @@ export function SecretaryOverlay({
   // fix31 B6: stageBotId is the DISPLAYED bot. It only changes after the target portrait is decoded, and it never
   // falls back to Popp Bot while a transfer/wake/hangup job is in flight and another bot is on screen.
   const shownIdRef = useRef(targetBotId);
-  const swapHold = shouldHoldPortrait({ jobActive: deskJob !== null, targetBotId, shownBotId: shownIdRef.current, transferCommitted: commit.committed !== null });
-  const swap = usePortraitSwap(targetBotId, targetAvatar.src, swapHold);
+  const transferCommittedNow = jobTarget !== null || commit.committed !== null;
+  const swapHold = shouldHoldPortrait({ jobActive: deskJob !== null, targetBotId, shownBotId: shownIdRef.current, transferCommitted: transferCommittedNow });
+  const swapRaw = usePortraitSwap(targetBotId, targetAvatar.src, swapHold);
+  // fix33: for a committed transfer the receiving bot's portrait, name and screen show in this very render
+  // (the portrait is preloaded above), instead of waiting for the swap hook's decode. Everything below reads `swap`.
+  const stageImmediate = demo !== "other" && transferCommittedNow && targetBotId !== swapRaw.cur.id;
+  const swap = stageImmediate ? { ...swapRaw, cur: { ...swapRaw.cur, id: targetBotId, src: targetAvatar.src } } : swapRaw;
   const stageBotId = swap.cur.id;
   shownIdRef.current = stageBotId;
   if (!deskJob && !commit.committed) lastShownBeforeJobRef.current = stageBotId;
@@ -499,6 +505,16 @@ export function SecretaryOverlay({
     setNotices((current) => clearErrorsOnStatusChange(current, previous, callStatus));
   }, [callStatus]);
 
+  // fix33: a call coming up, or a transfer/wake starting, supersedes an earlier failure: drop error toasts.
+  const jobInFlight = deskJob !== null && (deskJob.kind === "transfer" || deskJob.kind === "wake");
+  const toastEdgeRef = useRef({ callLive: false, jobInFlight: false });
+  useEffect(() => {
+    const was = toastEdgeRef.current;
+    toastEdgeRef.current = { callLive, jobInFlight };
+    if (!(callLive && !was.callLive) && !(jobInFlight && !was.jobInFlight)) return;
+    setNotices((current) => (current.some((notice) => notice.tone === "error") ? current.filter((notice) => notice.tone !== "error") : current));
+  }, [callLive, jobInFlight]);
+
   // Turn the transfer/call error note into a transient toast instead of a persistent banner.
   useEffect(() => {
     const note = desk.note;
@@ -521,6 +537,9 @@ export function SecretaryOverlay({
     }, Math.max(0, nextExpiry - Date.now()) + 20);
     return () => window.clearTimeout(timer);
   }, [notices]);
+
+  // fix33: never render an expired toast, even if the expiry timer was reset or lost by an effect re-run.
+  const shownNotices = pruneNotices(notices, Date.now());
 
   // Message panel: every desk notice (new id) is logged to the panel.
   useEffect(() => {
@@ -1018,7 +1037,7 @@ export function SecretaryOverlay({
           </button>
         </div>
       </header>
-      {notices.length ? (
+      {shownNotices.length ? (
         <div
           className="popbot-toasts"
           data-testid="desk-notices"
@@ -1035,7 +1054,7 @@ export function SecretaryOverlay({
             zIndex: 20,
           }}
         >
-          {notices.map((notice) => (
+          {shownNotices.map((notice) => (
             <p
               key={notice.id}
               className={`popbot-toast${notice.tone === "error" ? " popbot-error-pill" : ""}`}

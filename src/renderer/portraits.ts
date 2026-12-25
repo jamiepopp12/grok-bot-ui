@@ -59,6 +59,10 @@ import g_upwork from "../../assets/characters/upwork/grok-avatar.png";
 import g_willie from "../../assets/characters/willie/grok-avatar.gif";
 import g_claude from "../../assets/characters/claude/grok-avatar.png";
 import g_gemini from "../../assets/characters/gemini/grok-avatar.png";
+import g_amazon from "../../assets/characters/amazon/grok-avatar.png";
+import g_home_assistant from "../../assets/characters/home-assistant/grok-avatar.png";
+import g_ring from "../../assets/characters/ring/grok-avatar.png";
+import g_fat_tony from "../../assets/characters/fat-tony/grok-avatar.png";
 
 export const PORTRAITS: Record<string, string> = {
   "popp-bot": popp,
@@ -119,4 +123,8 @@ export const PORTRAITS: Record<string, string> = {
   "willie": g_willie,
   "claude": g_claude,
   "gemini": g_gemini,
+  "amazon": g_amazon,
+  "home-assistant": g_home_assistant,
+  "ring": g_ring,
+  "fat-tony": g_fat_tony,
 };

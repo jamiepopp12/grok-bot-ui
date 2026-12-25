@@ -23,6 +23,9 @@ export const LOGO_BOT_IDS: ReadonlySet<string> = new Set([
   "popp-consulting",
   "popp-custom",
   "popp-industries",
+  "amazon",
+  "home-assistant",
+  "ring",
 ]);
 
 export interface LogoOffset {
@@ -51,6 +54,9 @@ export const LOGO_OFFSETS: Record<string, LogoOffset> = {
   "popp-consulting": { dx: -0.0078, dy: 0.0322 },
   "popp-custom": { dx: 0.001, dy: 0.0342 },
   "popp-industries": { dx: -0.0005, dy: 0.0269 },
+  "amazon": { dx: 0, dy: 0 },
+  "home-assistant": { dx: 0, dy: 0 },
+  "ring": { dx: 0, dy: 0 },
 };
 
 const ZERO: LogoOffset = { dx: 0, dy: 0 };

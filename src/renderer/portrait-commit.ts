@@ -26,14 +26,18 @@ export function shouldHoldPortrait(input: PortraitHoldInput): boolean {
 }
 
 /**
- * Which bot id the UI should treat as the target. A failed-transfer restore wins, then a committed
- * transfer, otherwise the view's target is used.
+ * Which bot id the UI should treat as the target. A transfer job in flight wins (fix33: no effect
+ * round-trip, so the receiving bot shows in the same render), then a failed-transfer restore, then a
+ * committed transfer, otherwise the view's target is used.
  */
 export function resolveCommittedTarget(input: {
   viewTargetBotId: string;
   committedBotId: string | null;
   failedRestoreBotId: string | null;
+  /** Target of the explicit transfer job in flight right now, if any. */
+  jobTargetBotId?: string | null;
 }): string {
+  if (input.jobTargetBotId) return input.jobTargetBotId;
   if (input.failedRestoreBotId) return input.failedRestoreBotId;
   if (input.committedBotId) return input.committedBotId;
   return input.viewTargetBotId;

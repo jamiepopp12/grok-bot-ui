@@ -1276,6 +1276,95 @@
           "Microsoft Zira"
         ]
       }
+    },
+    {
+      "id": "amazon",
+      "name": "Amazon",
+      "wakePhrase": "Amazon",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=7d458359-a1eb-4ca6-8b16-97bc39910cad",
+      "accent": "#ff9900",
+      "accentSecondary": "#146eb4",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1,
+        "useSpeechTags": false,
+        "offlinePitch": 1,
+        "offlineRate": 1,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "home-assistant",
+      "name": "Home Assistant",
+      "wakePhrase": "Home Assistant",
+      "aliases": [
+        "Home Assistant bot"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=b122d68b-0d1c-4fee-94f5-430a0aad2186",
+      "accent": "#18bcf2",
+      "accentSecondary": "#0b6fa4",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1,
+        "useSpeechTags": false,
+        "offlinePitch": 1,
+        "offlineRate": 1,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "ring",
+      "name": "Ring",
+      "wakePhrase": "Ring",
+      "aliases": [],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=af3f30b8-7c93-487e-be63-90929943d4a1",
+      "accent": "#4a5568",
+      "accentSecondary": "#1f6feb",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1,
+        "useSpeechTags": false,
+        "offlinePitch": 1,
+        "offlineRate": 1,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
+    },
+    {
+      "id": "fat-tony",
+      "name": "Fat Tony - Shipping",
+      "wakePhrase": "Fat Tony",
+      "aliases": [
+        "Fat Tony",
+        "Tony"
+      ],
+      "wakeThreshold": 0.84,
+      "chatUrl": "grokbot://app/v1/agent?id=b852de75-7449-409f-87fb-c8e581ff1942",
+      "accent": "#d9a441",
+      "accentSecondary": "#3b3b3b",
+      "voice": {
+        "xaiVoiceId": "rex",
+        "xaiSpeed": 1,
+        "useSpeechTags": false,
+        "offlinePitch": 1,
+        "offlineRate": 1,
+        "offlineVoiceHints": [
+          "Microsoft David",
+          "Microsoft Zira"
+        ]
+      }
     }
   ]
 }

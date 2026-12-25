@@ -24,6 +24,9 @@ export const HANGUP_BUTTONS: readonly string[] = table.hangup;
 export const START_BUTTONS: readonly string[] = table.start;
 /** The Mute button is named "Mute" while the mic is open and "Unmute" while it is muted. */
 export const MUTE_BUTTONS: readonly string[] = table.mute;
+/** End chat modal button names (same JSON file). "End and chat" is also Grok Bot's hang-up label when no Cancel is beside it. */
+export const END_AND_CHAT_NAME: string = table.modal.endAndChat;
+export const CANCEL_NAME: string = table.modal.cancel;
 
 const RETURN_PREFIX = "return to the voice chat";
 /** Name the Mute button takes once muted (ToggleState.On). Reported as mute = "on". */
@@ -95,6 +98,8 @@ export function snapshotFromControls(controls: UiaControl[], seq = 0): GrokUiSta
   let muteName: string | null = null;
   let mute: GrokMuteState = "unknown";
   let returnToCall = false;
+  let endAndChatName: string | null = null;
+  let cancelName: string | null = null;
   const modalNames: string[] = [];
 
   for (const control of controls) {
@@ -104,9 +109,11 @@ export function snapshotFromControls(controls: UiaControl[], seq = 0): GrokUiSta
       if (name && controlKind(control.controlType) === "button") modalNames.push(name);
       continue;
     }
+    if (controlKind(control.controlType) === "button" && exactListed(name, [CANCEL_NAME])) cancelName ??= name;
     switch (acceptedCallControl(control)) {
       case "hangup":
-        hangupName ??= name;
+        if (exactListed(name, [END_AND_CHAT_NAME])) endAndChatName ??= name;
+        else hangupName ??= name;
         break;
       case "start":
         startName ??= name;
@@ -129,6 +136,12 @@ export function snapshotFromControls(controls: UiaControl[], seq = 0): GrokUiSta
       default:
         break;
     }
+  }
+
+  // fix33 C2: "End and chat" is the hang-up control only when no Cancel button is present. With Cancel it is the End chat modal.
+  if (endAndChatName !== null) {
+    if (hangupName === null && cancelName === null) hangupName = endAndChatName;
+    else modalNames.push(endAndChatName, ...(cancelName === null ? [] : [cancelName]));
   }
 
   const hangup = hangupName !== null;

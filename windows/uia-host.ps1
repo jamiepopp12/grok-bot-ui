@@ -723,7 +723,7 @@ function Write-Reply($payload) {
 
 # ---- Signal lists (exact names). call-signals.json may override them. ----
 $script:LiveSignals = @("Hang up", "Mute", "Unmute")
-$script:HangupButtons = @("Hang up")
+$script:HangupButtons = @("Hang up", "End and chat")
 $script:ReturnToCall = @("Return to the voice chat")
 $script:StartButtons = @("Start voice chat")
 $script:MuteButtons = @("Mute", "Unmute")
@@ -1189,6 +1189,7 @@ function Get-Snapshot($id, $fresh = $false) {
     $muteName = ""
     $muteState = "unknown"
     $endAndChatName = ""
+    $endAndChatHangup = ""
     $cancelName = ""
     $treeReady = $false
     $signals = @()
@@ -1236,7 +1237,11 @@ function Get-Snapshot($id, $fresh = $false) {
         if ($isReturn -and -not $returnName) { $returnName = $text }
         if (-not $button) { continue }
         if ((Test-StartName $text) -and -not $startName) { $startName = $text.Trim() }
-        if ((Test-HangupName $text) -and -not $hangupName) { $hangupName = $text.Trim() }
+        if (Test-HangupName $text) {
+          # fix33 C2: "End and chat" is a hang-up label only when no Cancel button is beside it (decided after the scan).
+          if (Test-ExactName $text $script:EndAndChatNames) { if (-not $endAndChatHangup) { $endAndChatHangup = $text.Trim() } }
+          elseif (-not $hangupName) { $hangupName = $text.Trim() }
+        }
         if ((Test-MuteName $text) -and -not $muteName) {
           $muteName = $text.Trim()
           $muteState = Get-ToggleStateText $element
@@ -1244,6 +1249,11 @@ function Get-Snapshot($id, $fresh = $false) {
         if ((Test-ExactName $text $script:EndAndChatNames) -and -not $endAndChatName) { $endAndChatName = $text.Trim() }
         if ((Test-ExactName $text $script:CancelNames) -and -not $cancelName) { $cancelName = $text.Trim() }
       }
+    }
+    # fix33 C2: promote "End and chat" to the hang-up control only when there is no Cancel button (so it is not the End chat modal).
+    if (-not $hangupName -and $endAndChatHangup -and -not $cancelName) {
+      $hangupName = $endAndChatHangup
+      $endAndChatName = ""
     }
     if ($treeReady) { break }
     if ($fresh) { break }
@@ -1368,6 +1378,20 @@ function Find-ButtonByName($names) {
   return $null
 }
 
+# fix33 C2: hang-up lookup. "Hang up" (and any other non End-and-chat hangup name) is always allowed.
+# A hangup name that equals an End-and-chat name is only returned when no Cancel button exists, so the End chat modal is never pressed.
+function Find-HangupButton {
+  $plain = @($script:HangupButtons | Where-Object { -not (Test-ExactName ([string]$_) $script:EndAndChatNames) })
+  if ($plain.Count -gt 0) {
+    $found = Find-ButtonByName $plain
+    if ($null -ne $found) { return $found }
+  }
+  $labelled = @($script:HangupButtons | Where-Object { Test-ExactName ([string]$_) $script:EndAndChatNames })
+  if ($labelled.Count -eq 0) { return $null }
+  if ($null -ne (Find-ButtonByName $script:CancelNames)) { return $null }
+  return (Find-ButtonByName $labelled)
+}
+
 # fix31 retry fallback: LegacyIAccessible DoDefaultAction on Grok Bot's own "Hang up" Button only
 # (strict Button, exact name from call-signals.json, never inside the transcript).
 function Invoke-LegacyHangup($element) {
@@ -1384,7 +1408,7 @@ function Invoke-LegacyHangup($element) {
 }
 
 function Invoke-HangupLegacyClick($id) {
-  $element = Find-ButtonByName $script:HangupButtons
+  $element = Find-HangupButton
   if (-not $element) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
   $name = Get-ButtonName $element
   $script:LastMethod = ""
@@ -1395,7 +1419,7 @@ function Invoke-HangupLegacyClick($id) {
 function Wait-CallEnded([double]$seconds = 3) {
   $deadline = (Get-Date).AddSeconds($seconds)
   do {
-    if (-not (Find-ButtonByName $script:HangupButtons) -and -not (Find-ReturnLive)) { return $true }
+    if (-not (Find-HangupButton) -and -not (Find-ReturnLive)) { return $true }
     Start-Sleep -Milliseconds 75
   } while ((Get-Date) -lt $deadline)
   return $false
@@ -1609,13 +1633,13 @@ function Invoke-Click($id, $target, $queries) {
     if (-not $back) { return @{ id = $id; ok = $false; error = "return-absent"; name = "" } }
     $chosen = $back.element
   } elseif ($target -eq "hang-up") {
-    $chosen = Find-ButtonByName $script:HangupButtons
+    $chosen = Find-HangupButton
     if (-not $chosen) {
       $back = Find-ReturnLive
       if ($back) {
         [void](Invoke-Allowed $back.element)
         Start-Sleep -Milliseconds 150
-        $chosen = Find-ButtonByName $script:HangupButtons
+        $chosen = Find-HangupButton
       }
     }
     if (-not $chosen) { return @{ id = $id; ok = $false; error = "hang-up-absent"; name = "" } }
@@ -1627,11 +1651,22 @@ function Invoke-Click($id, $target, $queries) {
   if ($target -eq "hang-up" -and -not (Test-HangupName $name)) { return @{ id = $id; ok = $false; error = "refused"; name = "" } }
   $invoked = Invoke-Allowed $chosen
   if (-not $invoked) { return @{ id = $id; ok = $false; error = "click-failed"; name = $name } }
-  if ($target -eq "hang-up" -and -not (Wait-CallEnded)) {
-    # fix31: the click did not end the call. Fall back to LegacyIAccessible on Grok Bot's own Hang up button, then re-verify.
-    $again = Find-ButtonByName $script:HangupButtons
-    $ended = ((-not $again) -and (-not (Find-ReturnLive)))
-    if ((-not $ended) -and $again -and (Invoke-LegacyHangup $again)) { $ended = Wait-CallEnded 2 }
+  if ($target -eq "hang-up" -and -not (Wait-CallEnded 1)) {
+    # fix33: the quick 1 s check did not see the call end. Try Grok Bot's own Hang up button once more through
+    # LegacyIAccessible inside this same host call (no runner retry needed), then verify strictly again.
+    # ok is only reported when neither Hang up nor Return to call is present.
+    $legacyTried = $false
+    $ended = $false
+    $deadline = (Get-Date).AddSeconds(1)
+    do {
+      $again = Find-HangupButton
+      if ((-not $again) -and (-not (Find-ReturnLive))) { $ended = $true; break }
+      if ($again -and (-not $legacyTried)) {
+        $legacyTried = $true
+        if (Invoke-LegacyHangup $again) { $deadline = (Get-Date).AddSeconds(2) }
+      }
+      Start-Sleep -Milliseconds 75
+    } while ((Get-Date) -lt $deadline)
     if (-not $ended) {
       return @{ id = $id; ok = $false; error = "call-still-live"; name = $name }
     }
@@ -1643,8 +1678,9 @@ function Invoke-Click($id, $target, $queries) {
 # ---- Explicit 2.5.0 actions ----
 
 # Find a strict Button by exact name and Invoke it. InvokePattern only.
-function Invoke-ExplicitClick($id, $names, [string]$absentError, [bool]$requireModal = $false) {
-  $element = Find-ButtonByName $names
+function Invoke-ExplicitClick($id, $names, [string]$absentError, [bool]$requireModal = $false, [bool]$hangup = $false) {
+  $element = $null
+  if ($hangup) { $element = Find-HangupButton } else { $element = Find-ButtonByName $names }
   if (-not $element) { return @{ id = $id; ok = $false; error = $absentError; name = "" } }
   if ($requireModal) {
     if (-not (Find-ButtonByName $script:EndAndChatNames)) { return @{ id = $id; ok = $false; error = "modal-absent"; name = "" } }
@@ -1777,7 +1813,7 @@ function Invoke-Explicit($id, [string]$cmd, $command) {
     $hwnd = [SecretaryHost.Window]::FindGrok()
     if ($hwnd -ne [IntPtr]::Zero -and [SecretaryHost.Native]::IsIconic($hwnd)) { [void](Wait-GrokWebTree) }
     if ([string]$command.method -eq "legacy") { return Invoke-HangupLegacyClick $id }
-    return Invoke-ExplicitClick $id $script:HangupButtons "hang-up-absent"
+    return Invoke-ExplicitClick $id $script:HangupButtons "hang-up-absent" $false $true
   }
   if ($cmd -eq "click-start") {
     [void](Wait-GrokWebTree)

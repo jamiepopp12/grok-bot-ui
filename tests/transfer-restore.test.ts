@@ -348,4 +348,42 @@ describe("transfer restore (2.5.0)", () => {
     const empty = snapshotFromControls([]);
     expect(empty).toMatchObject({ treeReady: false, hangup: false, start: false, endChatModal: false, mute: "unknown" });
   });
+
+  it("call-signals: End and chat is a live hang-up only when no Cancel button is beside it", () => {
+    const alone = snapshotFromControls([
+      { controlType: "Button", name: "End and chat" },
+      { controlType: "Button", name: "Mute" },
+    ]);
+    expect(alone).toMatchObject({ hangup: true, hangupName: "End and chat", mute: "off", endChatModal: false });
+    expect(deriveCallStatus(alone)).toBe("live");
+    expect(deriveCallStatus(snapshotFromControls([{ controlType: "Button", name: "End and chat" }]))).toBe("live");
+
+    const modal = snapshotFromControls([
+      { controlType: "Button", name: "End and chat" },
+      { controlType: "Button", name: "Cancel" },
+    ]);
+    expect(modal).toMatchObject({ hangup: false, hangupName: null, endChatModal: true });
+    expect(deriveCallStatus(modal)).toBe("idle");
+
+    const overCall = snapshotFromControls([
+      { controlType: "Button", name: "Hang up" },
+      { controlType: "Button", name: "End and chat" },
+      { controlType: "Button", name: "Cancel" },
+    ]);
+    expect(overCall).toMatchObject({ hangup: true, hangupName: "Hang up", endChatModal: true });
+
+    const quoted = snapshotFromControls([
+      { controlType: "Button", name: "End and chat", inTranscript: true },
+      { controlType: "Button", name: "Start voice chat" },
+    ]);
+    expect(quoted).toMatchObject({ hangup: false, start: true });
+  });
+
+  it("windows/uia-host.ps1 treats End and chat as hang-up only through Find-HangupButton and the snapshot Cancel check", () => {
+    const host = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
+    expect(host).toContain('$script:HangupButtons = @("Hang up", "End and chat")');
+    expect(host).toContain("function Find-HangupButton");
+    expect(host).toContain("$endAndChatHangup");
+    expect(host).not.toContain("Find-ButtonByName $script:HangupButtons");
+  });
 });

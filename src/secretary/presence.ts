@@ -27,12 +27,21 @@ export function deriveDeskView(input: {
   grokTalking: boolean;
   micTalking: boolean;
   reaction: CallFace | null;
+  /** fix33: desk phase; "transferring"/"waking" count as in flight even if the job object is momentarily missing. */
+  phase?: string;
 }): DeskView {
-  const { status, job, dozing, reaction, confirmedBotId, avatarName } = input;
+  const { status, job, dozing, reaction, confirmedBotId, avatarName, phase } = input;
   const otherBot = Boolean(confirmedBotId) && confirmedBotId !== "popp-bot";
 
+  // fix33: a transfer/wake in flight never reads Idle, even while the old call is down and the new one is not up yet.
+  const inFlight = status === "idle" && (job?.kind === "transfer" || job?.kind === "wake" || phase === "transferring" || phase === "waking");
+  const inFlightWake = job ? job.kind === "wake" : phase === "waking";
+
   let badge: DeskView["badge"];
-  if (otherBot && status !== "idle") {
+  if (inFlight) {
+    const verb = inFlightWake ? "Calling" : "Transferring";
+    badge = { id: "live", label: job?.targetName ? `${verb} · ${job.targetName}` : `${verb}…` };
+  } else if (otherBot && status !== "idle") {
     badge = status === "muted"
       ? { id: "muted", label: avatarName ? `Muted · ${avatarName}` : "Muted" }
       : { id: "live", label: avatarName ? `Live · ${avatarName}` : "Live" };

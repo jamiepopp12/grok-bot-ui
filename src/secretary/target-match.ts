@@ -15,6 +15,8 @@
  * Decision: exact hits win outright (several bots with the same exact alias = tie). Otherwise the best must be
  *   >= MATCH_THRESHOLD and lead the runner-up by >= TIE_MARGIN. Tie = two or more bots >= MATCH_THRESHOLD within
  *   TIE_MARGIN of the best. Anything else (e.g. best 0.85 vs runner-up 0.80) is "none", the safe answer.
+ *   Partial-name rule: a runner-up that matched only a piece of a multi-word name ("home" of "Home Assistant") is
+ *   dropped from the contest when the best matched a whole name and leads it by >= PARTIAL_MARGIN ("Homar" -> Homer).
  *
  * parseExplicitTransferCommand and the utterance debouncer share findTransferLead + resolveLooseTarget: a lead verb
  * (after fillers or "Popp Bot,") plus a loose name. Weak leads (call, go to, talk to) need a bot name right away.
@@ -27,6 +29,7 @@ type DeskBot = MatchBot;
 
 export const MATCH_THRESHOLD = 0.84; // minimum score to auto-match
 export const TIE_MARGIN = 0.06; // best must beat the runner-up by this much, else tie or none
+export const PARTIAL_MARGIN = 0.04; // smaller lead that is enough when the runner-up only matched part of a multi-word name
 export const PHONETIC_SCORE = 0.9; // score when Double Metaphone codes overlap
 export const MAX_TARGET_WORDS = 5; // longest target phrase accepted after a transfer lead
 const MIN_KEEP = 0.5; // scores below this are not ranked
@@ -103,6 +106,12 @@ const norm = (s: string): string =>
   s.toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const core = (s: string): string =>
   norm(s).split(" ").filter((t) => t && !STOP.has(t)).join(" ");
+
+/** True when alias is only a piece of a multi-word persona name: "home" of "Home Assistant" (not "claude" of "Claude - Consultant"). */
+const isPartialAlias = (alias: string, botName: string): boolean => {
+  const persona = core(botName.split(/\s+-\s+/)[0] ?? botName);
+  return persona.includes(" ") && alias !== persona && ` ${persona} `.includes(` ${alias} `);
+};
 
 // ---------------------------------------------------------------- Jaro-Winkler
 
@@ -459,9 +468,17 @@ export function matchTransferTarget(phrase: string, roster: readonly DeskBot[] =
   if (exact.length === 1) return won(top);
 
   if (top.score < MATCH_THRESHOLD) return { kind: "none" };
-  const close = ranked.filter((r) => r.score >= MATCH_THRESHOLD && top.score - r.score < TIE_MARGIN - EPS);
+  // A runner-up that matched only a piece of a multi-word name ("home" of "Home Assistant") is not a real rival
+  // when the best matched a whole name and leads it by PARTIAL_MARGIN. Everything else is judged as before.
+  const partialLoser = (r: typeof top): boolean =>
+    r !== top &&
+    top.score - r.score >= PARTIAL_MARGIN - EPS &&
+    !isPartialAlias(top.alias, names.get(top.botId) ?? "") &&
+    isPartialAlias(r.alias, names.get(r.botId) ?? "");
+  const contenders = ranked.filter((r) => !partialLoser(r));
+  const close = contenders.filter((r) => r.score >= MATCH_THRESHOLD && top.score - r.score < TIE_MARGIN - EPS);
   if (close.length > 1) return { kind: "tie", candidates: close.map(cand) };
-  const runner = ranked[1];
+  const runner = contenders[1];
   if (runner && top.score - runner.score < TIE_MARGIN - EPS) return { kind: "none" }; // ambiguous but no real tie
   return won(top);
 }
@@ -564,12 +581,18 @@ const STRONG = [
 const WEAK = ["send to", "through to", "(?:talk|speak) (?:to|with)", "call", "go to", "open"].join("|");
 const HEAD = new RegExp(
   "^(?:(?:hey|hi|ok|okay|yeah|yes|well|so|um|uh|er|please|now|then|and|just|alright|can you|could you|would you|will you" +
-    "|go ahead and|i (?:want|need|would like)(?: you)? to|i wanna|id like(?: you)? to|popp ?bot|pop ?bot|grok bot(?: bot)?)\\b\\s*)+",
+    "|go ahead and|lets|let us|i (?:want|need|would like)(?: you)? to|i wanna|id like(?: you)? to|popp ?bot|pop ?bot|grok bot(?: bot)?)\\b\\s*)+",
 );
 const TRAILING = /(?: (?:please|now|thanks|thank you|for me))+$/;
 const MESSAGE_HEAD = /^(?:message|tell|ask|text|email|dm|notify|ping|remind|say|send a message)\b/;
 const PUT_ON = /^put (.+?) on$/;
-const ANCHORED_STRONG = new RegExp(`^(${STRONG})(?: (.*))?$`);
+/** Leads a person says but a bot also says about itself ("transferring you to X"): matched at the start only, never mid-sentence. */
+const ANCHORED_ONLY = [
+  "transfer(?:ring)? you(?: back| over)? (?:to|into)",
+  "transferring(?: me)?(?: back| over)? (?:to|into)",
+  "transform(?:ing)?(?: me| you)?(?: back| over)? (?:to|into)",
+].join("|");
+const ANCHORED_STRONG = new RegExp(`^(${STRONG}|${ANCHORED_ONLY})(?: (.*))?$`);
 const ANCHORED_WEAK = new RegExp(`^(${WEAK})(?: (.*))?$`);
 const ANYWHERE_STRONG = new RegExp(`(?:^| )(${STRONG})(?: (.*))?$`);
 /** "Can you transfer me to Claude?": STT adds the "?" to a polite request, so it does not make it a question. */
@@ -607,7 +630,9 @@ export function resolveLeadTarget(
 }
 
 const QUESTION_HEAD = /^(?:you|want me|do you|did you|are you|shall i|should i)\b/;
-const LEAD_NOISE = new Set(["it", "me", "into", "onto", "over", "back", "through", "with", "two", "too", "2"]);
+const LEAD_NOISE = new Set(["it", "me", "you", "into", "onto", "over", "back", "through", "with", "two", "too", "2"]);
+/** The speaker narrates ("I'm transferring you to Claude"): a bot line, not a request. */
+const NARRATION = new Set(["im", "ill", "were", "hes", "shes", "theyre"]);
 
 /**
  * STT-mangled "transfer to" ("Transformator Claude", "translate into Homer"): a token that sounds like "transfer"
@@ -620,6 +645,7 @@ export function findGarbledLead(raw: string, roster: readonly DeskBot[] = BOTS):
   const toks = n.split(" ");
   for (let i = 0; i < toks.length && i <= 6; i++) {
     const tok = toks[i] ?? "";
+    if (toks.slice(0, i).some((w) => NARRATION.has(w))) break;
     if (tok.length < 5 || doubleMetaphone(tok)[0] !== "TRNS") continue;
     const rest = toks.slice(i + 1);
     while (rest.length && (LEAD_NOISE.has(rest[0] ?? "") || DROP.has(rest[0] ?? ""))) rest.shift();
@@ -690,4 +716,39 @@ export function parseExplicitTransferCommand(
     return { kind: "tie", candidates: r.candidates, question };
   }
   return { kind: "none" };
+}
+
+const SPLIT_MAX_TOKENS = 4; // a name after a bare lead is short ("Claude", "Mr. Smithers Personal Assistant")
+/** Short replies that are never a bot name, so they never count as a missed transfer target. */
+const SPLIT_CHATTER = new Set([
+  "yes", "yeah", "yep", "yup", "no", "nope", "okay", "ok", "hello", "hi", "hey", "thanks", "thank", "stop", "wait",
+  "cancel", "never", "mind", "nothing", "sorry", "right", "sure", "well", "what", "who", "why", "how", "oh", "hmm",
+  "huh", "you", "this", "that", "there", "here", "again", "sir", "please",
+]);
+
+export type SplitTarget =
+  | { kind: "match"; botId: string; botName: string; score: number }
+  | { kind: "tie"; candidates: TargetCandidate[] }
+  | { kind: "unknown"; tail: string }
+  | { kind: "filler" }
+  | { kind: "none" };
+
+/**
+ * The name half of a transfer split across two finals ("Okay, let's transfer to" ... "Amazon"). Call it only on a
+ * user final heard shortly after a bare lead. Fillers (um, uh, the) are dropped. A short reply that is the name of
+ * exactly one roster bot is a match; a one or two word name-like reply naming nobody is "unknown" (log it, never ask);
+ * "filler" means nothing but fillers (keep waiting); a longer reply, a question or a message line is "none".
+ */
+export function resolveSplitTarget(raw: string, roster: readonly DeskBot[] = BOTS): SplitTarget {
+  const toks = norm(raw).split(" ").filter((t) => t && !DROP.has(t));
+  if (!toks.length) return { kind: "filler" };
+  if (/\?\s*$/.test(raw) || MESSAGE_HEAD.test(toks.join(" ")) || toks.length > SPLIT_MAX_TOKENS) return { kind: "none" };
+  const r = resolveLooseTarget(raw, roster, { maxStart: 0 });
+  if (r.kind === "match") {
+    // The whole reply must be the name ("Claude"), not a sentence that starts with one ("Claude is slow").
+    return r.matchedAlias.split(" ").length >= toks.length - 1 ? { kind: "match", botId: r.botId, botName: r.botName, score: r.score } : { kind: "none" };
+  }
+  if (r.kind === "tie") return toks.length <= 2 ? { kind: "tie", candidates: r.candidates } : { kind: "none" };
+  const nameLike = toks.length <= 2 && toks.every((t) => /^[a-z]{3,}$/.test(t) && !SPLIT_CHATTER.has(t));
+  return nameLike ? { kind: "unknown", tail: toks.join(" ") } : { kind: "none" };
 }

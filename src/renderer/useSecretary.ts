@@ -270,6 +270,12 @@ export function useSecretary(settings: Settings): {
   const setJob = (next: DeskJob | null) => {
     jobRef.current = next;
     setJobState(next);
+    if (next && (next.kind === "transfer" || next.kind === "wake")) {
+      // fix33: a new call/transfer attempt supersedes an earlier failure: no failure toast may linger or appear late.
+      cancelHeldNotice();
+      const kept = noticesRef.current.filter((notice) => notice.tone !== "error");
+      if (kept.length !== noticesRef.current.length) commitNotices(kept);
+    }
   };
 
   /** Cancels a pending deferred failure notice. */
@@ -345,7 +351,7 @@ export function useSecretary(settings: Settings): {
 
   const addNotice = (text: string, tone: "error" | "info" = "error") => {
     const notice = createNotice(text, tone, Date.now());
-    const current = noticesRef.current;
+    const current = noticesRef.current.filter((item) => item.expiresAt > notice.createdAt);
     const last = current[current.length - 1];
     if (last && last.text === text) {
       // Same text as the latest notice: refresh it (new id/timestamp) instead of stacking a duplicate.
@@ -406,6 +412,16 @@ export function useSecretary(settings: Settings): {
   /** True when this line must be treated as bot speech (echo gate or matches recent bot speech). */
   const isBotSpeech = (text: string, now: number): boolean =>
     callAudioRef.current || botSpeechRef.current.matches(text, now);
+
+  /**
+   * Options for the debouncer's onFinal. Bot speech never arms or completes a split lead (fromBot). A line that names a
+   * bot behind its own transfer lead keeps the existing commit path, so onCommit still logs "ignored bot speech (debouncer)".
+   */
+  const finalOpts = (text: string, now: number): { fromBot: true } | undefined => {
+    if (!isBotSpeech(text, now)) return undefined;
+    const named = parseExplicitTransferCommand(text).kind === "transfer" && Boolean(findTransferLead(text, true));
+    return named ? undefined : { fromBot: true };
+  };
 
   /** The single spoken hang-up gate. Only an explicit end command from Jamie ends the call. */
   const spokenHangup = (text: string, now: number, via: string): boolean => {
@@ -913,7 +929,7 @@ export function useSecretary(settings: Settings): {
       return;
     }
     bridge.deskLog(
-      `transfer commit ${commit.botId} utt=${commit.utteranceId} text=${(commit.text || utteranceTextRef.current.get(commit.utteranceId) || "").replace(/\s+/g, " ").trim().slice(0, 120)} observed=${liveBotRef.current.get() ?? "none"}`,
+      `transfer commit ${commit.botId} utt=${commit.utteranceId} text=${(commit.text || utteranceTextRef.current.get(commit.utteranceId) || "").replace(/\s+/g, " ").trim().slice(0, 120)} observed=${liveBotRef.current.get() ?? "none"}${commit.via ? ` via=${commit.via}` : ""}`,
     );
     setCommand({ id: now, text: `transfer to ${commit.botName}`.slice(0, 42) });
     void startJob("transfer", commit.botId);
@@ -1055,6 +1071,13 @@ export function useSecretary(settings: Settings): {
     muteGateRef.current.shouldLog(now, false);
     // Live (or held live) call: explicit transfer commands and the wake grace buffer.
     if (liveCallCommand(text, now)) return;
+    const finalOptsNow = finalOpts(text, now);
+    // Live call: the debouncer sees the line BEFORE the short-name gate, so a bare name ("Amazon") can finish a pending
+    // split lead ("let's transfer to"). With no lead pending it returns "none" and the short-name gate runs as before.
+    if (current !== "idle") {
+      const result = debouncerRef.current?.onFinal(utteranceId, text, now, finalOptsNow) ?? "none";
+      if (result !== "none") return; // fired or duplicate: this line was a transfer
+    }
     // While a transfer job runs while idle, leave the debouncer path.
     if ((current === "idle" ? jobRef.current?.kind !== "transfer" : true) && runShortName(text, "final")) return;
 
@@ -1064,7 +1087,7 @@ export function useSecretary(settings: Settings): {
         bridge.deskLog("wake phrase heard");
         void startJob("wake", "popp-bot");
       } else if (jobRef.current?.kind === "transfer") {
-        debouncerRef.current?.onFinal(utteranceId, text, now);
+        debouncerRef.current?.onFinal(utteranceId, text, now, finalOptsNow);
       } else {
         if (addr.score > 0 && !addr.matched) {
           bridge.deskLog(`wake near-miss score=${addr.score.toFixed(2)} text=${text.slice(0, 80)}`);
@@ -1074,8 +1097,6 @@ export function useSecretary(settings: Settings): {
       return;
     }
 
-    const result = debouncerRef.current?.onFinal(utteranceId, text, now) ?? "none";
-    if (result !== "none") return; // fired or duplicate: this line was a transfer
     if (isMessageLine(text)) return;
 
     const local = localIntent(text);
@@ -1159,6 +1180,8 @@ export function useSecretary(settings: Settings): {
       roster: BOTS,
       onCommit,
       onUnresolved,
+      onUnknownTarget: (tail) => bridge.deskLog(`transfer target not on roster tail=${tail}`),
+      log: (m) => bridge.deskLog(m),
     });
 
     let partialBusy = false;
@@ -1238,7 +1261,8 @@ export function useSecretary(settings: Settings): {
         if (!jobRef.current && poppAddress(text, wakeTuneFrom(settingsRef.current)).matched) void handleFinalText(utteranceId, text);
         return;
       }
-      const result = debouncerRef.current?.onFinal(utteranceId, text, Date.now()) ?? "none";
+      const probeNow = Date.now();
+      const result = debouncerRef.current?.onFinal(utteranceId, text, probeNow, finalOpts(text, probeNow)) ?? "none";
       // Live or held-live call: explicit transfer / wake phrase heard on the probe path (debouncer ran once, above).
       const committed = committedRef.current.has(utteranceId);
       if ((result === "none" || !committed) && !isMessageLine(text) && liveCallCommand(text, Date.now())) return;
@@ -1387,18 +1411,19 @@ export function useSecretary(settings: Settings): {
   const dozing = resting && status === "idle";
   const confirmedBotId = binding.confirmedBotId;
 
+  const phase: SecretaryViewState["phase"] =
+    job?.kind === "wake" ? "waking" : job?.kind === "transfer" ? "transferring" : shownStatus === "idle" ? "idle" : "calling";
+
   const desk = deriveDeskView({
     status: shownStatus,
     job,
+    phase,
     confirmedBotId,
     dozing,
     grokTalking: callTalking,
     micTalking: micLiveShown,
     reaction: null,
   });
-
-  const phase: SecretaryViewState["phase"] =
-    job?.kind === "wake" ? "waking" : job?.kind === "transfer" ? "transferring" : shownStatus === "idle" ? "idle" : "calling";
 
   useEffect(() => {
     const previous = prevPhaseRef.current;
