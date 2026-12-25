@@ -509,8 +509,8 @@ export function resolveLooseTarget(
     (fuzzy &&
       score >= minScore &&
       span.length >= 4 &&
-      // Phonetic hits (score 0.9) need real spelling similarity too: "qwerty" ~ "crowd" is phonetic only.
-      (!alias || jaroWinkler(span, alias) >= (span.includes(" ") ? 0.88 : 0.8)));
+      // Phonetic hits (score 0.9) need real spelling similarity too ("qwerty" ~ "crowd"), checked on every de-titled variant ("miss hoovr" -> "hoovr").
+      (!alias || variantsOf(span).some((v) => jaroWinkler(v, alias) >= (v.includes(" ") ? 0.88 : 0.8))));
   const hits: Hit[] = [];
   const ties: { candidates: TargetCandidate[]; s: number; l: number }[] = [];
   for (let s = 0; s < toks.length && s <= maxStart; s++) {
@@ -572,6 +572,8 @@ const PUT_ON = /^put (.+?) on$/;
 const ANCHORED_STRONG = new RegExp(`^(${STRONG})(?: (.*))?$`);
 const ANCHORED_WEAK = new RegExp(`^(${WEAK})(?: (.*))?$`);
 const ANYWHERE_STRONG = new RegExp(`(?:^| )(${STRONG})(?: (.*))?$`);
+/** "Can you transfer me to Claude?": STT adds the "?" to a polite request, so it does not make it a question. */
+const POLITE_HEAD = /^(?:(?:hey|hi|ok|okay|please|so|well|and|now|then|popp ?bot|pop ?bot) )*(?:can|could|would|will) you /;
 
 /**
  * The transfer lead in an utterance, after fillers and an address like "Popp Bot,". Message verbs never lead.
@@ -580,8 +582,10 @@ const ANYWHERE_STRONG = new RegExp(`(?:^| )(${STRONG})(?: (.*))?$`);
 export function findTransferLead(raw: string, anywhere = false): TransferLead | null {
   const t = norm(raw).replace(HEAD, "").replace(TRAILING, "");
   if (!t || MESSAGE_HEAD.test(t)) return null;
-  // A question ("Do you want me to transfer to Claude?") is never a transfer command.
-  if (/\?\s*$/.test(raw) || QUESTION_HEAD.test(t)) return null;
+  // A bot's question ("Do you want me to transfer to Claude?") is never a transfer command. A polite request
+  // ("Can you transfer me to Claude?") is not one: STT adds the "?", so a polite head waives it for anchored leads.
+  const asked = /\?\s*$/.test(raw) && (anywhere || !POLITE_HEAD.test(norm(raw)));
+  if (asked || QUESTION_HEAD.test(t)) return null;
   const pick = (m: RegExpExecArray | null, weak: boolean): TransferLead | null =>
     m ? { lead: m[1] ?? "", tail: (m[2] ?? "").trim(), weak } : null;
   const put = PUT_ON.exec(t);
@@ -651,7 +655,8 @@ export function fullRosterLabel(text: string, roster: readonly DeskBot[] = BOTS)
   for (let k = 1; k < t.length; k++) {
     const head = t.slice(0, k).join(" ");
     const tail = t.slice(k);
-    if (!tail.some((w) => LABEL_ROLE_WORDS.has(w))) continue;
+    // The whole tail must be role words: "Lisa, I need an accountant" is a sentence, not a label.
+    if (!tail.every((w) => LABEL_ROLE_WORDS.has(w))) continue;
     const r = matchTransferTarget(head, roster);
     if (r.kind === "match" && r.score >= 1) hits.add(r.botId);
   }

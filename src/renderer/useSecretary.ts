@@ -384,6 +384,9 @@ export function useSecretary(settings: Settings): {
     // fix32 I1: pass the bot on screen so a bare "<Name>, <Role>" label can identify a different live bot.
     const match = detectLiveBotFromSpeech(text, BOTS, { stageBotId: avatarRef.current.confirmedBotId });
     if (!match) return false;
+    // A bare label only names the live bot when the bot said it. Jamie saying a label is a transfer request;
+    // recording it as the live bot here would make that transfer look "already live".
+    if (match.kind === "label" && !isBotSpeech(text, Date.now())) return false;
     displayedLiveBotRef.current = match.botId;
     liveBotRef.current.observed(match.botId);
     if (match.botId !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: match.botId });
@@ -693,9 +696,14 @@ export function useSecretary(settings: Settings): {
     jobEndedAtRef.current = 0;
     pendingRef.current += 1;
     const startedAt = Date.now();
+    // Per attempt: only a real (tree ready) idle read <=1 s old, taken while the call is idle, lets a wake skip its first read.
+    const idleHint = (): boolean => {
+      const snap = latestSnapRef.current;
+      return kind === "wake" && snap !== null && snap.treeReady && !snap.hangup && statusRef.current === "idle" && Date.now() - latestSnapAtRef.current <= 1000;
+    };
     const attempt = (): Promise<TransferOutcome> =>
       runner
-        .startCall({ botId: bot.id, name: bot.name, chatUrl: deepLinkUrl(bot) }, currentBotId, { kind, startedAt, idleHint: kind === "wake" && latestSnapRef.current !== null && Date.now() - latestSnapAtRef.current <= 1000 && !latestSnapRef.current.hangup })
+        .startCall({ botId: bot.id, name: bot.name, chatUrl: deepLinkUrl(bot) }, currentBotId, { kind, startedAt, idleHint: idleHint() })
         .catch(
           (error): TransferOutcome => ({
             ok: false,
@@ -876,8 +884,6 @@ export function useSecretary(settings: Settings): {
 
   const onCommit = (commit: UtteranceCommit) => {
     const now = Date.now();
-    if (committedRef.current.size > 60) committedRef.current.clear();
-    committedRef.current.add(commit.utteranceId);
     const current = statusRef.current;
     // A commit carries no raw text; verbal mute/unmute is handled before this in the partial/final paths.
     if (speechGated()) {
@@ -889,6 +895,9 @@ export function useSecretary(settings: Settings): {
       bridge.deskLog(`transfer ${commit.botId} ignored bot speech (debouncer) text=${heardCommit.slice(0, 80)}`);
       return;
     }
+    // Only a commit that is acted on counts as committed: an ignored one must still reach liveCallCommand on the probe path.
+    if (committedRef.current.size > 60) committedRef.current.clear();
+    committedRef.current.add(commit.utteranceId);
     const inTransfer = jobRef.current?.kind === "transfer";
     if (current === "idle" && !inTransfer) {
       bridge.deskLog(`transfer ignored no call ${commit.botId}`);
