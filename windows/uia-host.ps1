@@ -87,6 +87,31 @@ namespace SecretaryHost
         [DllImport("user32.dll")]
         public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
 
+        // fix30: accessibility wake helpers.
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumChildWindows(IntPtr hWndParent, EnumProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        // All descendant windows of parent whose class name equals className (ordinal).
+        public static IntPtr[] FindChildrenByClass(IntPtr parent, string className)
+        {
+            System.Collections.Generic.List<IntPtr> found = new System.Collections.Generic.List<IntPtr>();
+            if (parent == IntPtr.Zero) return found.ToArray();
+            StringBuilder sb = new StringBuilder(256);
+            EnumChildWindows(parent, delegate(IntPtr h, IntPtr l)
+            {
+                sb.Length = 0;
+                if (GetClassName(h, sb, sb.Capacity) > 0 && string.Equals(sb.ToString(), className, StringComparison.Ordinal)) found.Add(h);
+                return true;
+            }, IntPtr.Zero);
+            return found.ToArray();
+        }
+
         public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 
         [DllImport("user32.dll")]
@@ -1137,6 +1162,8 @@ function Get-Snapshot($id) {
   if ($windows.Count -eq 0) { return (New-NoWindowSnapshot $id $seq) }
   $usedCache = [bool]$script:GrokWinCacheHit
   $retried = $false
+  $wakeAttempts = 0
+  $wakeDeadline = $null
   while ($true) {
     $startName = ""
     $hangupName = ""
@@ -1200,8 +1227,26 @@ function Get-Snapshot($id) {
         if ((Test-ExactName $text $script:CancelNames) -and -not $cancelName) { $cancelName = $text.Trim() }
       }
     }
-    # Done when the tree is ready, or when this pass already used fresh windows, or when we already retried once.
-    if ($treeReady -or -not $usedCache -or $retried) { break }
+    if ($treeReady) { break }
+    if (-not $usedCache -or $retried) {
+      # fix30: this pass used fresh windows and the tree is still empty. Covered Chromium windows can stop exposing UIA.
+      # Wake accessibility (WM_GETOBJECT only), then re-read. At most 2 wakes, bounded to about 1200 ms.
+      if (-not $wakeDeadline) { $wakeDeadline = (Get-Date).AddMilliseconds(1200) }
+      $grokHwnd = [SecretaryHost.Window]::FindGrok()
+      $grokFound = ($grokHwnd -ne [IntPtr]::Zero)
+      $grokIconic = $grokFound -and [SecretaryHost.Native]::IsIconic($grokHwnd)
+      $treeEmpty = (-not $treeReady) -and ($candidates.Count -eq 0)
+      if ((Get-Date) -lt $wakeDeadline -and (Test-ShouldWakeTree $grokFound $grokIconic $treeEmpty $wakeAttempts)) {
+        $wakeAttempts++
+        [void](Invoke-GrokAccessibilityWake)
+        Start-Sleep -Milliseconds 150
+        Clear-GrokWindowCache
+        $windows = @(Get-GrokWindows)
+        if ($windows.Count -eq 0) { return (New-NoWindowSnapshot $id $seq) }
+        continue
+      }
+      break
+    }
     # Cached windows gave an empty tree: drop the cache and scan once more against fresh windows.
     Clear-GrokWindowCache
     $retried = $true
@@ -1303,6 +1348,39 @@ function Get-WebControlCount($window) {
   return $count
 }
 
+# fix30: pure decision. Wake only for a found, non-minimized window whose tree is empty, within the attempt budget.
+function Test-ShouldWakeTree($windowFound, $iconic, $treeEmpty, $attempts, $maxAttempts = 2) {
+  if (-not $windowFound) { return $false }
+  if ($iconic) { return $false }
+  if (-not $treeEmpty) { return $false }
+  return ([int]$attempts -lt [int]$maxAttempts)
+}
+
+# fix30: ask Chromium to (re)expose its UIA tree for a covered but not minimized Grok window.
+# Sends WM_GETOBJECT only. Never moves, resizes, focuses or reorders any window.
+function Invoke-GrokAccessibilityWake {
+  $WM_GETOBJECT = 0x003D
+  $OBJID_CLIENT = -4
+  $SMTO_ABORTIFHUNG = 0x2
+  $timeoutMs = 300
+  $hwnd = [SecretaryHost.Window]::FindGrok()
+  if ($hwnd -eq [IntPtr]::Zero) { return $false }
+  if ([SecretaryHost.Native]::IsIconic($hwnd)) { return $false }
+  $lParam = [IntPtr][int64]$OBJID_CLIENT
+  $targets = @($hwnd)
+  try { $targets += @([SecretaryHost.Native]::FindChildrenByClass($hwnd, "Chrome_RenderWidgetHostHWND") | Select-Object -First 2) } catch {}
+  $sent = $false
+  foreach ($target in $targets) {
+    $result = [IntPtr]::Zero
+    try {
+      [void][SecretaryHost.Native]::SendMessageTimeout([IntPtr]$target, [uint32]$WM_GETOBJECT, [IntPtr]::Zero, $lParam, [uint32]$SMTO_ABORTIFHUNG, [uint32]$timeoutMs, [ref]$result)
+      $sent = $true
+    } catch {}
+  }
+  $script:LastWakeInfo = "targets=" + @($targets).Count
+  return $sent
+}
+
 function Wait-GrokWebTree {
   $hwnd = [SecretaryHost.Window]::FindGrok()
   if ($hwnd -eq [IntPtr]::Zero) { return $false }
@@ -1394,6 +1472,26 @@ function Invoke-Sidebar($id, $queries) {
       if ($chosen) { break }
       if ((Get-Date) -ge $deadline) { break }
       Start-Sleep -Milliseconds 150
+    }
+  }
+  if (-not $chosen -and @($buttons).Count -eq 0) {
+    # fix30: no buttons at all means an empty tree (covered window). Wake accessibility, then retry within about 1200 ms.
+    $wakeDeadline = (Get-Date).AddMilliseconds(1200)
+    $wakeAttempts = 0
+    while ($true) {
+      $grokHwnd = [SecretaryHost.Window]::FindGrok()
+      $grokFound = ($grokHwnd -ne [IntPtr]::Zero)
+      $grokIconic = $grokFound -and [SecretaryHost.Native]::IsIconic($grokHwnd)
+      if (-not (Test-ShouldWakeTree $grokFound $grokIconic (@($buttons).Count -eq 0) $wakeAttempts 4)) { break }
+      $wakeAttempts++
+      [void](Invoke-GrokAccessibilityWake)
+      Start-Sleep -Milliseconds 150
+      Clear-GrokWindowCache
+      $windows = @(Get-GrokWindows)
+      $buttons = @(Get-AllButtons $windows)
+      $chosen = Find-Sidebar $buttons $queries
+      if ($chosen) { break }
+      if ((Get-Date) -ge $wakeDeadline) { break }
     }
   }
   if (-not $chosen) { return @{ id = $id; ok = $false; error = "sidebar-miss"; name = "" } }

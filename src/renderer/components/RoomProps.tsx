@@ -1,4 +1,5 @@
 import { SOFT_SHADOW_BG, catZIndex, catBaselineY, catBatBack, BALL_PLAY_CLIPS } from "../../secretary/stage-visuals";
+import { ballPlayPose, ballLandingSpot, isBallPlayClip } from "../../secretary/ball-play";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 export interface BallState { x: number; y: number; vx: number; vy: number; spin: number; }
@@ -24,6 +25,10 @@ export interface RoomPropsLayerProps {
   paused?: boolean;
   reducedMotion?: boolean;
   ballPlayKey?: number;
+  /** fix30: id of the clip currently shown to the actor (e.g. "pickup-and-throw", "kick"). */
+  actorClip?: string | null;
+  /** fix30: changes whenever the shown clip (re)starts. */
+  actorClipKey?: number | string;
   demoBallElapsedSec?: number;
   demoScene?: DemoScene;
   onCatClick?: () => void;
@@ -585,6 +590,10 @@ interface BallCycle {
 
 const INITIAL_CAT: CatState = makeCat(0.24, "sit");
 
+/* fix30 ball-play sync */
+const BALL_CENTRE_DY_PER_ASPECT = 0.35 * 0.044; // times measured stage aspect (width / height) // drawn centre = top - 0.35 * ball height (see render transform)
+const CAT_BAT_RADIUS = 0.06; // cat-to-ball distance (y weighted 2.2 like BALL_KICK_RADIUS) that triggers the bat
+
 export function RoomPropsLayer(props: RoomPropsLayerProps) {
   const { visible, actorX, actorY, sleeping, inCall = false, paused = false, reducedMotion = false, demoScene, demoBallElapsedSec, onCatClick, onCatLog } = props;
 
@@ -596,8 +605,12 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
     ball: { x: 0.5, y: 0.8, vx: 0, vy: 0, spin: 0 },
   });
   const lastKeyRef = useRef<number | undefined>(props.ballPlayKey);
+  const bpRef = useRef<{ id: string | null; key: number | string | undefined; start: number; dir: 1 | -1; batAt: number | null }>(
+    { id: null, key: undefined, start: 0, dir: 1, batAt: null },
+  );
   const videoARef = useRef<HTMLVideoElement | null>(null);
   const videoBRef = useRef<HTMLVideoElement | null>(null);
+  const layerRef = useRef<HTMLDivElement | null>(null);
   const [activeSlot, setActiveSlot] = useState<CatSlot>("A");
   const activeSlotRef = useRef<CatSlot>("A");
   const [sim, setSim] = useState<ViewPose>({ cat: INITIAL_CAT, ball: null, spin: 0, lift: 0, seek: null });
@@ -635,6 +648,12 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       }
       lastDraw = now;
       const p = propsRef.current;
+      const layerEl = layerRef.current;
+      const stageAspect =
+        layerEl && layerEl.clientWidth > 0 && layerEl.clientHeight > 0
+          ? layerEl.clientWidth / layerEl.clientHeight
+          : 1;
+      const ballCentreDy = BALL_CENTRE_DY_PER_ASPECT * stageAspect;
       const dt = (now - last) / 1000;
       last = now;
       const step = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
@@ -644,9 +663,40 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       lastKeyRef.current = p.ballPlayKey;
       const ballAllowed = !p.sleeping && !p.inCall && !p.reducedMotion;
 
+      /* fix30: ball-play clip sync */
+      const bp = bpRef.current;
+      const clipId = p.actorClip ?? null;
+      if (clipId !== bp.id || p.actorClipKey !== bp.key) {
+        bp.id = clipId;
+        bp.key = p.actorClipKey;
+        bp.start = now;
+        bp.dir = p.actorX < 0.5 ? 1 : -1; // locked per clip, same convention as startBall
+        bp.batAt = null;
+      }
+      const bpElapsed = (now - bp.start) / 1000;
+      const bpPose = ballAllowed && isBallPlayClip(clipId)
+        ? ballPlayPose(clipId, bpElapsed, { actorX: p.actorX, actorY: p.actorY, dir: bp.dir, catBatAtSec: bp.batAt, stageAspect })
+        : null;
+
       /* ball cycle */
       let frame: BallFrame | null = null;
-      if (!ballAllowed) {
+      if (bpPose) {
+        // Suppress the random cycle while a ball-play clip is active (and delay its restart afterwards).
+        cy.stage = "idle";
+        cy.until = now + BALL_GONE_MS;
+        if (bpPose.visible) {
+          frame = {
+            visible: true,
+            phase: bpPose.phase === "flight" ? "throw"
+              : bpPose.phase === "rest" || bpPose.phase === "held" ? null : "bounce",
+            x: bpPose.x,
+            floorY: bpPose.y + ballCentreDy,
+            height: 0,
+            scale: 1,
+            opacity: 1,
+          };
+        }
+      } else if (!ballAllowed) {
         cy.stage = "idle";
         cy.until = 0;
       } else {
@@ -690,7 +740,10 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
       if (!p.sleeping && (p.inCall || p.reducedMotion)) {
         cat = holdCat(prev, p.actorX, now);
       } else {
-        const target = cy.stage === "active" && ballAllowed ? { x: cy.ball.x, y: cy.ball.y } : null;
+        const bpSpot = bpPose && (bpPose.phase === "flight" || bpPose.phase === "landed")
+          ? ballLandingSpot({ actorX: p.actorX, actorY: p.actorY, dir: bp.dir, stageAspect })
+          : null;
+        const target = bpSpot ?? (cy.stage === "active" && ballAllowed ? { x: cy.ball.x, y: cy.ball.y } : null);
         cat = stepCatBehavior(prev, p.actorX, p.actorY, now, step, p.sleeping, target);
       }
       if (cat.mode === "pounce" && (prev.mode !== "pounce" || cat.modeUntil !== prev.modeUntil)) {
@@ -700,6 +753,10 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
           cy.ball = { ...cy.ball, vx: dir * (0.45 + Math.random() * 0.2), vy: (Math.random() - 0.5) * 0.3 };
           cy.vh = 0.35;
         }
+      }
+      if (bpPose && bpPose.phase === "landed" && bp.batAt === null) {
+        const L = ballLandingSpot({ actorX: p.actorX, actorY: p.actorY, dir: bp.dir, stageAspect });
+        if (Math.hypot(cat.x - L.x, (cat.y - L.y) * 2.2) < CAT_BAT_RADIUS) bp.batAt = bpElapsed; // set once, used from next tick
       }
       // deskLog: transition-only (never per-frame).
       if (cat.mode !== prev.mode) {
@@ -1027,6 +1084,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
     <div
       className="room-props-layer"
       data-testid="room-props-layer"
+      ref={layerRef}
       data-props-paused={propsPaused ? "true" : "false"}
       style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden" }}
     >

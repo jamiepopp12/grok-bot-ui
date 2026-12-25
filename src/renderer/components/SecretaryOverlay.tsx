@@ -16,7 +16,7 @@ import type { GrokCallStatus } from "../../secretary/call-signals";
 import { deriveDeskView, type TransferJobView } from "../../secretary/presence";
 import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../../secretary/notices";
 import { dozeDue, sustainedAboveGate } from "../../secretary/doze";
-import { playableSequence, transitionSequence } from "../../secretary/stage-visuals";
+import { nextTransition, playableSequence, sequenceDurationMs, type TransitionEvent } from "../../secretary/stage-visuals";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { useSecretary } from "../useSecretary";
@@ -87,7 +87,9 @@ export function SecretaryOverlay({
   const [version, setVersion] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
   const [asleep, setAsleep] = useState(false);
-  const [wakeClip, setWakeClip] = useState(false);
+  // fix30: "seq" = the get-up sequence is the visible clip, "clip" = legacy 1800 ms wave fallback. wakeClip keeps its boolean meaning for the waking flags.
+  const [wakeMode, setWakeMode] = useState<"seq" | "clip" | null>(null);
+  const wakeClip = wakeMode !== null;
   const [popping, setPopping] = useState(false);
   const [notices, setNotices] = useState<DeskNotice[]>([]);
   // Fix27: run-left / run-right chosen by LivingActor while a wander run is in flight.
@@ -118,7 +120,7 @@ export function SecretaryOverlay({
   const reactionFace = reaction?.clips[reaction.index] ?? null;
   const face = reactionFace
     ? reactionFace
-    : wakeClip
+    : wakeMode === "clip"
     ? "wave"
     : picked && !asleep
       ? picked
@@ -164,7 +166,7 @@ export function SecretaryOverlay({
   const stageBotId = demo === "other" ? "homer" : view.avatarBotId;
   const showPoppVideo = stageBotId === POPP_BOT_ID;
   const stageKind = showPoppVideo ? "video" : "gif";
-  const baseClip = (isMuted && !reaction) || demo === "sleep" ? sleepClip : popbotClip;
+  const baseClip = ((isMuted || asleep) && !reaction) || demo === "sleep" ? sleepClip : popbotClip;
   const bodyShown = !(picked && !asleep && !wakeClip && !reaction);
   const isSleep = (isMuted && !reaction) || demo === "sleep" || (bodyShown && bodyKey === "sleep") || (baseClip as { id?: string }).id === "sleep";
   const stageClip: string = isSleep ? "sleep" : bodyShown ? String(bodyKey) : String(picked);
@@ -172,6 +174,19 @@ export function SecretaryOverlay({
   const travelResolved = travelClip ? { ...resolveClipById(library.manifest, travelClip, library.urls), loop: false } : null;
   const travelOn = Boolean(travelClip && travelResolved?.src && !reaction && !picked && !isSleep && !asleep && !wakeClip && String(bodyKey) === "idle");
   const shownClip = travelOn && travelResolved ? travelResolved : baseClip;
+
+  // fix30: clip actually shown to the actor + a counter that bumps whenever it (re)starts.
+  const actorClipId: string | null = (() => {
+    const src = shownClip?.src ?? "";
+    const m = /(?:^|\/)([a-z0-9-]+)\.(?:webm|mp4|webp)(?:[?#]|$)/i.exec(src);
+    return m ? m[1] : stageClip ?? null;
+  })();
+  const actorClipSig = actorClipId ?? "";
+  const actorClipKeyRef = useRef({ sig: actorClipSig, n: 0 });
+  if (actorClipKeyRef.current.sig !== actorClipSig) {
+    actorClipKeyRef.current = { sig: actorClipSig, n: actorClipKeyRef.current.n + 1 };
+  }
+  const actorClipKey = actorClipKeyRef.current.n;
 
   const avatar = transferredAvatar(view.avatarBotId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
   const portrait = avatar.src;
@@ -250,6 +265,27 @@ export function SecretaryOverlay({
   const logEmotePlay = (id: string, source: "idle" | "phrase" | "event") => {
     bridge.deskLog(`emote play id=${id} source=${source}`);
   };
+  // fix30: one place that turns a state change into a clip sequence (see nextTransition). Returns true if a reaction was started.
+  const startTransition = (event: TransitionEvent, asleepBefore: boolean, mutedNow: boolean = isMuted): boolean => {
+    if (desk.state.botId !== POPP_BOT_ID) return false;
+    const ids = new Set(library.manifest.clips.map((clip) => clip.id));
+    const clips = playableSequence(nextTransition({ event, asleep: asleepBefore, muted: mutedNow }), ids);
+    if (!clips.length) return false;
+    setReaction({ clips, index: 0, fly: false });
+    logEmotePlay(clips.join(">"), "event");
+    return true;
+  };
+  const startTransitionRef = useRef(startTransition);
+  startTransitionRef.current = startTransition;
+  const dozeWake = () => {
+    asleepRef.current = false;
+    const played = startTransition("doze-wake", true);
+    setWakeMode(played ? "seq" : "clip");
+    setAsleep(false);
+    bridge.deskLog("doze wake");
+  };
+  const dozeWakeRef = useRef(dozeWake);
+  dozeWakeRef.current = dozeWake;
   useEffect(() => {
     const timer = setInterval(() => {
       const live = idleLiveRef.current;
@@ -299,27 +335,35 @@ export function SecretaryOverlay({
     bridge.deskLog(`idle emotes enabled=${settings.funEmotes !== false} funEmotes setting=${String(settings.funEmotes)}`);
   }, []);
 
-  // Mute beat: salute -> lie-down -> sleep on mute, get-up -> thumbsup on unmute (Popp Bot only, not asleep, never on first render).
+  // Mute beat (Popp Bot only, never on first render). Sequencing lives in nextTransition:
+  // awake mute = salute > lie-down > sleep; mute while already lying asleep = no clip (no stand-up pop); unmute = get-up > thumbsup.
   const muteMark = useRef<boolean | null>(null);
   useEffect(() => {
     const previous = muteMark.current;
     muteMark.current = desk.muted;
     if (previous === null || previous === desk.muted) return;
-    if (desk.state.botId !== POPP_BOT_ID || asleep) return;
-    const ids = new Set(library.manifest.clips.map((clip) => clip.id));
-    const clips = playableSequence(transitionSequence(desk.muted ? "mute" : "unmute"), ids);
-    if (!clips.length) return;
-    setReaction({ clips, index: 0, fly: false });
-    logEmotePlay(clips.join(">"), "event");
+    if (desk.state.botId !== POPP_BOT_ID) return;
+    startTransitionRef.current(desk.muted ? "mute" : "unmute", asleep, desk.muted);
+    // Unmuting from doze sleep plays get-up, so the doze flag must clear or the sleep clip would pop back in afterwards.
+    if (!desk.muted && asleep) {
+      asleepRef.current = false;
+      activityRef.current = Date.now();
+      setAsleep(false);
+    }
   }, [desk.muted]);
 
   // Safety: a reaction can never stick while muted (the sleep clip loops, so onEnded may not fire).
+  // The timeout covers every clip still to play (current + remaining), not just the current one.
   useEffect(() => {
     if (!reaction || !isMuted) return;
-    const clip = library.manifest.clips.find((item) => item.id === reaction.clips[reaction.index]);
+    const durations: Record<string, number> = {};
+    for (const item of library.manifest.clips) {
+      if (typeof item.durationMs === "number") durations[item.id] = item.durationMs;
+    }
+    const timeoutMs = sequenceDurationMs(reaction.clips.slice(reaction.index), durations) + 600;
     const timer = window.setTimeout(() => {
       setReaction((current) => (current === reaction ? null : current));
-    }, (clip?.durationMs ?? 4000) + 600);
+    }, timeoutMs);
     return () => window.clearTimeout(timer);
   }, [reaction, isMuted]);
   const statusMark = useRef("");
@@ -561,11 +605,15 @@ export function SecretaryOverlay({
     return () => window.clearTimeout(timer);
   }, [avatar.source, bridge, desk.state.botId]);
 
+  // Fallback wave lasts 1800 ms. A get-up sequence holds the waking flag until its reaction ends (never cut at 1800 ms).
   useEffect(() => {
-    if (!wakeClip) return;
-    const timer = window.setTimeout(() => setWakeClip(false), 1800);
+    if (wakeMode !== "clip") return;
+    const timer = window.setTimeout(() => setWakeMode(null), 1800);
     return () => window.clearTimeout(timer);
-  }, [wakeClip]);
+  }, [wakeMode]);
+  useEffect(() => {
+    if (wakeMode === "seq" && !reaction) setWakeMode(null);
+  }, [wakeMode, reaction]);
 
   // Doze clock: desk.heard alone is not activity. Only a new non-empty heard line counts.
   useEffect(() => {
@@ -580,10 +628,7 @@ export function SecretaryOverlay({
     }
     activityRef.current = now;
     if (!asleepRef.current) return;
-    asleepRef.current = false;
-    setAsleep(false);
-    setWakeClip(true);
-    bridge.deskLog("doze wake");
+    dozeWakeRef.current();
   }, [bridge, desk.heardLine, desk.micLive]);
 
   // Continuous mic-live time only counts as activity while backed by real level (see interval below).
@@ -619,16 +664,12 @@ export function SecretaryOverlay({
           bridge.deskLog(`doze hold reason=${reason} idleFor=${Math.round((now - activityRef.current) / 1000)}s`);
         }
         activityRef.current = now;
-        if (asleepRef.current) {
-          asleepRef.current = false;
-          setAsleep(false);
-          setWakeClip(true);
-          bridge.deskLog("doze wake");
-        }
+        if (asleepRef.current) dozeWakeRef.current();
         return;
       }
       if (dozeDue(activityRef.current, now, settings.dozeAfterSec, phase) && !asleepRef.current) {
         asleepRef.current = true;
+        startTransitionRef.current("doze-sleep", false); // lie-down plays first; sleep loop only takes over after it ends
         setAsleep(true);
         bridge.deskLog("doze asleep");
       }
@@ -651,7 +692,9 @@ export function SecretaryOverlay({
     });
     reactionAt.current = gated.lastAt;
     if (!gated.reaction) return;
-    setReaction({ clips: gated.reaction.clips, index: 0, fly: gated.reaction.fly });
+    const nextReaction = { clips: gated.reaction.clips, index: 0, fly: gated.reaction.fly };
+    // fix30: a phrase reaction must not cut a get-up (lying to standing) mid-way.
+    setReaction((current) => (current && current.clips[current.index] === "get-up" ? current : nextReaction));
     bridge.deskLog(`reaction ${gated.reaction.clips.join(" ")}`);
     gated.reaction.clips.forEach((id) => logEmotePlay(id, "phrase"));
   }, [bridge, desk.heardLine, desk.state.botId]);
@@ -769,10 +812,7 @@ export function SecretaryOverlay({
       onPointerDown={() => {
         activityRef.current = Date.now();
         if (!asleepRef.current) return;
-        asleepRef.current = false;
-        setAsleep(false);
-        setWakeClip(true);
-        bridge.deskLog("doze wake");
+        dozeWakeRef.current();
       }}
       style={{ ["--accent" as string]: accent, ["--accent-2" as string]: bot?.accentSecondary || character.accentSecondary }}
     >
@@ -891,6 +931,8 @@ export function SecretaryOverlay({
             actorY={actorPose.y}
             sleeping={isSleep}
             ballPlayKey={ballPlayKey}
+            actorClip={actorClipId}
+            actorClipKey={actorClipKey}
             demoBallElapsedSec={demoBallElapsedSec}
             inCall={desk.status !== "idle"}
             paused={stageBusy}

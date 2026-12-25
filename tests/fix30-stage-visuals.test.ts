@@ -161,7 +161,7 @@ describe("fix30 sleep / wake / mute sequences", () => {
 
   it("SecretaryOverlay uses the sequencer helpers", () => {
     const src = source("src/renderer/components/SecretaryOverlay.tsx");
-    expect(src).toContain("transitionSequence");
+    expect(src).toContain("nextTransition");
     expect(src).toContain("playableSequence");
   });
 });

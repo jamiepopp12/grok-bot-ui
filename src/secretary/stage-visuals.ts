@@ -54,6 +54,60 @@ export function playableSequence(clips: readonly string[], manifestClipIds: Read
   return clips.filter((id) => manifestClipIds.has(id));
 }
 
+/* ---------- fix30 rework: seamless state transitions ---------- */
+
+export type TransitionEvent = "doze-sleep" | "doze-wake" | "mute" | "unmute";
+
+export interface TransitionInput {
+  event: TransitionEvent;
+  /** True when the avatar is already lying asleep (doze) before the event. */
+  asleep: boolean;
+  /** Mute state at the event (for "mute"/"unmute" this is the state after the event). */
+  muted: boolean;
+}
+
+export type StagePose = "stand" | "lie";
+
+/** First/last frame pose of every transition clip. sleep loops lying; idle-standing clips start and end standing. */
+export const CLIP_POSES: Readonly<Record<string, { start: StagePose; end: StagePose }>> = {
+  idle: { start: "stand", end: "stand" },
+  salute: { start: "stand", end: "stand" },
+  thumbsup: { start: "stand", end: "stand" },
+  wave: { start: "stand", end: "stand" },
+  "lie-down": { start: "stand", end: "lie" },
+  "get-up": { start: "lie", end: "stand" },
+  sleep: { start: "lie", end: "lie" },
+};
+
+/**
+ * Clip list to play for a state change, so one clip's end pose always matches the next clip's start pose.
+ * Already lying (asleep, or muted which holds the sleep clip) means no lie-down and no stand-up pop.
+ */
+export function nextTransition({ event, asleep, muted }: TransitionInput): string[] {
+  switch (event) {
+    case "doze-sleep":
+      return asleep || muted ? [] : ["lie-down"];
+    case "doze-wake":
+      return asleep && !muted ? transitionSequence("wake") : [];
+    case "mute":
+      return asleep ? [] : transitionSequence("mute");
+    case "unmute":
+      return transitionSequence("unmute");
+  }
+}
+
+/** Total playing time of a clip list. Clips without a known duration count as fallbackMs. */
+export function sequenceDurationMs(
+  clips: readonly string[],
+  durationsMs: Readonly<Record<string, number>>,
+  fallbackMs = 4000,
+): number {
+  return clips.reduce((sum, id) => {
+    const ms = durationsMs[id];
+    return sum + (typeof ms === "number" && ms > 0 ? ms : fallbackMs);
+  }, 0);
+}
+
 /* ---------- Item 7: crossfade ---------- */
 
 /** ~4.5 frames at 60 fps. */
