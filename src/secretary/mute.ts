@@ -33,25 +33,44 @@ function commandCore(line: string): string {
 }
 
 /** What a mute command may be aimed at: me, the mic, or Popp. */
-const TARGET = "(?:\\s+(?:me|yourself|(?:the )?(?:mic|microphone|poppy|popp ?bot|pop ?bot|popp|pop)))?";
+const TARGET = "(?:\\s+(?:me|myself|yourself|it|(?:the )?(?:mic|mike|microphone|poppy|popp ?bot|pop ?bot|popp|pop)))?";
+
+/** "mute" and the ways speech-to-text mishears it. */
+const MUTE_WORD = "(?:mute|muted|moot|mood|mewt)";
 
 /** Whole-utterance unmute commands. Checked before MUTE_CORE. */
-const UNMUTE_CORE = new RegExp(`^(?:un ?mute${TARGET}|take me off mute|mic on|turn (?:the )?mic(?:rophone)? (?:back )?on)$`);
+const UNMUTE_CORE = new RegExp(`^(?:un ?${MUTE_WORD}${TARGET}|take me off mute|mic on|turn (?:the )?mic(?:rophone)? (?:back )?on)$`);
 
 /** Whole-utterance mute commands. */
-const MUTE_CORE = new RegExp(`^(?:mute${TARGET}|go on mute|put me on mute|on mute|mic off|turn (?:the )?mic(?:rophone)? off)$`);
+const MUTE_CORE = new RegExp(`^(?:${MUTE_WORD}${TARGET}|go on mute|go mute|put me on mute|on mute|mic off|turn (?:the )?mic(?:rophone)? off)$`);
 
 /**
  * The spoken control for the on-screen mute button.
  * Unmute is checked first so "unmute" and "unmute yourself" can never press mute.
  */
 export function selfMuteCommand(transcript: string): MuteCommand | null {
-  const line = lineOf(transcript);
+  // "mute, mute" (a partial that doubled up) is still one command.
+  const line = lineOf(transcript).replace(/\b(\w+)(?: \1\b)+/g, "$1");
   if (!line) return null;
   const core = commandCore(line);
   if (UNMUTE_CORE.test(core)) return "unmute";
   if (MUTE_CORE.test(core)) return "mute";
   return null;
+}
+
+/**
+ * One spoken utterance presses mute at most once, however many paths hear it (mic partial/final, probe partial/end).
+ * Every handled utterance is remembered, so a late safety-net call can never re-press after a newer command.
+ */
+export function createVoiceMuteOnce(): (utteranceId: string, press: MuteCommand) => boolean {
+  const seen = new Set<string>();
+  return (utteranceId, press) => {
+    const key = `${utteranceId}:${press}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (seen.size > 64) seen.delete(seen.values().next().value as string);
+    return true;
+  };
 }
 
 /** One control. The button toggles. The spoken phrase sets mute or unmute. */

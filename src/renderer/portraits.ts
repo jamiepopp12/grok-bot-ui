@@ -1,103 +1,122 @@
-import leader from "../../assets/characters/supreme-leader/avatar.png";
+// Roster portraits. Every bot except popp-bot (own idle.png look) and snake (no Grok Bot agent)
+// uses the real Grok Bot app avatar, copied byte-for-byte as grok-avatar.<real format>.
+// scripts/check-portraits.mjs verifies the files against the agents' avatar.png at build time.
 import popp from "../../assets/characters/popp-bot/idle.png";
-import p_abe from "../../assets/characters/abe/avatar.gif";
-import p_apu from "../../assets/characters/apu/avatar.gif";
-import p_bart from "../../assets/characters/bart/avatar.gif";
-import p_betsy from "../../assets/characters/betsy/avatar.jpg";
-import p_bogo from "../../assets/characters/bogo/avatar.jpg";
-import p_carl from "../../assets/characters/carl/avatar.gif";
-import p_chief_wiggum from "../../assets/characters/chief-wiggum/avatar.gif";
-import p_comic_book_guy from "../../assets/characters/comic-book-guy/avatar.gif";
-import p_day_trading from "../../assets/characters/day-trading/avatar.jpg";
-import p_disney from "../../assets/characters/disney/avatar.jpg";
-import p_duffman from "../../assets/characters/duffman/avatar.gif";
-import p_edna from "../../assets/characters/edna/avatar.gif";
-import p_elizabeth from "../../assets/characters/elizabeth/avatar.gif";
-import p_fiverr from "../../assets/characters/fiverr/avatar.jpg";
-import p_frink from "../../assets/characters/frink/avatar.gif";
-import p_grim_reaper from "../../assets/characters/grim-reaper/avatar.gif";
-import p_hibbert from "../../assets/characters/hibbert/avatar.gif";
-import p_homer from "../../assets/characters/homer/avatar.gif";
-import p_jesusquest from "../../assets/characters/jesusquest/avatar.jpg";
-import p_kent from "../../assets/characters/kent/avatar.gif";
-import p_kirk from "../../assets/characters/kirk/avatar.gif";
-import p_krusty from "../../assets/characters/krusty/avatar.gif";
-import p_linkedin from "../../assets/characters/linkedin/avatar.jpg";
-import p_lionel from "../../assets/characters/lionel/avatar.gif";
-import p_lisa from "../../assets/characters/lisa/avatar.gif";
-import p_lovejoy from "../../assets/characters/lovejoy/avatar.gif";
-import p_luigi from "../../assets/characters/luigi/avatar.gif";
-import p_maggie from "../../assets/characters/maggie/avatar.gif";
-import p_marge from "../../assets/characters/marge/avatar.gif";
-import p_martin from "../../assets/characters/martin/avatar.gif";
-import p_mickey from "../../assets/characters/mickey/avatar.jpg";
-import p_moe from "../../assets/characters/moe/avatar.gif";
-import p_mr_burns from "../../assets/characters/mr-burns/avatar.gif";
-import p_ned from "../../assets/characters/ned/avatar.gif";
-import p_otto from "../../assets/characters/otto/avatar.gif";
-import p_park_scout from "../../assets/characters/park-scout/avatar.jpg";
-import p_patty from "../../assets/characters/patty/avatar.gif";
-import p_quimby from "../../assets/characters/quimby/avatar.gif";
-import p_sideshow_bob from "../../assets/characters/sideshow-bob/avatar.gif";
-import p_skinner from "../../assets/characters/skinner/avatar.gif";
-import p_smithers from "../../assets/characters/smithers/avatar.gif";
 import p_snake from "../../assets/characters/snake/avatar.gif";
-import p_thinker from "../../assets/characters/thinker/avatar.jpg";
-import p_troy from "../../assets/characters/troy/avatar.gif";
-import p_upwork from "../../assets/characters/upwork/avatar.jpg";
-import p_willie from "../../assets/characters/willie/avatar.gif";
-import p_claude from "../../assets/characters/claude/avatar.png";
-import p_gemini from "../../assets/characters/gemini/avatar.png";
+import g_supreme_leader from "../../assets/characters/supreme-leader/grok-avatar.jpg";
+import g_abe from "../../assets/characters/abe/grok-avatar.png";
+import g_apu from "../../assets/characters/apu/grok-avatar.jpg";
+import g_bambu from "../../assets/characters/bambu/grok-avatar.png";
+import g_bart from "../../assets/characters/bart/grok-avatar.gif";
+import g_betsy from "../../assets/characters/betsy/grok-avatar.png";
+import g_bj from "../../assets/characters/bj/grok-avatar.png";
+import g_bogo from "../../assets/characters/bogo/grok-avatar.png";
+import g_cad_crowd from "../../assets/characters/cad-crowd/grok-avatar.png";
+import g_carl from "../../assets/characters/carl/grok-avatar.png";
+import g_chief_wiggum from "../../assets/characters/chief-wiggum/grok-avatar.png";
+import g_comic_book_guy from "../../assets/characters/comic-book-guy/grok-avatar.gif";
+import g_day_trading from "../../assets/characters/day-trading/grok-avatar.png";
+import g_duffman from "../../assets/characters/duffman/grok-avatar.gif";
+import g_edna from "../../assets/characters/edna/grok-avatar.png";
+import g_elizabeth from "../../assets/characters/elizabeth/grok-avatar.gif";
+import g_fiverr from "../../assets/characters/fiverr/grok-avatar.png";
+import g_freelancer from "../../assets/characters/freelancer/grok-avatar.jpg";
+import g_frink from "../../assets/characters/frink/grok-avatar.png";
+import g_grim_reaper from "../../assets/characters/grim-reaper/grok-avatar.png";
+import g_hibbert from "../../assets/characters/hibbert/grok-avatar.png";
+import g_homer from "../../assets/characters/homer/grok-avatar.gif";
+import g_hotmail from "../../assets/characters/hotmail/grok-avatar.png";
+import g_jesusquest from "../../assets/characters/jesusquest/grok-avatar.jpg";
+import g_kent from "../../assets/characters/kent/grok-avatar.png";
+import g_kirk from "../../assets/characters/kirk/grok-avatar.png";
+import g_krusty from "../../assets/characters/krusty/grok-avatar.png";
+import g_linkedin from "../../assets/characters/linkedin/grok-avatar.jpg";
+import g_lionel from "../../assets/characters/lionel/grok-avatar.gif";
+import g_lisa from "../../assets/characters/lisa/grok-avatar.jpg";
+import g_lovejoy from "../../assets/characters/lovejoy/grok-avatar.gif";
+import g_luigi from "../../assets/characters/luigi/grok-avatar.gif";
+import g_maggie from "../../assets/characters/maggie/grok-avatar.gif";
+import g_marge from "../../assets/characters/marge/grok-avatar.gif";
+import g_martin from "../../assets/characters/martin/grok-avatar.png";
+import g_mickey from "../../assets/characters/mickey/grok-avatar.jpg";
+import g_moe from "../../assets/characters/moe/grok-avatar.png";
+import g_mr_burns from "../../assets/characters/mr-burns/grok-avatar.png";
+import g_disney from "../../assets/characters/disney/grok-avatar.png";
+import g_ned from "../../assets/characters/ned/grok-avatar.png";
+import g_otto from "../../assets/characters/otto/grok-avatar.png";
+import g_park_scout from "../../assets/characters/park-scout/grok-avatar.png";
+import g_patty from "../../assets/characters/patty/grok-avatar.gif";
+import g_popp_consulting from "../../assets/characters/popp-consulting/grok-avatar.jpg";
+import g_popp_custom from "../../assets/characters/popp-custom/grok-avatar.jpg";
+import g_popp_industries from "../../assets/characters/popp-industries/grok-avatar.png";
+import g_quimby from "../../assets/characters/quimby/grok-avatar.png";
+import g_sideshow_bob from "../../assets/characters/sideshow-bob/grok-avatar.png";
+import g_skinner from "../../assets/characters/skinner/grok-avatar.png";
+import g_smithers from "../../assets/characters/smithers/grok-avatar.gif";
+import g_thinker from "../../assets/characters/thinker/grok-avatar.png";
+import g_troy from "../../assets/characters/troy/grok-avatar.jpg";
+import g_upwork from "../../assets/characters/upwork/grok-avatar.png";
+import g_willie from "../../assets/characters/willie/grok-avatar.gif";
+import g_claude from "../../assets/characters/claude/grok-avatar.png";
+import g_gemini from "../../assets/characters/gemini/grok-avatar.png";
 
 export const PORTRAITS: Record<string, string> = {
   "popp-bot": popp,
-  "supreme-leader": leader,
-  "abe": p_abe,
-  "apu": p_apu,
-  "bart": p_bart,
-  "betsy": p_betsy,
-  "bogo": p_bogo,
-  "carl": p_carl,
-  "chief-wiggum": p_chief_wiggum,
-  "comic-book-guy": p_comic_book_guy,
-  "day-trading": p_day_trading,
-  "disney": p_disney,
-  "duffman": p_duffman,
-  "edna": p_edna,
-  "elizabeth": p_elizabeth,
-  "fiverr": p_fiverr,
-  "frink": p_frink,
-  "grim-reaper": p_grim_reaper,
-  "hibbert": p_hibbert,
-  "homer": p_homer,
-  "jesusquest": p_jesusquest,
-  "kent": p_kent,
-  "kirk": p_kirk,
-  "krusty": p_krusty,
-  "linkedin": p_linkedin,
-  "lionel": p_lionel,
-  "lisa": p_lisa,
-  "lovejoy": p_lovejoy,
-  "luigi": p_luigi,
-  "maggie": p_maggie,
-  "marge": p_marge,
-  "martin": p_martin,
-  "mickey": p_mickey,
-  "moe": p_moe,
-  "mr-burns": p_mr_burns,
-  "ned": p_ned,
-  "otto": p_otto,
-  "park-scout": p_park_scout,
-  "patty": p_patty,
-  "quimby": p_quimby,
-  "sideshow-bob": p_sideshow_bob,
-  "skinner": p_skinner,
-  "smithers": p_smithers,
   "snake": p_snake,
-  "thinker": p_thinker,
-  "troy": p_troy,
-  "upwork": p_upwork,
-  "willie": p_willie,
-  "claude": p_claude,
-  "gemini": p_gemini,
+  "supreme-leader": g_supreme_leader,
+  "abe": g_abe,
+  "apu": g_apu,
+  "bambu": g_bambu,
+  "bart": g_bart,
+  "betsy": g_betsy,
+  "bj": g_bj,
+  "bogo": g_bogo,
+  "cad-crowd": g_cad_crowd,
+  "carl": g_carl,
+  "chief-wiggum": g_chief_wiggum,
+  "comic-book-guy": g_comic_book_guy,
+  "day-trading": g_day_trading,
+  "duffman": g_duffman,
+  "edna": g_edna,
+  "elizabeth": g_elizabeth,
+  "fiverr": g_fiverr,
+  "freelancer": g_freelancer,
+  "frink": g_frink,
+  "grim-reaper": g_grim_reaper,
+  "hibbert": g_hibbert,
+  "homer": g_homer,
+  "hotmail": g_hotmail,
+  "jesusquest": g_jesusquest,
+  "kent": g_kent,
+  "kirk": g_kirk,
+  "krusty": g_krusty,
+  "linkedin": g_linkedin,
+  "lionel": g_lionel,
+  "lisa": g_lisa,
+  "lovejoy": g_lovejoy,
+  "luigi": g_luigi,
+  "maggie": g_maggie,
+  "marge": g_marge,
+  "martin": g_martin,
+  "mickey": g_mickey,
+  "moe": g_moe,
+  "mr-burns": g_mr_burns,
+  "disney": g_disney,
+  "ned": g_ned,
+  "otto": g_otto,
+  "park-scout": g_park_scout,
+  "patty": g_patty,
+  "popp-consulting": g_popp_consulting,
+  "popp-custom": g_popp_custom,
+  "popp-industries": g_popp_industries,
+  "quimby": g_quimby,
+  "sideshow-bob": g_sideshow_bob,
+  "skinner": g_skinner,
+  "smithers": g_smithers,
+  "thinker": g_thinker,
+  "troy": g_troy,
+  "upwork": g_upwork,
+  "willie": g_willie,
+  "claude": g_claude,
+  "gemini": g_gemini,
 };

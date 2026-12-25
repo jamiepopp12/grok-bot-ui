@@ -234,7 +234,7 @@ export function intentMessages(transcript: string): IntentMessage[] {
     {
       role: "system",
       content:
-        'You classify one spoken line for a call secretary. Reply with JSON only: {"intent":"transfer"|"hangup"|"none","bot":""}. Transfer only for a clear hand-off: transfer me to, transfer me back to, switch me to, let me talk to, put me through to, put X on, get me, send me to. "message X", "text X", "email X", "send X a message", "tell X", "ask X", or talking about X is none. Use hangup when they want this call ended. bot is the roster name, or empty.',
+        'You classify one spoken line for a call secretary. Reply with JSON only: {"intent":"transfer"|"none","bot":""}. Transfer only for a clear hand-off: transfer me to, transfer me back to, switch me to, let me talk to, put me through to, put X on, get me, send me to. "message X", "text X", "email X", "send X a message", "tell X", "ask X", or talking about X is none. Never classify hang up or end call; reply none. bot is the roster name, or empty.',
     },
     {
       role: "user",
@@ -248,7 +248,6 @@ export function parseModelIntent(raw: string): Intent {
   if (!match) return { type: "none" };
   try {
     const parsed = JSON.parse(match[0]) as { intent?: unknown; bot?: unknown };
-    if (parsed.intent === "hangup") return { type: "hangup" };
     if (parsed.intent === "transfer") {
       const bot = matchRosterBot(typeof parsed.bot === "string" ? parsed.bot : "");
       if (!bot) return { type: "none" };

@@ -177,8 +177,8 @@ function psFunction(src: string, name: string): string {
 describe("fix22 speed: UIA read counts", () => {
   // Exact counts for the happy path. If the runner's verify loop changes on purpose, update these
   // numbers deliberately; they are the regression guard for "no extra UIA reads".
-  const TRANSFER_COUNTS = { snapshot: 4, clickHangup: 1, openDeepLink: 1, clickStartVoiceChat: 1 };
-  const WAKE_COUNTS = { snapshot: 4, openDeepLink: 1, clickStartVoiceChat: 1 };
+  const TRANSFER_COUNTS = { snapshot: 3, clickHangup: 1, openDeepLink: 1, clickStartVoiceChat: 1 };
+  const WAKE_COUNTS = { snapshot: 3, openDeepLink: 1, clickStartVoiceChat: 1 };
 
   it("transfer (unguarded): exact counts", async () => {
     const r = await run("transfer", false);

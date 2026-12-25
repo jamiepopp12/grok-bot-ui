@@ -1219,7 +1219,9 @@ function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
 }
 
 ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
-    const request = typeof payload === "string" ? { url: payload, botName: "" } : (payload as { url?: unknown; botName?: unknown } | null);
+    const request = typeof payload === "string" ? { url: payload, botName: "" } : (payload as { url?: unknown; botName?: unknown; openOnly?: unknown } | null);
+    // fix32 I3: the transfer runner opens the link only and presses Start itself through the persistent UIA host.
+    const openOnly = Boolean(request && typeof request === "object" && (request as { openOnly?: unknown }).openOnly === true);
     const url = String(request?.url ?? "");
     const botName = String(request?.botName ?? "");
     const target = summonTarget(url);
@@ -1233,6 +1235,11 @@ ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
       const opened = await within(shell.openExternal(target.url).then(() => true), 1500);
       raisePopp();
       if (!opened) return { ok: false, started: false, message: "chat-open-timeout" };
+      if (openOnly) {
+        keepOverlayVisible();
+        log(`summon ${botName || "bot"} open-only`);
+        return { ok: true, started: false, message: "" };
+      }
       let invoked: { ok: boolean; method: "invoke" | "click" | "fallback" } = { ok: false, method: "fallback" };
       for (const wait of [200, 350]) {
         await new Promise((resolve) => setTimeout(resolve, wait));

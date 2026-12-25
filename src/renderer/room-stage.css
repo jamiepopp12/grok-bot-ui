@@ -13,6 +13,8 @@
  * .living-reflection here; they fight the injected full-bleed layout.
  */
 
+@import "./logo-stage.css";
+
 /* ---------- Room stage (full-bleed scene behind the actor) ---------- */
 
 .room-stage {

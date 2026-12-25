@@ -226,6 +226,30 @@ export async function toggleGrokMuteViaHost(
     }
   };
 
+  // fix32 I2: ask the host to toggle only if the mute button differs from the wanted state. The host reads the
+  // button's own ToggleState, so the full pre-snapshot (1-2 s) is skipped. Older hosts ignore `target` and just toggle,
+  // so fall back to the snapshot path when the reply does not carry muteBefore.
+  try {
+    const direct = await uiaHost.request({ cmd: "click-mute-toggle", target: wanted });
+    const df = fieldsOf(direct);
+    const before = str(df, "muteBefore");
+    if (direct.ok === true && (before === "on" || before === "off")) {
+      const method = str(df, "method") === "click" ? "click" : "invoke";
+      log(`grok mute wanted=${wanted} direct before=${before} pressed=${df.pressed === false ? "false" : "true"} method=${method}`);
+      return { ok: true, method };
+    }
+    if (direct.ok !== true && (direct.error === "mute-absent" || str(df, "error") === "mute-absent")) {
+      log(`grok mute wanted=${wanted} skipped no-call`);
+      return { ok: false, method: "invoke", reason: "no-call" };
+    }
+    if (direct.ok !== true && (direct.error === "toggle-failed" || direct.error === "toggle-unsupported")) {
+      return useFallback(direct.error);
+    }
+    log(`grok mute wanted=${wanted} direct unavailable; snapshot path`);
+  } catch (error) {
+    log(`grok mute wanted=${wanted} direct failed ${error instanceof Error ? error.message : "error"}; snapshot path`);
+  }
+
   let snapshot: RawHostResponse;
   try {
     snapshot = await uiaHost.request({ cmd: "snapshot" });

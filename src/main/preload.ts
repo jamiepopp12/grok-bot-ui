@@ -84,7 +84,7 @@ contextBridge.exposeInMainWorld("desk", {
   openGrokBot: () => ipcRenderer.invoke("grok:open"),
   openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),
   callWatch: () => ipcRenderer.invoke("grok:callWatch"),
-  summonBot: (url: string, botName?: string) => ipcRenderer.invoke("grok:summon", { url, botName: botName ?? "" }),
+  summonBot: (url: string, botName?: string, openOnly?: boolean) => ipcRenderer.invoke("grok:summon", { url, botName: botName ?? "", openOnly: openOnly === true }),
   hangupCall: () => ipcRenderer.invoke("grok:hangup"),
   muteGrok: (on: boolean) => ipcRenderer.invoke("grok:mute", on),
   deliverMessage: (url: string, text: string) => ipcRenderer.invoke("grok:deliver", { url, text }),

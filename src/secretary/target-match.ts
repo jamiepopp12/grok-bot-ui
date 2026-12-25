@@ -16,10 +16,14 @@
  *   >= MATCH_THRESHOLD and lead the runner-up by >= TIE_MARGIN. Tie = two or more bots >= MATCH_THRESHOLD within
  *   TIE_MARGIN of the best. Anything else (e.g. best 0.85 vs runner-up 0.80) is "none", the safe answer.
  *
- * parseExplicitTransferCommand only fires when the utterance STARTS (after fillers) with an explicit transfer lead.
+ * parseExplicitTransferCommand and the utterance debouncer share findTransferLead + resolveLooseTarget: a lead verb
+ * (after fillers or "Popp Bot,") plus a loose name. Weak leads (call, go to, talk to) need a bot name right away.
  */
 import { BOTS } from "../bots/map";
-import type { DeskBot } from "../bots/map";
+
+/** Minimal roster entry: a DeskBot or the debouncer's RosterEntry both fit. */
+export type MatchBot = { id: string; name: string; wakePhrase?: string; aliases?: readonly string[] };
+type DeskBot = MatchBot;
 
 export const MATCH_THRESHOLD = 0.84; // minimum score to auto-match
 export const TIE_MARGIN = 0.06; // best must beat the runner-up by this much, else tie or none
@@ -45,8 +49,7 @@ export type TransferCommand =
 /**
  * HAND_ALIASES: nicknames and roles the roster does not carry. Key is the normalized alias, value is the bot id.
  * Entries whose bot id is not in the roster are ignored.
- * NOTE "accountant": no roster bot is identifiable as the accountant, so it is deliberately NOT mapped.
- * Add it here once Jamie says which bot it is.
+ * NOTE "accountant" names two bots on purpose (HAND_MULTI below): it ties and the secretary asks which one.
  */
 export const HAND_ALIASES: Record<string, string> = {
   printer: "marge",
@@ -74,6 +77,22 @@ export const HAND_ALIASES: Record<string, string> = {
   selma: "patty",
   lenny: "carl",
   reverend: "lovejoy",
+  bamboo: "bambu",
+  bambo: "bambu",
+  "bam boo": "bambu",
+  "bamboo assistant": "bambu",
+  "bambu assistant": "bambu",
+  "bamboo assistant printer one": "bambu",
+  "bambu assistant printer one": "bambu",
+  lawyer: "lionel",
+  margie: "marge",
+  apoo: "apu",
+};
+
+/** Aliases that name several bots on purpose: they tie, and the secretary asks which one. */
+export const HAND_MULTI: Record<string, readonly string[]> = {
+  accountant: ["lisa", "kirk"],
+  accountants: ["lisa", "kirk"],
 };
 
 const STOP = new Set(["the", "a", "mr", "ms", "miss", "mrs", "dr", "bot", "my"]);
@@ -360,14 +379,14 @@ export function buildAliasTable(roster: readonly DeskBot[] = BOTS): AliasEntry[]
     const parts = bot.name.split(/\s+-\s+/);
     const persona = parts[0] ?? bot.name;
     const role = parts[1];
-    const names = [bot.name, persona, bot.wakePhrase, ...(role ? [role] : [])];
+    const names = [bot.name, persona, bot.wakePhrase ?? "", ...(role ? [role] : [])];
     const tokens = new Set<string>();
     for (const nm of names) {
       add(nm, bot.id);
       add(core(nm), bot.id);
       for (const t of core(nm).split(" ")) if (t) tokens.add(t);
     }
-    for (const a of bot.aliases) add(a, bot.id);
+    for (const a of bot.aliases ?? []) add(a, bot.id);
     for (const t of tokens) {
       add(t, bot.id);
       for (const title of TITLES) add(`${title} ${t}`, bot.id);
@@ -375,6 +394,7 @@ export function buildAliasTable(roster: readonly DeskBot[] = BOTS): AliasEntry[]
   }
   const have = new Set(roster.map((b) => b.id));
   for (const [alias, id] of Object.entries(HAND_ALIASES)) if (have.has(id)) add(alias, id);
+  for (const [alias, ids] of Object.entries(HAND_MULTI)) for (const id of ids) if (have.has(id)) add(alias, id);
   const table = Array.from(map, ([alias, ids]) => ({
     alias,
     ids: Array.from(ids),
@@ -446,40 +466,219 @@ export function matchTransferTarget(phrase: string, roster: readonly DeskBot[] =
   return won(top);
 }
 
-// ---------------------------------------------------------------- explicit command parsing
+// ---------------------------------------------------------------- loose target resolution
 
-const FILLER = /^(?:hey|ok|okay|please|can you|could you|would you|now|alright|so|um)\b\s*/;
-const TRAILING = /(?: (?:please|now|thanks|thank you|for me))+$/;
-const LEAD = new RegExp(
-  "^(?:" +
-    [
-      "transfer(?: me)?(?: back| over)? (?:to|into)",
-      "transfer (?:media|me (?:2|two))", // ASR manglings of "transfer me to"
-      "switch(?: me)?(?: back| over)? to",
-      "put me through to",
-      "patch me through to",
-      "connect me(?: back)? (?:to|with)",
-      "send me(?: back| over)? to",
-      "hand me (?:off|over) to",
-      "go to",
-      "let me (?:talk|speak) to",
-    ].join("|") +
-    ") (.+)$",
+/** Words that carry no name: "the lawyer guy Hutz" -> "lawyer hutz". */
+const DROP = new Set(["the", "my", "uh", "um", "er", "ah", "please", "over", "guy", "a", "an", "to", "now", "thanks"]);
+const LOOSE_TOKENS = 6; // only the first tokens of a tail are searched
+const WEAK_MIN_SCORE = 0.9; // fuzzy floor after a weak lead ("call", "go to", "talk to", ...)
+
+export interface LooseOptions {
+  fuzzy?: boolean; // false: exact alias hits only (partials, bot speech)
+  maxStart?: number; // a hit must begin within this many tokens (default 2)
+  minScore?: number; // fuzzy hits need at least this score (default MATCH_THRESHOLD)
+  skip?: ReadonlySet<string>; // bot ids to ignore
+}
+
+interface Hit {
+  botId: string;
+  botName: string;
+  score: number;
+  alias: string;
+  s: number;
+  l: number;
+}
+
+/**
+ * Find the bot a loose phrase names ("the lawyer guy Hutz", "Bamboo Assistant, the printer one").
+ * Every span of up to MAX_TARGET_WORDS tokens goes through matchTransferTarget. Single-bot hits beat ties;
+ * exact beats fuzzy, then the longer span, then the better score, then the earlier one.
+ */
+export function resolveLooseTarget(
+  phrase: string,
+  roster: readonly DeskBot[] = BOTS,
+  opts: LooseOptions = {},
+): TargetMatch {
+  const { fuzzy = true, maxStart = 2, minScore = MATCH_THRESHOLD, skip } = opts;
+  const toks = norm(phrase)
+    .split(" ")
+    .filter((t) => t && !DROP.has(t))
+    .slice(0, LOOSE_TOKENS);
+  const ok = (score: number, span: string, alias?: string): boolean =>
+    score >= 1 ||
+    (fuzzy &&
+      score >= minScore &&
+      span.length >= 4 &&
+      // Phonetic hits (score 0.9) need real spelling similarity too: "qwerty" ~ "crowd" is phonetic only.
+      (!alias || jaroWinkler(span, alias) >= (span.includes(" ") ? 0.88 : 0.8)));
+  const hits: Hit[] = [];
+  const ties: { candidates: TargetCandidate[]; s: number; l: number }[] = [];
+  for (let s = 0; s < toks.length && s <= maxStart; s++) {
+    for (let l = 1; l <= Math.min(MAX_TARGET_WORDS, toks.length - s); l++) {
+      const span = toks.slice(s, s + l).join(" ");
+      const r = matchTransferTarget(span, roster);
+      if (r.kind === "match") {
+        if (skip?.has(r.botId) || !ok(r.score, span, r.matchedAlias)) continue;
+        hits.push({ botId: r.botId, botName: r.botName, score: r.score, alias: r.matchedAlias, s, l });
+      } else if (r.kind === "tie") {
+        const cs = r.candidates.filter((c) => !skip?.has(c.botId));
+        const c0 = cs[0];
+        if (!c0 || !ok(c0.score, span)) continue;
+        if (cs.length === 1) hits.push({ ...c0, alias: span, s, l });
+        else ties.push({ candidates: cs, s, l });
+      }
+    }
+  }
+  hits.sort(
+    (x, y) => Number(y.score >= 1) - Number(x.score >= 1) || y.l - x.l || y.score - x.score || x.s - y.s,
+  );
+  const h = hits[0];
+  if (h) return { kind: "match", botId: h.botId, botName: h.botName, score: h.score, matchedAlias: h.alias };
+  ties.sort((x, y) => y.l - x.l || x.s - y.s);
+  const t = ties[0];
+  return t ? { kind: "tie", candidates: t.candidates } : { kind: "none" };
+}
+
+// ---------------------------------------------------------------- transfer leads
+
+export interface TransferLead {
+  lead: string;
+  tail: string; // normalized text after the lead
+  weak: boolean; // "call", "go to", "talk to", ...: counts only when a plausible bot name follows right away
+}
+
+const STRONG = [
+  "transfer(?: me)?(?: back| over)? (?:to|into)",
+  "transfer (?:media|me (?:2|two))", // ASR manglings of "transfer me to"
+  "transfer me",
+  "switch(?: me)?(?: back| over)? to",
+  "send me(?: (?:back|over|through))* (?:to|into)",
+  "send me through",
+  "put me through(?: to)?",
+  "patch me through(?: to)?",
+  "hand me (?:(?:off|over) )?to",
+  "get me(?: back)?(?: to)?",
+  "connect me(?: back)? (?:to|with)",
+  "let me (?:talk|speak) (?:to|with)",
+].join("|");
+const WEAK = ["send to", "through to", "(?:talk|speak) (?:to|with)", "call", "go to", "open"].join("|");
+const HEAD = new RegExp(
+  "^(?:(?:hey|hi|ok|okay|yeah|yes|well|so|um|uh|er|please|now|then|and|just|alright|can you|could you|would you|will you" +
+    "|go ahead and|i (?:want|need|would like)(?: you)? to|i wanna|id like(?: you)? to|popp ?bot|pop ?bot|grok bot(?: bot)?)\\b\\s*)+",
 );
+const TRAILING = /(?: (?:please|now|thanks|thank you|for me))+$/;
+const MESSAGE_HEAD = /^(?:message|tell|ask|text|email|dm|notify|ping|remind|say|send a message)\b/;
 const PUT_ON = /^put (.+?) on$/;
+const ANCHORED_STRONG = new RegExp(`^(${STRONG})(?: (.*))?$`);
+const ANCHORED_WEAK = new RegExp(`^(${WEAK})(?: (.*))?$`);
+const ANYWHERE_STRONG = new RegExp(`(?:^| )(${STRONG})(?: (.*))?$`);
+
+/**
+ * The transfer lead in an utterance, after fillers and an address like "Popp Bot,". Message verbs never lead.
+ * anywhere=true also finds a strong lead mid-sentence (the partial-utterance debouncer); weak leads must start the line.
+ */
+export function findTransferLead(raw: string, anywhere = false): TransferLead | null {
+  const t = norm(raw).replace(HEAD, "").replace(TRAILING, "");
+  if (!t || MESSAGE_HEAD.test(t)) return null;
+  // A question ("Do you want me to transfer to Claude?") is never a transfer command.
+  if (/\?\s*$/.test(raw) || QUESTION_HEAD.test(t)) return null;
+  const pick = (m: RegExpExecArray | null, weak: boolean): TransferLead | null =>
+    m ? { lead: m[1] ?? "", tail: (m[2] ?? "").trim(), weak } : null;
+  const put = PUT_ON.exec(t);
+  return (
+    pick(ANCHORED_STRONG.exec(t), false) ??
+    pick(ANCHORED_WEAK.exec(t), true) ??
+    (put ? { lead: "put on", tail: put[1] ?? "", weak: false } : null) ??
+    (anywhere ? pick(ANYWHERE_STRONG.exec(t), false) : null)
+  );
+}
+
+/** Resolve a lead's tail. Weak leads accept only a bot named right away, with a stricter fuzzy floor. */
+export function resolveLeadTarget(
+  lead: TransferLead,
+  roster: readonly DeskBot[] = BOTS,
+  opts: LooseOptions = {},
+): TargetMatch {
+  return resolveLooseTarget(lead.tail, roster, lead.weak ? { ...opts, maxStart: 0, minScore: WEAK_MIN_SCORE } : opts);
+}
+
+const QUESTION_HEAD = /^(?:you|want me|do you|did you|are you|shall i|should i)\b/;
+const LEAD_NOISE = new Set(["it", "me", "into", "onto", "over", "back", "through", "with", "two", "too", "2"]);
+
+/**
+ * STT-mangled "transfer to" ("Transformator Claude", "translate into Homer"): a token that sounds like "transfer"
+ * (Double Metaphone TRNS) counts as a lead ONLY when the words after it resolve to exactly one roster bot.
+ * A bot's own question ("You want me to translate into Claude?") and message lines never count.
+ */
+export function findGarbledLead(raw: string, roster: readonly DeskBot[] = BOTS): TransferLead | null {
+  const n = norm(raw);
+  if (!n || /\?\s*$/.test(raw) || QUESTION_HEAD.test(n) || MESSAGE_HEAD.test(n.replace(HEAD, ""))) return null;
+  const toks = n.split(" ");
+  for (let i = 0; i < toks.length && i <= 6; i++) {
+    const tok = toks[i] ?? "";
+    if (tok.length < 5 || doubleMetaphone(tok)[0] !== "TRNS") continue;
+    const rest = toks.slice(i + 1);
+    while (rest.length && (LEAD_NOISE.has(rest[0] ?? "") || DROP.has(rest[0] ?? ""))) rest.shift();
+    if (!rest.length || rest.length > MAX_TARGET_WORDS + 1) continue;
+    const lead: TransferLead = { lead: tok, tail: rest.join(" "), weak: true };
+    if (resolveLeadTarget(lead, roster).kind === "match") return lead;
+  }
+  return null;
+}
+
+const sameTok = (a: string, b: string): boolean =>
+  a === b || (a.length >= 4 && b.length >= 4 && (jaroWinkler(a, b) >= 0.88 || phoneticMatch(doubleMetaphone(a), doubleMetaphone(b))));
+
+/**
+ * The bot a bare FULL roster label names ("Mr. Smithers, Personal Assistant", "Claude - Programmer"), or null.
+ * Only "Name - Role" labels count (a bare short name is not a full label). Titles are optional, STT misspellings are
+ * allowed token by token, and the label must match exactly one bot.
+ */
+const LABEL_ROLE_WORDS = new Set([
+  "assistant", "personal", "teacher", "programmer", "consultant", "designer", "editor", "technology", "drafter",
+  "ebay", "main", "manager", "scout", "support", "bot", "printer", "lawyer", "accountant", "video", "writer",
+]);
+
+export function fullRosterLabel(text: string, roster: readonly DeskBot[] = BOTS): string | null {
+  // "<Bot>, <Role> filled me in" names the PREVIOUS bot, and a question is never a label request.
+  if (/\bfilled (?:me|you|us) in\b|\?\s*$/.test(text.toLowerCase())) return null;
+  const t = core(text).split(" ").filter(Boolean);
+  if (t.length < 2) return null;
+  const hand = t.length >= 3 ? HAND_ALIASES[t.join(" ")] : undefined;
+  if (hand && roster.some((b) => b.id === hand)) return hand;
+  const hits = new Set<string>();
+  // Sidebar labels "<Name> - <Role>" ("Mr. Smithers - Personal Assistant") whose roster name has no role.
+  for (let k = 1; k < t.length; k++) {
+    const head = t.slice(0, k).join(" ");
+    const tail = t.slice(k);
+    if (!tail.some((w) => LABEL_ROLE_WORDS.has(w))) continue;
+    const r = matchTransferTarget(head, roster);
+    if (r.kind === "match" && r.score >= 1) hits.add(r.botId);
+  }
+  for (const bot of roster) {
+    if (!/\s[-\u2013\u2014]\s/.test(bot.name)) continue;
+    const l = core(bot.name).split(" ").filter(Boolean);
+    if (l.length === t.length && l.every((w, i) => sameTok(w, t[i] ?? ""))) hits.add(bot.id);
+  }
+  return hits.size === 1 ? ([...hits][0] ?? null) : null;
+}
 
 export function parseExplicitTransferCommand(
   transcript: string,
   roster: readonly DeskBot[] = BOTS,
 ): TransferCommand {
-  let t = norm(transcript);
-  while (FILLER.test(t)) t = t.replace(FILLER, "");
-  t = t.replace(TRAILING, "");
-  const target = (LEAD.exec(t) ?? PUT_ON.exec(t))?.[1];
-  if (!target || target.split(" ").length > MAX_TARGET_WORDS) return { kind: "none" };
-  const r = matchTransferTarget(target, roster);
+  const lead = findTransferLead(transcript) ?? findGarbledLead(transcript, roster);
+  if (!lead) {
+    // No lead verb: a bare full roster label ("Mr. Smithers, Personal Assistant") names its bot.
+    const id = fullRosterLabel(transcript, roster);
+    const bot = id ? roster.find((b) => b.id === id) : undefined;
+    return bot ? { kind: "transfer", botId: bot.id, botName: bot.name, score: 1 } : { kind: "none" };
+  }
+  if (!lead.tail) return { kind: "none" };
+  const r = resolveLeadTarget(lead, roster);
   if (r.kind === "match") return { kind: "transfer", botId: r.botId, botName: r.botName, score: r.score };
-  if (r.kind === "tie") {
+  // A weak lead ("call ...") asks only when the tie is an exact alias such as "accountant".
+  if (r.kind === "tie" && (!lead.weak || (r.candidates[0]?.score ?? 0) >= 1)) {
     const list = r.candidates.slice(0, 4).map((c) => c.botName);
     const last = list.pop();
     const question = `Which one did you mean: ${list.length ? `${list.join(", ")} or ` : ""}${last ?? ""}?`;

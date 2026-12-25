@@ -41,6 +41,8 @@ import { isStageBusy } from "../stage-life";
 import "../room-stage.css";
 import "../portrait-swap.css";
 import { usePortraitSwap } from "../portrait-swap";
+import { useLogoPortrait } from "../logo-portraits";
+import { preloadPortrait, resolveCommittedTarget, shouldHoldPortrait } from "../portrait-commit";
 import { MessagePanel } from "./MessagePanel";
 import { appendMessage, createMessage, type MessageEntry, type MessageTone } from "../messages/message-log";
 
@@ -176,20 +178,51 @@ export function SecretaryOverlay({
   });
 
   const deskJob = readJob(desk, desk.state.phase);
-  const targetBotId = demo === "other" ? "homer" : targetView.avatarBotId;
+  // fix32: a committed transfer switches the UI (stage, portrait, name) now; a failed one restores the prior bot.
+  const [commit, setCommit] = useState<{ committed: string | null; restore: string | null }>({ committed: null, restore: null });
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+  const jobTarget = deskJob && deskJob.kind === "transfer" && deskJob.targetBotId ? deskJob.targetBotId : null;
+  const lastShownBeforeJobRef = useRef(targetView.avatarBotId);
+  useEffect(() => {
+    if (jobTarget && commitRef.current.committed !== jobTarget) {
+      setCommit({ committed: jobTarget, restore: null });
+      bridge.deskLog(`portrait commit ${jobTarget} prior=${lastShownBeforeJobRef.current}`);
+    } else if (!deskJob && commitRef.current.committed) {
+      // Job ended. If the call is not live on the committed bot the transfer failed: restore the prior bot.
+      const failed = desk.state.phase !== "calling" && desk.state.botId !== commitRef.current.committed;
+      if (failed) {
+        bridge.deskLog(`portrait restore ${lastShownBeforeJobRef.current} (transfer to ${commitRef.current.committed} failed)`);
+        setCommit({ committed: null, restore: lastShownBeforeJobRef.current });
+      } else {
+        setCommit({ committed: null, restore: null });
+      }
+    } else if (!deskJob && commitRef.current.restore && desk.state.botId === commitRef.current.restore) {
+      setCommit({ committed: null, restore: null });
+    }
+  }, [jobTarget, deskJob === null, desk.state.phase, desk.state.botId]);
+  const baseTargetBotId = demo === "other" ? "homer" : targetView.avatarBotId;
+  const targetBotId = demo === "other" ? "homer" : resolveCommittedTarget({ viewTargetBotId: baseTargetBotId, committedBotId: commit.committed, failedRestoreBotId: commit.restore });
   const targetAvatar = transferredAvatar(targetBotId, PORTRAITS, PORTRAITS[POPP_BOT_ID] ?? monogramUrl(name, accent));
+  useEffect(() => {
+    preloadPortrait(targetAvatar.src);
+  }, [targetAvatar.src]);
   // fix31 B6: stageBotId is the DISPLAYED bot. It only changes after the target portrait is decoded, and it never
   // falls back to Popp Bot while a transfer/wake/hangup job is in flight and another bot is on screen.
   const shownIdRef = useRef(targetBotId);
-  const swap = usePortraitSwap(targetBotId, targetAvatar.src, deskJob !== null && targetBotId === POPP_BOT_ID && shownIdRef.current !== POPP_BOT_ID);
+  const swapHold = shouldHoldPortrait({ jobActive: deskJob !== null, targetBotId, shownBotId: shownIdRef.current, transferCommitted: commit.committed !== null });
+  const swap = usePortraitSwap(targetBotId, targetAvatar.src, swapHold);
   const stageBotId = swap.cur.id;
   shownIdRef.current = stageBotId;
+  if (!deskJob && !commit.committed) lastShownBeforeJobRef.current = stageBotId;
   const viewRef = useRef(targetView);
   const swapPending = stageBotId !== targetBotId;
   const view = swapPending ? { ...viewRef.current, caption: targetView.caption } : targetView; // name + status pill stay with the displayed portrait
   if (!swapPending) viewRef.current = targetView;
   const shownBot = BOTS.find((item) => item.id === stageBotId) ?? bot;
   const showPoppVideo = stageBotId === POPP_BOT_ID;
+  // fix32 E2: logo-style portraits float free, centered, with no frame.
+  const logoPortrait = useLogoPortrait(stageBotId, swap.cur.src);
   const stageKind = showPoppVideo ? "video" : "gif";
   const sleepBase = ((isMuted || asleep) && !reaction) || demo === "sleep";
   // fix30: rotation needs sleep-roll in the manifest (with a src), a Popp Bot stage, and no reduced-motion preference.
@@ -1107,7 +1140,7 @@ export function SecretaryOverlay({
               </div>
             </LivingActor>
           ) : (
-            <div className="popbot-gif-stage" data-frame="none" data-testid="avatar-other" data-bot={stageBotId} data-pop={popping ? "1" : "0"}>
+            <div className="popbot-gif-stage" {...logoPortrait.stageProps} data-frame="none" data-testid="avatar-other" data-bot={stageBotId} data-pop={popping ? "1" : "0"}>
               <div className="holo-screen" data-testid="holo-screen">
                 <div className="holo-screen-frame">
                   <div className="portrait-swap" data-testid="portrait-swap" data-shown={stageBotId}>

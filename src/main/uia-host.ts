@@ -21,6 +21,8 @@ export interface ExplicitHostCommand {
   level?: number;
   grokPid?: number;
   excludePid?: number;
+  /** fix32 I2: wanted mute state for click-mute-toggle; the host toggles only if the button differs. */
+  target?: string;
 }
 
 /** Legacy commands keep the exact old shape. */
@@ -142,6 +144,7 @@ export class UiaHost {
         level: command.level,
         grokPid: command.grokPid,
         excludePid: command.excludePid,
+        target: command.target,
       });
     }
     return encodeCommand({ ...(command as Omit<HostCommand, "id">), id });

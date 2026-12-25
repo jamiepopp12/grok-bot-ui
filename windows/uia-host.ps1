@@ -1658,7 +1658,7 @@ function Invoke-ExplicitClick($id, $names, [string]$absentError, [bool]$requireM
 }
 
 # Mute is a toggle: TogglePattern.Toggle() only. Never Invoke, never a coordinate click.
-function Invoke-MuteToggle($id) {
+function Invoke-MuteToggle($id, $target = "") {
   $element = Find-ButtonByName $script:MuteButtons
   if (-not $element) { return @{ id = $id; ok = $false; error = "mute-absent"; name = "" } }
   $name = Get-ButtonName $element
@@ -1668,6 +1668,13 @@ function Invoke-MuteToggle($id) {
   if (-not $ok -or -not $pattern) { return @{ id = $id; ok = $false; error = "toggle-unsupported"; name = $name; mute = "unknown" } }
   $before = "unknown"
   try { $before = Convert-ToggleState $pattern.Current.ToggleState } catch { $before = "unknown" }
+  # fix32 I2: with an explicit target, read the button's own state and toggle only when it differs (no pre-snapshot).
+  if (($target -eq "on" -or $target -eq "off") -and $before -eq $target) {
+    return @{ id = $id; ok = $true; name = $name; method = "uia-toggle"; mute = $before; muteBefore = $before; pressed = $false }
+  }
+  if (($target -eq "on" -or $target -eq "off") -and $before -eq "unknown") {
+    return @{ id = $id; ok = $false; error = "mute-unknown"; name = $name; mute = "unknown" }
+  }
   try { $pattern.Toggle() } catch { return @{ id = $id; ok = $false; error = "toggle-failed"; name = $name; mute = $before } }
   Start-Sleep -Milliseconds 75
   $after = "unknown"
@@ -1776,7 +1783,7 @@ function Invoke-Explicit($id, [string]$cmd, $command) {
     [void](Wait-GrokWebTree)
     return Invoke-ExplicitClick $id $script:StartButtons "start-absent"
   }
-  if ($cmd -eq "click-mute-toggle") { return Invoke-MuteToggle $id }
+  if ($cmd -eq "click-mute-toggle") { return Invoke-MuteToggle $id ([string]$command.target) }
   if ($cmd -eq "open-deep-link") { return Invoke-OpenDeepLink $id $command }
   if ($cmd -eq "click-sidebar-bot") {
     [void](Wait-GrokWebTree)

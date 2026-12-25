@@ -94,7 +94,6 @@ const TRANSFER_SEQUENCE: PortCall[] = [
   "openDeepLink",
   "clickSidebarBot",
   "snapshot",
-  "snapshot",
   "clickStart",
   "snapshot",
 ];
@@ -103,7 +102,6 @@ const WAKE_SEQUENCE: PortCall[] = [
   "snapshot",
   "openDeepLink",
   "clickSidebarBot",
-  "snapshot",
   "snapshot",
   "clickStart",
   "snapshot",
@@ -119,7 +117,7 @@ describe("fix29: happy-path UIA port call sequence (no extra snapshots or sleeps
     expect(outcome).toMatchObject({ ok: true, botId: "homer" });
     expect((outcome as { noop?: boolean }).noop).toBeUndefined();
     expect(calls).toEqual(TRANSFER_SEQUENCE);
-    expect(count("snapshot")).toBe(4);
+    expect(count("snapshot")).toBe(3);
     expect(count("sleep")).toBe(0);
     expect(calls).not.toContain("sleep");
   });
@@ -133,7 +131,7 @@ describe("fix29: happy-path UIA port call sequence (no extra snapshots or sleeps
     expect(outcome).toMatchObject({ ok: true, botId: "homer" });
     expect((outcome as { noop?: boolean }).noop).toBeUndefined();
     expect(calls).toEqual(TRANSFER_SEQUENCE);
-    expect(count("snapshot")).toBe(4);
+    expect(count("snapshot")).toBe(3);
     expect(count("sleep")).toBe(0);
     expect(calls).not.toContain("sleep");
   });
@@ -146,7 +144,7 @@ describe("fix29: happy-path UIA port call sequence (no extra snapshots or sleeps
 
     expect(outcome).toMatchObject({ ok: true, botId: "homer" });
     expect(calls).toEqual(WAKE_SEQUENCE);
-    expect(count("snapshot")).toBe(4);
+    expect(count("snapshot")).toBe(3);
     expect(count("sleep")).toBe(0);
     expect(calls).not.toContain("sleep");
   });

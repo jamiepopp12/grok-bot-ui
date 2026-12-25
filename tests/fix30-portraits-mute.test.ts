@@ -132,7 +132,6 @@ describe("fix30 verbal mute", () => {
     "dont unmute",
     "please don't mute",
     "muted audio",
-    "unmuted",
     "mute the music",
     "i will unmute later",
     "popp bot",

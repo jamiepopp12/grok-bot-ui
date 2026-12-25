@@ -8,7 +8,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 47331",
-    "build": "vite build && node scripts/build-electron.mjs",
+    "check:portraits": "node scripts/check-portraits.mjs",
+    "build": "npm run check:portraits && vite build && node scripts/build-electron.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
     "desktop": "electron .",

@@ -53,6 +53,8 @@ export interface ObserveResult {
   muteChanged: boolean;
   /** The snapshot was too old (call or mute fence) or contradicted an in-flight action, so its mute was ignored. */
   stale: boolean;
+  /** A fresh read, after the settle window, contradicts an action that reported ok but was never read back. */
+  contradicted?: boolean;
 }
 export interface MuteView {
   mode: "call" | "idle";
@@ -70,12 +72,17 @@ export interface MuteInterlock {
   press(kind: MutePress, source: PressSource): PressResult;
   /** Call right before running the Grok Bot toggle. Bumps and returns the epoch. Pass it to actionFinished. */
   actionStarted(): number;
+  /** Call as soon as the toggle invoke returns ok. Reads that START after this verify the toggle, even once the action has finished. */
+  actionInvoked(epoch: number): void;
   /** Returns false (ignored) when the epoch does not match the action in flight, e.g. the call ended meanwhile. */
   actionFinished(epoch: number, result: ActionResult): boolean;
   snapshotStarted(): SnapshotToken;
   observe(token: SnapshotToken, snap: MuteSnapshot): ObserveResult;
   view(): MuteView;
 }
+
+/** After an ok invoke with no read-back, a contradicting read inside this window is a lagging button, not a failure (Grok Bot's mute lag was seen up to 13.8 s). */
+export const UNVERIFIED_SETTLE_MS = 16000;
 
 export function createMuteInterlock(now: () => number = Date.now): MuteInterlock {
   let epoch = 0;
@@ -88,12 +95,18 @@ export function createMuteInterlock(now: () => number = Date.now): MuteInterlock
   let localMuted = false;
   let grok: GrokMuteState = "unknown";
   let flight: { target: MuteTarget; epoch: number | null } | null = null;
+  /** Set when the toggle invoke returned ok. Reads started at or after it are fresh once the action finishes. */
+  let invokeFence: number | null = null;
+  /** An ok invoke that was never read back. Its target is assumed until a fresh read confirms or (after the settle window) contradicts it. */
+  let unverified: { target: MuteTarget; at: number } | null = null;
 
   const resetCall = (live: boolean): void => {
     callLive = live;
     callFence = muteFence = ++epoch;
     grok = "unknown";
     flight = null;
+    invokeFence = null;
+    unverified = null;
   };
   const muted = (): boolean => (callLive ? (flight ? flight.target === "on" : grok === "on") : localMuted);
 
@@ -125,6 +138,7 @@ export function createMuteInterlock(now: () => number = Date.now): MuteInterlock
         return { action: "set-local", target };
       }
       flight = { target, epoch: null };
+      unverified = null;
       return { action: "set-grok", target };
     },
 
@@ -132,19 +146,31 @@ export function createMuteInterlock(now: () => number = Date.now): MuteInterlock
       if (flight && flight.epoch !== null) return flight.epoch;
       const e = ++epoch;
       muteFence = e;
+      invokeFence = null;
       if (flight) flight.epoch = e;
       return e;
+    },
+
+    actionInvoked(e) {
+      if (flight && flight.epoch === e && invokeFence === null) invokeFence = ++epoch;
     },
 
     actionFinished(e, result) {
       if (!flight || flight.epoch !== e) return false;
       const target = flight.target;
       flight = null;
-      muteFence = ++epoch;
+      // Reads that started after the invoke returned stay fresh. Without an invoke, nothing started earlier counts.
+      const invoked = invokeFence !== null;
+      muteFence = invokeFence ?? ++epoch;
+      invokeFence = null;
+      unverified = null;
       // Verified read-back wins. ok with an unreadable state assumes the target; the next fresh poll corrects it.
       // A failed action with an unreadable state keeps the last known state.
       if (result.mute !== "unknown") grok = result.mute;
-      else if (result.ok) grok = target;
+      else if (result.ok) {
+        grok = target;
+        if (invoked) unverified = { target, at: now() };
+      }
       return true;
     },
 
@@ -178,6 +204,17 @@ export function createMuteInterlock(now: () => number = Date.now): MuteInterlock
       } else if (token.epoch < muteFence) {
         res.stale = true;
         return res;
+      } else if (unverified) {
+        if (snap.mute === unverified.target) {
+          unverified = null;
+        } else if (now() - unverified.at < UNVERIFIED_SETTLE_MS) {
+          // Grok Bot's button can lag a good invoke. Keep the assumed state while it settles.
+          res.stale = true;
+          return res;
+        } else {
+          unverified = null;
+          res.contradicted = true;
+        }
       }
       res.muteChanged = grok !== snap.mute;
       grok = snap.mute;
@@ -199,4 +236,12 @@ export function createMuteInterlock(now: () => number = Date.now): MuteInterlock
       return { mode: callLive ? "call" : "idle", muted: m, pending, badge };
     },
   };
+}
+
+/**
+ * True when local speech (wake words, transfers, mic level) must be gated. Follows the effective (optimistic) state
+ * at once; a pending unmute releases the gate even while the verified status still says muted.
+ */
+export function muteGateActive(view: MuteView, status: string): boolean {
+  return view.muted || (status === "muted" && !view.pending);
 }

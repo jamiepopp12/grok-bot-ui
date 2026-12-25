@@ -74,6 +74,8 @@ export interface TransferJobView {
 export interface StartCallMeta {
   kind?: "wake" | "transfer";
   startedAt?: number;
+  /** Wake only: the caller's last poll (<=1 s old) showed no Hang up, so the first UI read is skipped. */
+  idleHint?: boolean;
 }
 
 export interface TransferRunnerOptions {
@@ -84,10 +86,26 @@ export interface TransferRunnerOptions {
   verifyTimeoutMs?: number;
 }
 
+export interface MuteOutcome {
+  ok: boolean;
+  toggled: boolean;
+  mute: GrokMuteState;
+  reason?: string;
+  /** True when a read-back confirmed the wanted state. Fast path: ok with verified false means the invoke worked but no read confirmed it yet. */
+  verified?: boolean;
+}
+
+export interface SetMuteOptions {
+  /** Skip the pre-read snapshot and send the toggle first (the host re-reads before an explicit-target toggle). */
+  fast?: boolean;
+  /** Called right after the toggle invoke returns ok, before verification reads begin. */
+  onInvoked?: () => void;
+}
+
 export interface TransferRunner {
   startCall(target: TransferTarget, currentBotId: string | null, meta?: StartCallMeta): Promise<TransferOutcome>;
   hangup(): Promise<{ ok: boolean; reason?: string }>;
-  setMute(wanted: "on" | "off"): Promise<{ ok: boolean; toggled: boolean; mute: GrokMuteState; reason?: string }>;
+  setMute(wanted: "on" | "off", opts?: SetMuteOptions): Promise<MuteOutcome>;
   getJob(): TransferJobView | null;
   cancel(): void;
 }
@@ -222,11 +240,14 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     const deadline = port.now() + timeoutMs;
     for (;;) {
       guard(token);
+      const readAt = port.now();
       const snap = await readSnapshot();
       guard(token);
       if (ready(snap)) return snap;
       if (port.now() >= deadline) return null;
-      await port.sleep(pollMs);
+      // A slow read already used the interval: sleep only what is left of it.
+      const rest = pollMs - (port.now() - readAt);
+      if (rest > 0) await port.sleep(rest);
     }
   }
 
@@ -295,14 +316,21 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     currentBotId: string | null,
     kind: "wake" | "transfer",
     startedAt: number,
+    idleHint: boolean,
   ): Promise<TransferOutcome> {
     guard(token);
     job.stage = "ending-old-call";
+    const t0 = port.now();
+    const marks: string[] = [];
+    const mark = (name: string): void => {
+      marks.push(`${name}=${Math.round(port.now() - t0)}`);
+    };
 
     // Step 1: end the old call. On failure click nothing else.
     // The old call must be verified gone (!snap.hangup) before anything else is opened or started.
     let endedOld = false;
     let hangupAbsentSeen = false;
+    // A live call is already known (currentBotId set) or a call was just ended: click Hang up with no snapshot first.
     if (currentBotId !== null && currentBotId !== target.botId && !hangupAlreadyClicked) {
       // We know a different bot is live: click Hang up immediately, no pre-hangup snapshot.
       // Only when the port reports hang-up-absent do we fall back to reading the UI.
@@ -325,7 +353,11 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       }
     }
 
-    if (!endedOld) {
+    // Wake from idle with a fresh idle hint (last poll <=1 s old showed no Hang up): skip the first UI read.
+    // If the hint was stale and a call is live, opening the target raises the End and chat modal, which step 3 resolves.
+    const skipPre = !endedOld && currentBotId === null && idleHint;
+    if (skipPre) log("transfer skip pre-snapshot (idle hint)");
+    if (!endedOld && !skipPre) {
       const first = await readSnapshot();
       guard(token);
       if (first.hangup) hangupAlreadyClicked = false;
@@ -354,6 +386,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     }
     // Hang up is not mounted now (either it never was, or we just watched it go).
     hangupAbsentSeen = true;
+    mark("ended");
 
     // Step 2: open the target. Deep link whenever there is one. Any summon "started" claim is ignored.
     // When the deep link cannot open (for example grokbot:// is not registered), fall back to the
@@ -368,6 +401,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       guard(token);
     }
     if (!opened.ok) throw new Fail("open-failed", opened.reason);
+    mark("opened");
 
     // Step 3: End and chat modal, if one shows up.
     // If the first click is silently ignored and the modal is still open, click again ~500 ms later
@@ -378,8 +412,10 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     let modalSeen = false;
     let clicks = 0;
     let lastClickAt = 0;
+    let resolvedSnap: GrokUiState | null = null;
     for (;;) {
       guard(token);
+      const passAt = port.now();
       const snap = await readSnapshot();
       guard(token);
       // A click already spent real time (and the UI needs a fresh read to show its effect),
@@ -411,6 +447,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         const resolved = modalSeen ? !snap.hangup || snap.start : snap.start || snap.hangup;
         if (resolved) {
           if (!snap.hangup) hangupAbsentSeen = true;
+          resolvedSnap = snap;
           break;
         }
       }
@@ -418,19 +455,26 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         if (modalSeen) throw new Fail("modal-stuck", "modal did not resolve");
         break; // No modal ever appeared. Step 4 has its own timeout.
       }
-      if (!clickedThisPass) await port.sleep(pollMs);
+      if (!clickedThisPass) {
+        const rest = pollMs - (port.now() - passAt);
+        if (rest > 0) await port.sleep(rest);
+      }
     }
+    mark("modal");
 
     // Step 4: Start voice chat (or already live after End and chat).
     job.stage = "starting";
     let startWaitLogged = false;
-    const ready = await poll(token, startTimeoutMs, (snap) => {
+    const startReady = (snap: GrokUiState): boolean => {
       if (!snap.start && !snap.hangup && !startWaitLogged) {
         startWaitLogged = true;
         log("start absent, waiting for Hang up");
       }
       return snap.start || (snap.hangup && hangupAbsentSeen);
-    });
+    };
+    // The modal loop just read a snapshot that already shows Start or a live call: do not read the UI again.
+    const ready: GrokUiState | null =
+      resolvedSnap && startReady(resolvedSnap) ? resolvedSnap : await poll(token, startTimeoutMs, startReady);
     if (!ready) throw new Fail("start-not-available", "no start button and no live call");
     if (!ready.hangup) {
       const hit = await port.clickStartVoiceChat();
@@ -439,6 +483,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     } else {
       hangupAlreadyClicked = false;
     }
+    mark("started");
     const startSeq = ready.seq;
 
     // Step 5: verify a real Hang up. Never assume live.
@@ -457,11 +502,16 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       }
       return ok;
     };
-    let live = await poll(
-      token,
-      Math.min(startRetryAfterMs, verifyTimeoutMs),
-      verifyReady,
-    );
+    // fix32: the Start step already holds a snapshot that shows the new call live (Hang up present, and the old
+    // call was seen gone). That read is the verification; do not read the UI again (~1.7-2.0 s).
+    let live: GrokUiState | null = ready.hangup && verifyReady(ready) ? ready : null;
+    if (live) log("verify reused the live snapshot");
+    else
+      live = await poll(
+        token,
+        Math.min(startRetryAfterMs, verifyTimeoutMs),
+        verifyReady,
+      );
     if (!live && !ready.hangup) {
       // We clicked Start but it did not take. Click it one more time, then keep verifying.
       const stuck = await readSnapshot();
@@ -480,10 +530,12 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     }
     if (!live) throw new Fail("no-hangup", "Hang up never appeared");
     hangupAlreadyClicked = false;
+    mark("live");
 
     // Latency: from wake/transfer start until Hang up was observed visible on the target call.
     const latencyMs = Math.max(0, Math.round(port.now() - startedAt));
     log(`latency ${kind}->hangup ms=${latencyMs}`);
+    log(`transfer timing ${marks.join(" ")}`);
 
     // Best effort. Never fails the transfer.
     void Promise.resolve()
@@ -511,7 +563,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     current = job;
     return enqueue(async (): Promise<TransferOutcome> => {
       try {
-        return await runTransfer(token, job, target, currentBotId, kind, startedAt);
+        return await runTransfer(token, job, target, currentBotId, kind, startedAt, meta?.idleHint === true);
       } catch (err) {
         const base = { ok: false as const, botId: target.botId, stage: job.stage };
         if (err instanceof Stop) {
@@ -556,10 +608,30 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     });
   }
 
-  function setMute(
-    wanted: "on" | "off",
-  ): Promise<{ ok: boolean; toggled: boolean; mute: GrokMuteState; reason?: string }> {
+  /**
+   * Fast mute for the press path: no pre-read, so the toggle is the first thing sent to the host
+   * (it re-reads Mute itself before an explicit-target toggle). Still one writer: it runs on the same queue.
+   * An ok invoke returns at once with verified false. Confirmation is the normal poll's job: the mute interlock
+   * adopts the fresh read, so a lagging Grok Bot button can never turn an ok invoke into an error.
+   */
+  async function fastMute(opts: SetMuteOptions): Promise<MuteOutcome> {
+    const hit = await port.clickMuteToggle();
+    if (!hit.ok) {
+      const probe = await readSnapshot().catch(() => null);
+      const noCall = probe !== null && probe.treeReady && !probe.hangup;
+      return { ok: false, toggled: false, mute: "unknown", reason: noCall ? "no-call" : (hit.reason ?? "mute-click-failed") };
+    }
+    try {
+      opts.onInvoked?.();
+    } catch {
+      // Never changes the outcome.
+    }
+    return { ok: true, toggled: true, mute: "unknown", verified: false, reason: "mute-unverified" };
+  }
+
+  function setMute(wanted: "on" | "off", opts: SetMuteOptions = {}): Promise<MuteOutcome> {
     return enqueue(async () => {
+      if (opts.fast) return fastMute(opts);
       const snap = await readSnapshot();
       if (!snap.hangup) return { ok: false, toggled: false, mute: "unknown" as const, reason: "no-call" };
       const plan = muteTogglePlan(readMute(snap), wanted);
