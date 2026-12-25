@@ -11,6 +11,7 @@ import { popbotLibrary } from "../emotes/library";
 import { FUN_EMOTE_MS, pickFunEmote, resolveClip, resolveClipById } from "../emotes/manifest";
 import { transferredAvatar } from "../../secretary/avatar";
 import { bodyEmote, faceForCall, gateReaction, landingClip, stepMicHype, type MicHypeState } from "../../secretary/call-emote";
+import { emoteLogLine, reactionPlayerGone, reactionWatchdogMs, resolveDisplayFace } from "../../secretary/reaction-guard";
 import { localIntent } from "../../secretary/intent";
 import type { GrokCallStatus } from "../../secretary/call-signals";
 import { deriveDeskView, type TransferJobView } from "../../secretary/presence";
@@ -134,20 +135,15 @@ export function SecretaryOverlay({
   const hypeRef = useRef<MicHypeState>({ since: null, previous: 0 });
   const heardReaction = useRef("");
   const reactionFace = reaction?.clips[reaction.index] ?? null;
-  const face = reactionFace
-    ? reactionFace
-    : wakeMode === "clip"
-    ? "wave"
-    : picked && !asleep
-      ? picked
-      : faceForCall({
-          phase: desk.state.phase,
-          connecting: desk.state.pose === "connecting",
-          grokTalking: desk.callTalking,
-          micTalking: desk.micLive,
-          line: "",
-          dozing: asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking"),
-        });
+  const callFace = faceForCall({
+    phase: desk.state.phase,
+    connecting: desk.state.pose === "connecting",
+    grokTalking: desk.callTalking,
+    micTalking: desk.micLive,
+    line: "",
+    dozing: asleep || (desk.resting && desk.state.phase !== "calling" && desk.state.phase !== "waking"),
+  });
+  const face = resolveDisplayFace({ reactionFace, wakeWave: wakeMode === "clip", picked, asleep, callFace });
   const bodyKey = bodyEmote(face, desk.status);
   const popbotClipRaw = picked && !asleep && !wakeClip && !reaction
     ? resolveClipById(library.manifest, picked, library.urls)
@@ -432,6 +428,28 @@ export function SecretaryOverlay({
     }, timeoutMs);
     return () => window.clearTimeout(timer);
   }, [reaction, isMuted]);
+  // fix31b: a reaction must never outlive its player. A reaction only ends through EmotePlayer onEnded, so when the Popp
+  // video is gone (another bot's portrait is on stage and Popp is not the bot about to be shown) it can never end, and it
+  // pins face/emote on its clip forever, hiding listening/talking/thinking. A pending swap back to Popp keeps it.
+  useEffect(() => {
+    if (!reaction) return;
+    if (!reactionPlayerGone({ playerShown: showPoppVideo, playerTarget: targetBotId === POPP_BOT_ID })) return;
+    bridge.deskLog(`reaction dropped ${reaction.clips[reaction.index] ?? "?"} (player gone, stage=${stageBotId})`);
+    setReaction(null);
+  }, [reaction, showPoppVideo, targetBotId]);
+  // fix31b: watchdog for every reaction (the muted-only one above stays). Covers the clips still to play plus slack.
+  useEffect(() => {
+    if (!reaction) return;
+    const durations: Record<string, number> = {};
+    for (const item of library.manifest.clips) {
+      if (typeof item.durationMs === "number") durations[item.id] = item.durationMs;
+    }
+    const timer = window.setTimeout(() => {
+      bridge.deskLog(`reaction watchdog ended ${reaction.clips[reaction.index] ?? "?"}`);
+      setReaction((current) => (current === reaction ? null : current));
+    }, reactionWatchdogMs(reaction, durations));
+    return () => window.clearTimeout(timer);
+  }, [reaction]);
   const statusMark = useRef("");
   const statusWas = useRef<GrokCallStatus>(callStatus);
   const stageMark = useRef("");
@@ -657,9 +675,10 @@ export function SecretaryOverlay({
   }, [library.manifest.clips, picked]);
 
   useEffect(() => {
-    if (faceMark.current === face) return;
+    const line = emoteLogLine(faceMark.current, face);
+    if (!line) return;
     faceMark.current = face;
-    bridge.deskLog(`emote ${face}`);
+    bridge.deskLog(line);
   }, [bridge, face]);
 
   useEffect(() => {
