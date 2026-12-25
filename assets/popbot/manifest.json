@@ -72,6 +72,15 @@
     "category": "core"
   },
   {
+    "name": "sleep-roll",
+    "file_webm": "emotes/sleep-roll.webm",
+    "file_mp4": "emotes/sleep-roll.mp4",
+    "loop": false,
+    "durationMs": 6042,
+    "state": "sleep",
+    "category": "core"
+  },
+  {
     "name": "dance-groove",
     "file_webm": "emotes/dance-groove.webm",
     "file_mp4": "emotes/dance-groove.mp4",

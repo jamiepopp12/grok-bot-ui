@@ -1,10 +1,11 @@
 import { SOFT_SHADOW_BG, catZIndex, catBaselineY, catBatBack, BALL_PLAY_CLIPS } from "../../secretary/stage-visuals";
 import { ballPlayPose, ballLandingSpot, isBallPlayClip } from "../../secretary/ball-play";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { CAT_YAWN_MS, catIdleVariant, catYawnTimerMs, newCatYawnState, stepCatYawnDwell, type CatYawnState } from "../../secretary/cat-idle";
 
 export interface BallState { x: number; y: number; vx: number; vy: number; spin: number; }
 export type CatMode = "sit" | "groom" | "wander" | "follow" | "trot" | "chase" | "pounce";
-export type CatClipId = "walk" | "trot" | "sit" | "groom" | "pounce" | "chase" | "sleep";
+export type CatClipId = "walk" | "trot" | "sit" | "groom" | "pounce" | "chase" | "sleep" | "cat-yawn";
 export interface CatState {
   x: number; y: number; facing: 1 | -1; mode: CatMode;
   targetX: number; targetY: number; modeUntil: number;
@@ -779,7 +780,26 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
     ? demoPose(demoScene as DemoScene, actorX, actorY, demoBallElapsedSec ?? 2.6)
     : sim;
   const { cat, ball, spin, lift, seek } = view;
-  const clipId = catClipForMode(cat.mode, sleeping, inCall);
+  const baseClipId = catClipForMode(cat.mode, sleeping, inCall);
+  // fix30: occasional cat-yawn while sitting (decision logic in src/secretary/cat-idle.ts).
+  const yawnUsable = Boolean(catClipUrl("cat-yawn")) && !reducedMotion && !propsPaused && !isDemo;
+  const [yawning, setYawning] = useState(false);
+  const yawnStateRef = useRef<CatYawnState | null>(null);
+  useEffect(() => {
+    if (!yawnUsable || baseClipId !== "sit") return;
+    if (!yawnStateRef.current) yawnStateRef.current = newCatYawnState();
+    const stepped = stepCatYawnDwell(yawnStateRef.current);
+    yawnStateRef.current = stepped.state;
+    let timer = 0;
+    const schedule = () => { timer = window.setTimeout(startYawn, catYawnTimerMs()); };
+    const startYawn = () => {
+      setYawning(true);
+      timer = window.setTimeout(() => { setYawning(false); schedule(); }, CAT_YAWN_MS);
+    };
+    if (stepped.yawn) startYawn(); else schedule();
+    return () => { window.clearTimeout(timer); setYawning(false); };
+  }, [baseClipId, yawnUsable]);
+  const clipId: CatClipId = catIdleVariant(baseClipId, { yawning, yawnAvailable: yawnUsable, reducedMotion, inCall });
   const url = catClipUrl(clipId);
 
   /* ---- cat video: two persistent slots (never re-keyed / unmounted by clip changes) ---- */

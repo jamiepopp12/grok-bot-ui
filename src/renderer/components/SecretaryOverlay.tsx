@@ -17,6 +17,7 @@ import { deriveDeskView, type TransferJobView } from "../../secretary/presence";
 import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../../secretary/notices";
 import { dozeDue, sustainedAboveGate } from "../../secretary/doze";
 import { nextTransition, playableSequence, sequenceDurationMs, type TransitionEvent } from "../../secretary/stage-visuals";
+import { SLEEP_LOOP_MS, SLEEP_ROLL_ID, SLEEP_ROLL_MS, newSleepRotation, sleepRotationEnabled, stepSleepRotation, type SleepRotationState } from "../../secretary/sleep-rotation";
 import { monogramUrl } from "../monogram";
 import { PORTRAITS } from "../portraits";
 import { useSecretary } from "../useSecretary";
@@ -87,6 +88,10 @@ export function SecretaryOverlay({
   const [version, setVersion] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
   const [asleep, setAsleep] = useState(false);
+  // fix30: sleep idle rotation (sleep-roll after every 2-4 sleep loops). Logic lives in src/secretary/sleep-rotation.ts.
+  const [sleepRot, setSleepRot] = useState<SleepRotationState>(() => newSleepRotation());
+  const rollPendingRef = useRef<{ event: TransitionEvent; asleepBefore: boolean; mutedNow: boolean } | null>(null);
+  const rollPlayingRef = useRef(false);
   // fix30: "seq" = the get-up sequence is the visible clip, "clip" = legacy 1800 ms wave fallback. wakeClip keeps its boolean meaning for the waking flags.
   const [wakeMode, setWakeMode] = useState<"seq" | "clip" | null>(null);
   const wakeClip = wakeMode !== null;
@@ -166,9 +171,18 @@ export function SecretaryOverlay({
   const stageBotId = demo === "other" ? "homer" : view.avatarBotId;
   const showPoppVideo = stageBotId === POPP_BOT_ID;
   const stageKind = showPoppVideo ? "video" : "gif";
-  const baseClip = ((isMuted || asleep) && !reaction) || demo === "sleep" ? sleepClip : popbotClip;
+  const sleepBase = ((isMuted || asleep) && !reaction) || demo === "sleep";
+  // fix30: rotation needs sleep-roll in the manifest (with a src), a Popp Bot stage, and no reduced-motion preference.
+  const sleepRollRaw = resolveClipById(library.manifest, SLEEP_ROLL_ID, library.urls);
+  const rollUsable = library.manifest.clips.some((clip) => clip.id === SLEEP_ROLL_ID) && Boolean(sleepRollRaw?.src);
+  const reducedMotionNow = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const rotationOn = sleepRotationEnabled({ sleeping: sleepBase && showPoppVideo, rollAvailable: rollUsable, reducedMotion: reducedMotionNow });
+  // A pending wake/unmute keeps sleep-roll on screen until it ends (rollPendingRef is set before the state change that drops sleepBase).
+  const rollShown = rollUsable && !reducedMotionNow && !reaction && sleepRot.variant === "sleep-roll" && (rotationOn || rollPendingRef.current !== null);
+  rollPlayingRef.current = rollShown;
+  const baseClip = rollShown ? { ...sleepRollRaw, loop: false } : sleepBase ? sleepClip : popbotClip;
   const bodyShown = !(picked && !asleep && !wakeClip && !reaction);
-  const isSleep = (isMuted && !reaction) || demo === "sleep" || (bodyShown && bodyKey === "sleep") || (baseClip as { id?: string }).id === "sleep";
+  const isSleep = (isMuted && !reaction) || demo === "sleep" || (bodyShown && bodyKey === "sleep") || (baseClip as { id?: string }).id === "sleep" || rollShown;
   const stageClip: string = isSleep ? "sleep" : bodyShown ? String(bodyKey) : String(picked);
   // Travel clip replaces the idle body clip only (never a reaction, picked emote, sleep, or wake) and only if it resolves.
   const travelResolved = travelClip ? { ...resolveClipById(library.manifest, travelClip, library.urls), loop: false } : null;
@@ -271,6 +285,11 @@ export function SecretaryOverlay({
     const ids = new Set(library.manifest.clips.map((clip) => clip.id));
     const clips = playableSequence(nextTransition({ event, asleep: asleepBefore, muted: mutedNow }), ids);
     if (!clips.length) return false;
+    // fix30: sleep-roll is on screen: let it finish (its last frame is the sleep pose), then finishRoll starts the sequence.
+    if (rollPlayingRef.current) {
+      rollPendingRef.current = { event, asleepBefore, mutedNow };
+      return true;
+    }
     setReaction({ clips, index: 0, fly: false });
     logEmotePlay(clips.join(">"), "event");
     return true;
@@ -286,6 +305,30 @@ export function SecretaryOverlay({
   };
   const dozeWakeRef = useRef(dozeWake);
   dozeWakeRef.current = dozeWake;
+  // fix30: sleep idle rotation. One tick per sleep loop (6042 ms from when the sleep clip starts showing) lands on the loop seam;
+  // sleep-roll starts and ends on the sleep pose, so the swap is invisible. Ticks stop while sleep-roll plays.
+  const finishRoll = () => {
+    const pending = rollPendingRef.current;
+    rollPendingRef.current = null;
+    setSleepRot((current) => stepSleepRotation(current, "roll-ended"));
+    if (pending) startTransitionRef.current(pending.event, pending.asleepBefore, pending.mutedNow);
+  };
+  const finishRollRef = useRef(finishRoll);
+  finishRollRef.current = finishRoll;
+  useEffect(() => {
+    if (!rotationOn && !rollShown) {
+      rollPendingRef.current = null;
+      setSleepRot((current) => (current.variant === "sleep" && current.loops === 0 ? current : newSleepRotation()));
+      return;
+    }
+    if (sleepRot.variant === "sleep-roll") {
+      // Safety net if onEnded never fires (error / stall).
+      const timer = window.setTimeout(() => finishRollRef.current(), SLEEP_ROLL_MS + 1500);
+      return () => window.clearTimeout(timer);
+    }
+    const timer = window.setInterval(() => setSleepRot((current) => stepSleepRotation(current, "loop")), SLEEP_LOOP_MS);
+    return () => window.clearInterval(timer);
+  }, [rotationOn, rollShown, sleepRot.variant]);
   useEffect(() => {
     const timer = setInterval(() => {
       const live = idleLiveRef.current;
@@ -992,6 +1035,10 @@ export function SecretaryOverlay({
                   label={APP_VISIBLE_NAME}
                   volume={settings.voiceVolume}
                   onEnded={() => {
+                    if (rollShown) {
+                      finishRoll();
+                      return;
+                    }
                     setReaction((current) => {
                       if (!current) return null;
                       if (current.index + 1 < current.clips.length) return { ...current, index: current.index + 1 };

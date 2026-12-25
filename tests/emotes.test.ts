@@ -44,7 +44,7 @@ describe("emote clips", () => {
 
   it("uses the shipped manifest: transparent webp first, speaking is talking, sleep is idle", () => {
     const shipped = parseEmoteManifest(JSON.parse(readFileSync(new URL("../assets/popbot/manifest.json", import.meta.url), "utf8")));
-    expect(shipped.clips).toHaveLength(45);
+    expect(shipped.clips).toHaveLength(46);
     expect(shipped.poster).toBe("poppbot-new.jpg");
     expect(shipped.clips.find((clip) => clip.id === "idle")).toMatchObject({ src: "emotes/idle.webm", fallback: "emotes/idle.mp4", loop: true });
     expect(shipped.clips.find((clip) => clip.id === "talking")?.loop).toBe(true);
