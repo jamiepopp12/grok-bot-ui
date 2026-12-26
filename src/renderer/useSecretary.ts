@@ -728,20 +728,14 @@ export function useSecretary(settings: Settings): {
         bridge.deskLog(`${failed.kind} verified ${target} late${uiBot && uiBot !== failed.botId ? ` (ui observed, start was ${failed.botId})` : ""}`);
         commitNotices(noticesRef.current.filter((n) => n.text !== "Couldn't start call"));
       } else if (!jobRef.current) {
-        // fix37: never reuse a stale previous live bot on idle->live. Only the UI, or a transfer verified in this hold, names the bot.
-        const verified = verifiedJobBotRef.current;
+        // fix37 / fix38c: never reuse a stale previous live bot on idle->live. Only the UI names the bot here.
+        // A leftover verifiedJobBotRef (kept by the sticky hold during a failed transfer) is NOT restored.
         if (uiBot) {
           titleBotRef.current = uiBot;
           displayedLiveBotRef.current = uiBot;
           liveBotRef.current.observed(uiBot);
           if (uiBot !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: uiBot });
           bridge.deskLog(`live bot ${uiBot} from ui (call came up)`);
-        } else if (verified) {
-          titleBotRef.current = null;
-          displayedLiveBotRef.current = verified;
-          liveBotRef.current.verified(verified);
-          if (verified !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: verified });
-          bridge.deskLog(`live bot ${verified} from verified transfer (call came up)`);
         } else {
           // Unknown: clear anything stale and go neutral (plain "Live", Popp Bot avatar) until the UI or a self-intro names the bot.
           liveBotRef.current.ended();
