@@ -12,6 +12,7 @@ import { shortNameCommand } from "../secretary/short-name";
 import { createCallHold, type HeldStatus } from "../secretary/call-hold";
 import { detectLiveBotFromSpeech } from "../secretary/live-identity";
 import { findTransferLead, liveLineRoute, parseExplicitTransferCommand } from "../secretary/target-match";
+import { idlePoppWake, segmentIsQuiet, segmentRms, SEGMENT_RMS_MIN } from "../bots/popp-wake";
 /** Maps settings onto WakeTune. Only fields WakeTune defines are passed (threshold); wakeSensitivity has no WakeTune field. */
 function wakeTuneFrom(settings: { wakeThreshold?: number | null }): { threshold?: number } {
   return typeof settings.wakeThreshold === "number" ? { threshold: settings.wakeThreshold } : {};
@@ -944,7 +945,7 @@ export function useSecretary(settings: Settings): {
   };
 
   /** Partial speech (mic partial or probe partial). Only the debouncer may start a transfer. */
-  const handlePartialText = (utteranceId: string, text: string) => {
+  const handlePartialText = (utteranceId: string, text: string, quiet = false) => {
     const now = Date.now();
     utteranceTextRef.current.set(utteranceId, text);
     // Self mute/unmute is checked FIRST so a spoken "unmute" always works while muted.
@@ -961,9 +962,10 @@ export function useSecretary(settings: Settings): {
     if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
       // Idle partial: wake right away only on a near-certain match. Otherwise wait for the final.
       if (!jobRef.current) {
-        const addr = poppAddress(text, wakeTuneFrom(settingsRef.current));
-        if (addr.matched && addr.score >= WAKE_PARTIAL_SCORE) {
-          bridge.deskLog(`wake phrase heard (partial) text=${text.slice(0, 60)}`);
+        // A quiet partial is background noise: it never wakes.
+        const addr = quiet ? null : idlePoppWake(text, wakeTuneFrom(settingsRef.current));
+        if (addr && addr.matched && addr.score >= WAKE_PARTIAL_SCORE) {
+          bridge.deskLog(`wake phrase heard (partial) score=${addr.score.toFixed(2)} text=${text.slice(0, 70)}`);
           void startJob("wake", "popp-bot");
         }
       }
@@ -1057,7 +1059,7 @@ export function useSecretary(settings: Settings): {
     return false;
   };
 
-  const handleFinalText = async (utteranceId: string, text: string) => {
+  const handleFinalText = async (utteranceId: string, text: string, rms?: number) => {
     const now = Date.now();
     utteranceTextRef.current.set(utteranceId, text);
     onHeardSpeech(text);
@@ -1086,9 +1088,12 @@ export function useSecretary(settings: Settings): {
     if ((current === "idle" ? jobRef.current?.kind !== "transfer" : true) && runShortName(text, "final")) return;
 
     if (current === "idle") {
-      const addr = poppAddress(text, wakeTuneFrom(settingsRef.current));
-      if (!jobRef.current && addr.matched) {
-        bridge.deskLog("wake phrase heard");
+      const quiet = rms !== undefined && rms < SEGMENT_RMS_MIN;
+      const addr = idlePoppWake(text, wakeTuneFrom(settingsRef.current));
+      if (!jobRef.current && addr.matched && quiet) {
+        bridge.deskLog(`wake dropped quiet rms=${(rms ?? 0).toFixed(3)} text=${text.slice(0, 60)}`);
+      } else if (!jobRef.current && addr.matched) {
+        bridge.deskLog(`wake phrase heard score=${addr.score.toFixed(2)} text=${text.slice(0, 70)}`);
         void startJob("wake", "popp-bot");
       } else if (jobRef.current?.kind === "transfer") {
         debouncerRef.current?.onFinal(utteranceId, text, now, finalOptsNow);
@@ -1204,6 +1209,7 @@ export function useSecretary(settings: Settings): {
       }
       partialBusy = true;
       const utteranceId = utteranceRef.current;
+      const quiet = segmentIsQuiet(pcm);
       let text = "";
       try {
         text = (await transcribe(pcm)).trim();
@@ -1214,7 +1220,7 @@ export function useSecretary(settings: Settings): {
       partialBusy = false;
       const next = queuedPartial;
       queuedPartial = null;
-      if (!stopped && text) handlePartialText(utteranceId, text);
+      if (!stopped && text) handlePartialText(utteranceId, text, quiet);
       if (next && !stopped) void onPartial(next);
     };
 
@@ -1235,7 +1241,7 @@ export function useSecretary(settings: Settings): {
         bridge.deskLog("heard empty");
         return;
       }
-      await handleFinalText(utteranceId, text);
+      await handleFinalText(utteranceId, text, segmentRms(pcm));
     };
 
     // Each probe partial is one whole phrase (like one VAD utterance), so it gets its own utterance id.
@@ -1243,7 +1249,7 @@ export function useSecretary(settings: Settings): {
     // transfer before the 1.2 s debounce could commit it. After PROBE_END_MS the utterance is closed with a
     // debouncer final, as a mic segment would close it (a commit already made is a duplicate; an unknown name reports a miss).
     const probeTimers = new Set<ReturnType<typeof setTimeout>>();
-    const endProbeUtterance = (utteranceId: string, text: string) => {
+    const endProbeUtterance = (utteranceId: string, text: string, rms?: number) => {
       onHeardSpeech(text);
       utteranceTextRef.current.set(utteranceId, text);
       if (speechGated() && statusRef.current !== "idle" && !selfMuteCommand(text) && spokenHangup(text, Date.now(), "probe")) {
@@ -1262,7 +1268,7 @@ export function useSecretary(settings: Settings): {
       if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
         // Wake phrase while idle: behave like a mic segment final. Other idle probe phrases stay dropped.
         if (!jobRef.current && runShortName(text, "probe")) return;
-        if (!jobRef.current && poppAddress(text, wakeTuneFrom(settingsRef.current)).matched) void handleFinalText(utteranceId, text);
+        if (!jobRef.current && idlePoppWake(text, wakeTuneFrom(settingsRef.current)).matched) void handleFinalText(utteranceId, text, rms);
         return;
       }
       const probeNow = Date.now();
@@ -1288,15 +1294,17 @@ export function useSecretary(settings: Settings): {
       }
       if (message.kind !== "partial") return;
       const text = (message.text ?? "").trim();
+      const probeRms = (message as typeof message & { rms?: unknown }).rms;
+      const rms = typeof probeRms === "number" && Number.isFinite(probeRms) ? probeRms : undefined;
       setHeard((count) => count + 1);
       if (text) {
         setHeardLine(text);
         probeSeqRef.current += 1;
         const utteranceId = `p${probeSeqRef.current}`;
-        handlePartialText(utteranceId, text);
+        handlePartialText(utteranceId, text, rms !== undefined && rms < SEGMENT_RMS_MIN);
         const timer = setTimeout(() => {
           probeTimers.delete(timer);
-          if (!stopped) endProbeUtterance(utteranceId, text);
+          if (!stopped) endProbeUtterance(utteranceId, text, rms);
         }, PROBE_END_MS);
         probeTimers.add(timer);
       }

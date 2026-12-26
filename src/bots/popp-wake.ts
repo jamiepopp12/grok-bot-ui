@@ -434,3 +434,53 @@ export const SEGMENT_RMS_MIN = 0.03;
 export function segmentIsQuiet(pcm: Float32Array): boolean {
   return segmentRms(pcm) < SEGMENT_RMS_MIN;
 }
+
+/** Words allowed in front of the name for an idle wake. "there" is allowed only right after "hey". */
+const IDLE_LEAD_WORDS = new Set(["hey", "hi", "hello", "okay", "ok", "yo", "um", "uh"]);
+/** Longest name form is three words ("pop a bot"). */
+const IDLE_NAME_MAX_WORDS = 3;
+
+/**
+ * Strict wake for the idle desk. The name must be the first thing said, after only the
+ * allowed lead words ("hey", "hey there", "okay", ...). A name later in the sentence never wakes.
+ * Scoring is scorePoppWake on the leading words only, so name forms and thresholds are unchanged.
+ */
+export function idlePoppWake(transcript: string, tune?: WakeTune): { matched: boolean; remainder: string; score: number } {
+  const none = { matched: false, remainder: "", score: 0 };
+  if (isSilenceHallucination(transcript)) return none;
+  const words = speechWords(transcript);
+  let lead = 0;
+  while (lead < words.length) {
+    const word = words[lead] ?? "";
+    if (IDLE_LEAD_WORDS.has(word) || (word === "there" && words[lead - 1] === "hey")) lead += 1;
+    else break;
+  }
+
+  // A learned variant must also lead.
+  for (const variant of tune?.variants ?? []) {
+    const target = speechWords(variant);
+    if (target.length < 2 || target.length > 6) continue;
+    for (let start = 0; start <= lead; start++) {
+      if (target.every((word, j) => words[start + j] === word)) {
+        return { matched: true, remainder: words.slice(start + target.length).join(" "), score: 0.95 };
+      }
+    }
+  }
+
+  // Learned variants were handled above; scorePoppWake only needs the threshold here.
+  const base: WakeTune = tune?.threshold === undefined ? {} : { threshold: tune.threshold };
+  const scoreOf = (part: string[]) => scorePoppWake(part.join(" "), NAME_WINDOW, base);
+  let best = none;
+  for (let start = 0; start <= lead; start++) {
+    const rest = words.slice(start);
+    for (let end = 1; end <= Math.min(IDLE_NAME_MAX_WORDS, rest.length); end++) {
+      const hit = scoreOf(rest.slice(0, end));
+      if (hit.score <= 0 || hit.remainder) continue;
+      // The name has to begin at rest[0]: without that first word the rest must not still hold a name.
+      if (end > 1 && scoreOf(rest.slice(1, end)).score > 0) continue;
+      if (hit.score > best.score) best = { matched: hit.matched, remainder: rest.slice(end).join(" "), score: hit.score };
+      break;
+    }
+  }
+  return best;
+}

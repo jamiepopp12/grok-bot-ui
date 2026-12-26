@@ -761,7 +761,7 @@ function ensureSidecar(): Promise<void> {
       env: {
         ...process.env,
         GROK_UI_WHISPER_MODEL: process.env.GROK_UI_WHISPER_MODEL?.trim() || "small.en",
-        GROK_UI_WHISPER_PROMPT: `Popp Bot, pop bot, hop bot, up bot, papa bot, pot bot, ${sidecarPrompt()}`.slice(0, 800),
+        GROK_UI_WHISPER_PROMPT: sidecarPrompt().slice(0, 800),
         HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
       },
     });
