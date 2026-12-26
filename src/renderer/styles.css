@@ -203,20 +203,52 @@ select {
   }
 }
 
+@keyframes popbotPanelIn {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.985;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
 .settings-sheet {
   width: min(680px, calc(100vw - 1.5rem));
   background:
-    radial-gradient(480px 220px at 50% -10%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 70%),
-    linear-gradient(180deg, rgba(10, 28, 44, 0.94), rgba(6, 10, 16, 0.96));
-  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+    radial-gradient(480px 220px at 50% -10%, rgba(127, 231, 255, 0.18), transparent 70%),
+    linear-gradient(165deg, rgba(8, 22, 38, 0.88), rgba(4, 12, 24, 0.93));
+  border-color: rgba(127, 231, 255, 0.28);
+  backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow:
+    0 26px 70px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(216, 180, 100, 0.35),
+    0 0 28px rgba(127, 231, 255, 0.1);
+  animation: popbotPanelIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .settings-panel {
   border-radius: 1.35rem;
-  border: 1px solid color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.08));
-  background: linear-gradient(180deg, rgba(61, 220, 255, 0.08), rgba(255, 255, 255, 0.03));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(127, 231, 255, 0.2);
+  background: linear-gradient(180deg, rgba(127, 231, 255, 0.07), rgba(255, 255, 255, 0.025));
+  box-shadow: inset 0 1px 0 rgba(216, 180, 100, 0.18);
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
   padding: 1rem 1rem 1.05rem;
+}
+
+.settings-panel:hover {
+  border-color: rgba(127, 231, 255, 0.38);
+  background: linear-gradient(180deg, rgba(127, 231, 255, 0.11), rgba(255, 255, 255, 0.035));
+  box-shadow: inset 0 1px 0 rgba(216, 180, 100, 0.28), 0 0 18px rgba(127, 231, 255, 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-sheet {
+    animation: none;
+  }
 }
 
 .field {
@@ -841,7 +873,9 @@ html[data-overlay="float"] #root {
   height: 320px;
 }
 
+/* Double-buffered emote stage. --emote-fade must match FADE_MS in EmotePlayer.tsx. */
 .emote-stage {
+  --emote-fade: 160ms;
   position: relative;
   z-index: 0;
   isolation: isolate;
@@ -852,6 +886,11 @@ html[data-overlay="float"] #root {
   transform: translateZ(0);
 }
 
+/*
+ * Crossfade without a dark dip: the incoming layer fades in on top (z-index 1),
+ * while the outgoing layer stays fully opaque underneath and only drops to 0
+ * after the fade time has passed.
+ */
 .emote-video,
 .emote-still {
   position: absolute;
@@ -861,16 +900,31 @@ html[data-overlay="float"] #root {
   height: 100%;
   object-fit: cover;
   object-position: center center;
+  image-rendering: auto;
   opacity: 0;
   transform: translateZ(0);
   backface-visibility: hidden;
-  will-change: opacity, transform;
-  transition: opacity 480ms cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: opacity;
+  transition: opacity 0ms linear var(--emote-fade, 160ms);
 }
 
 .emote-video[data-visible="true"],
-.emote-still {
+.emote-still[data-visible="true"],
+.emote-still:not([data-visible]) {
+  z-index: 1;
   opacity: 1;
+  transition: opacity var(--emote-fade, 160ms) cubic-bezier(0.4, 0, 0.2, 1) 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .emote-video,
+  .emote-still,
+  .emote-video[data-visible="true"],
+  .emote-still[data-visible="true"],
+  .emote-still:not([data-visible]) {
+    transition-duration: 0ms;
+    transition-delay: 0ms;
+  }
 }
 
 .secretary-name {
@@ -973,6 +1027,24 @@ html[data-overlay="float"] #root {
     linear-gradient(180deg, #123049 0%, #0a1c2e 42%, #031223 100%);
 }
 
+body:has(.popbot-shell[data-sleep="side"]),
+.popbot-shell[data-sleep="side"],
+.popbot-shell[data-sleep="side"] .popbot-titlebar,
+.popbot-shell[data-sleep="side"] .popbot-stage,
+.popbot-shell[data-sleep="side"] .popbot-side-sleep,
+.popbot-shell[data-sleep="side"] .popbot-side-sleep video {
+  background: #000;
+}
+
+.popbot-shell[data-sleep="side"]::before {
+  opacity: 0;
+}
+
+.popbot-shell[data-sleep="side"] .popbot-titlebar {
+  border-bottom-color: transparent;
+  backdrop-filter: none;
+}
+
 .popbot-shell::before {
   content: "";
   position: absolute;
@@ -1054,15 +1126,15 @@ html[data-overlay="float"] #root {
 .popbot-status {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 26px;
+  gap: 13px;
+  height: 52px;
   margin: 0;
-  padding: 0 12px 0 10px;
+  padding: 0 24px 0 20px;
   border-radius: 999px;
   background: rgba(8, 12, 20, 0.62);
   color: rgba(244, 247, 251, 0.9);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1;
   pointer-events: none;
@@ -1071,9 +1143,9 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-status-dot {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
   border-radius: 50%;
   background: #ff5d6c;
 }
@@ -1110,23 +1182,17 @@ html[data-overlay="float"] #root {
   width: min(46vw, 62vh);
   aspect-ratio: 3 / 4;
   height: auto;
+  overflow: visible;
   pointer-events: auto;
   transition: none;
 }
 
-.popbot-mouth {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-  opacity: 0;
-}
-
-.popbot-avatar-wrap[data-talking="true"] .popbot-mouth {
-  opacity: 1;
+.popbot-window-controls,
+.popbot-mic-control,
+.popbot-menu-btn {
+  position: relative;
+  z-index: 6;
+  pointer-events: auto;
 }
 
 .popbot-error-pill {
@@ -1150,6 +1216,13 @@ html[data-overlay="float"] #root {
 .popbot-shell[data-roam="on"] .popbot-titlebar,
 .popbot-shell[data-roam="on"] .popbot-stage {
   background: transparent;
+}
+
+.popbot-shell[data-sleep="side"],
+.popbot-shell[data-roam="on"][data-sleep="side"],
+.popbot-shell[data-roam="on"][data-sleep="side"] .popbot-titlebar,
+.popbot-shell[data-roam="on"][data-sleep="side"] .popbot-stage {
+  background: #000;
 }
 
 .popbot-avatar-wrap[data-presence="sleeping"] {
@@ -1185,7 +1258,7 @@ html[data-overlay="float"] #root {
   background: transparent;
   color: var(--pb-ink);
   cursor: pointer;
-  transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+  transition: background 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
 .popbot-menu-btn {
@@ -1209,8 +1282,17 @@ html[data-overlay="float"] #root {
 .popbot-window-controls button:hover,
 .popbot-winbtn:hover,
 .popbot-action:hover {
-  border-color: rgba(127, 231, 255, 0.4);
-  background: rgba(127, 231, 255, 0.1);
+  border-color: rgba(127, 231, 255, 0.5);
+  background: rgba(127, 231, 255, 0.14);
+  box-shadow: 0 0 14px rgba(127, 231, 255, 0.18), inset 0 0 10px rgba(127, 231, 255, 0.08);
+}
+
+.popbot-menu-btn:focus-visible,
+.popbot-window-controls button:focus-visible,
+.popbot-winbtn:focus-visible,
+.popbot-action:focus-visible {
+  outline: 2px solid rgba(127, 231, 255, 0.85);
+  outline-offset: 2px;
 }
 
 .popbot-window-controls {
@@ -1231,7 +1313,13 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-mic-control .mic-bars {
-  height: 18px;
+  align-items: center;
+  height: 28px;
+  padding: 3px 8px;
+  border: 2px solid #7fe7ff;
+  border-radius: 8px;
+  background: rgba(4, 16, 24, 0.72);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 10px rgba(127, 231, 255, 0.35);
 }
 
 .popbot-mic-control .mic-bars span {
@@ -1239,35 +1327,125 @@ html[data-overlay="float"] #root {
   background: #7fe7ff;
 }
 
+.popbot-mic-control[data-muted="true"] .mic-bars {
+  border-color: #7fe7ff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 10px rgba(127, 231, 255, 0.28);
+}
+
 .popbot-mic-control[data-muted="true"] .mic-bars span {
   background: rgba(255, 255, 255, 0.35);
 }
 
 .popbot-mute {
-  width: auto;
-  min-width: 76px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid rgba(127, 231, 255, 0.55);
-  border-radius: 999px;
-  background: transparent;
-  color: #f4f7fb;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  width: 38px;
+  min-width: 38px;
+  height: 34px;
+  padding: 0;
+  border: 2px solid #7fe7ff;
+  border-radius: 8px;
+  background: rgba(4, 16, 24, 0.72);
+  color: #3ddc84;
+  display: grid;
+  place-items: center;
   cursor: pointer;
   -webkit-app-region: no-drag;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 10px rgba(127, 231, 255, 0.28);
+}
+
+.popbot-mute svg {
+  width: 26px;
+  height: 26px;
+  display: block;
 }
 
 .popbot-mute.is-muted {
-  border-color: transparent;
-  background: #8a2a2a;
-  color: #fff;
+  background: rgba(4, 16, 24, 0.72);
+  border-color: #7fe7ff;
+  color: #ff4d5a;
+}
+
+.popbot-mute:hover {
+  background: rgba(127, 231, 255, 0.1);
+}
+
+/*
+ * Native emote: fills the full widescreen Popp Bot bounds on pure black.
+ * Nothing here uses overflow:hidden or paint containment, so the feet are never clipped.
+ * Videos use object-fit: contain, so the whole frame stays visible, letterboxed on black.
+ * The container is anchored with inset instead of translateX(-50%), which avoids subpixel blur.
+ */
+.popbot-native-emote {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  transform: none;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.popbot-native-emote.is-sleep {
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.popbot-native-emote .emote-stage,
+.popbot-native-emote .emote-video,
+.popbot-native-emote .emote-still {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  object-position: center center;
+  image-rendering: auto;
+  background: transparent;
+}
+
+.popbot-native-emote .emote-stage {
+  overflow: visible;
+  contain: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.popbot-native-emote.is-sleep .emote-stage,
+.popbot-native-emote.is-sleep .emote-video,
+.popbot-native-emote.is-sleep .emote-still {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+}
+
+/* Frameless pure black window while the native emote is showing (roam mode stays transparent). */
+html:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
+body:has(.popbot-shell:not([data-roam="on"]) .popbot-native-emote),
+.popbot-shell:not([data-roam="on"]):has(.popbot-native-emote),
+.popbot-shell:not([data-roam="on"]):has(.popbot-native-emote) .popbot-titlebar,
+.popbot-shell:not([data-roam="on"]):has(.popbot-native-emote) .popbot-stage {
+  /* background now comes from the RoomStage backdrop (room-stage.css). */
+}
+
+.popbot-shell:not([data-roam="on"]):has(.popbot-native-emote)::before {
+  opacity: 0;
+}
+
+.popbot-shell:not([data-roam="on"]):has(.popbot-native-emote) .popbot-titlebar {
+  border-bottom-color: transparent;
+  backdrop-filter: none;
 }
 
 .popbot-window-controls .is-close:hover {
   border-color: transparent;
   background: #c4474a;
+  box-shadow: 0 0 14px rgba(196, 71, 74, 0.45);
 }
 
 .popbot-overlay-root {
@@ -1297,13 +1475,19 @@ html[data-overlay="float"] #root {
   min-width: 300px;
   padding: 8px;
   pointer-events: auto;
-  border: 1px solid rgba(127, 231, 255, 0.34);
+  border: 1px solid rgba(127, 231, 255, 0.3);
   border-radius: 18px;
-  background: rgba(8, 22, 36, 0.94);
-  backdrop-filter: blur(22px) saturate(1.25);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 32px rgba(127, 231, 255, 0.12);
-  animation: popbot-rise 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: linear-gradient(165deg, rgba(8, 22, 38, 0.9), rgba(4, 12, 24, 0.94));
+  backdrop-filter: blur(20px);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(216, 180, 100, 0.14) inset, 0 0 24px rgba(127, 231, 255, 0.12);
+  animation: popbotPanelIn 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
   transform: translateZ(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popbot-menu {
+    animation: none;
+  }
 }
 
 .popbot-menu button {
@@ -1318,6 +1502,8 @@ html[data-overlay="float"] #root {
   font-size: 14px;
   text-align: left;
   cursor: pointer;
+  box-shadow: inset 2px 0 0 transparent, 0 0 0 transparent;
+  transition: background 160ms ease, box-shadow 160ms ease, color 160ms ease;
 }
 
 .popbot-menu button span:nth-of-type(1) {
@@ -1330,7 +1516,15 @@ html[data-overlay="float"] #root {
 }
 
 .popbot-menu button:hover {
-  background: rgba(127, 231, 255, 0.18);
+  background: rgba(127, 231, 255, 0.13);
+  box-shadow: inset 2px 0 0 #d8b464, 0 0 16px rgba(127, 231, 255, 0.1);
+}
+
+.popbot-menu button:focus-visible {
+  outline: 2px solid rgba(127, 231, 255, 0.85);
+  outline-offset: -2px;
+  background: rgba(127, 231, 255, 0.13);
+  box-shadow: inset 2px 0 0 #d8b464, 0 0 16px rgba(127, 231, 255, 0.1);
 }
 
 .popbot-menu .is-quit,
@@ -1340,6 +1534,7 @@ html[data-overlay="float"] #root {
 
 .popbot-menu .is-quit:hover {
   background: rgba(196, 71, 74, 0.28);
+  box-shadow: inset 2px 0 0 #ff8f8f;
 }
 
 .popbot-switch {
@@ -1366,6 +1561,7 @@ html[data-overlay="float"] #root {
 .popbot-switch[data-on="true"] {
   border-color: transparent;
   background: #7fe7ff;
+  box-shadow: 0 0 12px rgba(127, 231, 255, 0.65), 0 0 0 1px rgba(216, 180, 100, 0.22);
 }
 
 .popbot-switch[data-on="true"] span {
@@ -1385,6 +1581,30 @@ html[data-overlay="float"] #root {
   padding: 24px 24px 48px;
 }
 
+.popbot-gif-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 32px 36px;
+  pointer-events: none;
+}
+
+.popbot-gif-stage .secretary-portrait {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  width: auto;
+  height: auto;
+  max-width: min(72vw, 760px);
+  max-height: min(68vh, 620px);
+  object-fit: contain;
+  object-position: center center;
+  pointer-events: auto;
+}
+
 .popbot-shell .secretary-stage {
   width: 100%;
   height: 100%;
@@ -1395,19 +1615,28 @@ html[data-overlay="float"] #root {
   width: 100%;
   height: 100%;
   border-radius: 0;
-  background: transparent;
+  background: #000000;
   box-shadow: none;
   animation: none;
   overflow: visible;
+  contain: none;
 }
 
+/* Frameless roam mode keeps its transparent window. */
+.popbot-shell[data-roam="on"] .emote-stage,
+.popbot-shell[data-roam="on"] .emote-video,
+.popbot-shell[data-roam="on"] .emote-still {
+  background: transparent;
+}
+
+/* No transition override here: the opacity crossfade for double-buffered layers comes from the base .emote-video rules. */
 .popbot-shell .emote-video,
 .popbot-shell .emote-still {
   object-fit: contain;
   object-position: center center;
+  image-rendering: auto;
   filter: none;
   transform: none;
-  transition: none;
 }
 
 .popbot-stage h1 {
@@ -1444,12 +1673,12 @@ html[data-overlay="float"] #root {
   flex-direction: column;
   overflow: hidden;
   pointer-events: auto;
-  border: 1px solid rgba(228, 194, 122, 0.4);
+  border: 1px solid rgba(127, 231, 255, 0.3);
   border-radius: 28px;
-  background: rgba(8, 22, 36, 0.94);
-  backdrop-filter: blur(22px) saturate(1.2);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
-  animation: popbot-rise 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: linear-gradient(165deg, rgba(8, 22, 38, 0.9), rgba(4, 12, 24, 0.94));
+  backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(216, 180, 100, 0.14) inset, inset 0 1px 0 rgba(216, 180, 100, 0.3), 0 0 28px rgba(127, 231, 255, 0.1);
+  animation: popbotPanelIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
   transform: translateZ(0);
 }
 
@@ -1460,9 +1689,16 @@ html[data-overlay="float"] #root {
   left: 50%;
   width: min(440px, calc(100% - 48px));
   padding: 28px;
-  background: rgba(8, 22, 36, 0.96);
+  background: linear-gradient(165deg, rgba(8, 22, 38, 0.94), rgba(4, 12, 24, 0.97));
   transform: translate3d(-50%, -42%, 0);
   animation: popbot-fade 180ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popbot-sheet,
+  .popbot-sheet.is-about {
+    animation: none;
+  }
 }
 
 .popbot-sheet-head,
@@ -1630,5 +1866,25 @@ html[data-overlay="float"] #root {
   .scan-meta {
     text-align: left;
   }
+}
+
+/* fix31 B5: End Call button (reuses .popbot-mute as the base look) */
+.popbot-mute.popbot-end-call {
+  -webkit-app-region: no-drag;
+  color: #ff6b6b;
+  background: rgba(255, 70, 70, 0.1);
+  border-color: rgba(255, 90, 90, 0.45);
+}
+.popbot-mute.popbot-end-call:hover:not(:disabled) {
+  color: #ff8a8a;
+  background: rgba(255, 70, 70, 0.2);
+  border-color: rgba(255, 110, 110, 0.7);
+}
+.popbot-mute.popbot-end-call:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.popbot-mute.popbot-end-call svg {
+  transform: rotate(135deg);
 }
 

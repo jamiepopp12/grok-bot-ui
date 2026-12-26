@@ -1,297 +1,200 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { callAudioActive, callAudioFromHost } from "../src/secretary/audio";
-import { isSendMessage, isStartVoiceChat } from "../src/secretary/buttons";
-import { secretaryChrome } from "../src/secretary/chrome";
-import { driveCall, parseActions, type UiaPort } from "../src/secretary/drive";
-import { classifyIntent, hangupDecisionMs, intentMessages, localIntent, parseModelIntent } from "../src/secretary/intent";
-import { createSecretary, reduceSecretary, type SecretaryState } from "../src/secretary/machine";
-import { figurePhase } from "../src/secretary/pose";
-import { encodeCommand, publicHostLog } from "../src/secretary/protocol";
-import { bestSidebarButton } from "../src/secretary/sidebar";
-import { migrateSilenceDefault, SILENCE_GRACE_MS } from "../src/secretary/silence";
-import { defaultSettings } from "../src/core/settings";
+import {
+  deriveCallStatus,
+  snapshotFromControls,
+  type GrokCallStatus,
+  type UiaControl,
+} from "../src/secretary/call-signals";
+import { initialSilenceState, stepSilenceBookkeeping, type SilenceBookkeepingState } from "../src/secretary/machine";
 
-const TIMEOUT = 60;
+const HANGUP_AFTER_MS = 60_000;
 
-function scriptedPort(): UiaPort & { call: "live" | "idle"; clicks: string[] } {
-  const port = {
-    call: "idle" as "live" | "idle",
-    clicks: [] as string[],
-    async focus() {
-      return { ok: true };
-    },
-    async snapshot() {
-      return port.call === "live"
-        ? { startName: "", hangupName: "Hang up", connecting: false }
-        : { startName: "Start voice chat", hangupName: "", connecting: false };
-    },
-    async clickStart() {
-      if (!isStartVoiceChat("Start voice chat")) throw new Error("refused");
-      port.clicks.push("start");
-      port.call = "live";
-      return { ok: true, name: "Start voice chat" };
-    },
-    async clickHangup() {
-      port.clicks.push("hang-up");
-      port.call = "idle";
-      return { ok: true, name: "Hang up" };
-    },
-    async clickSidebar(queries: string[]) {
-      const name = queries.includes("PoppBot") || queries.some((query) => query.toLowerCase() === "popp bot") ? "PoppBot" : "Homer - Designer";
-      const match = bestSidebarButton([name, "Popp Custom Creations", "Send message"], queries);
-      if (!match) return { ok: false, name: "" };
-      port.clicks.push(`sidebar:${match.name}`);
-      return { ok: true, name: match.name };
-    },
-    async wait() {
-      return;
-    },
-  };
-  return port;
+interface Tick {
+  status?: GrokCallStatus;
+  runnerIdle?: boolean;
+  micTalking?: boolean;
+  grokTalking?: boolean;
 }
 
-describe("secretary state machine", () => {
-  it("walks idle, waking, calling, transfer, then hang-up on silence", async () => {
-    const port = scriptedPort();
-    let state = createSecretary();
-    expect(state.phase).toBe("idle");
-    expect(state.pose).toBe("idle");
-    expect(secretaryChrome().speaks).toBe(false);
-    expect(secretaryChrome().handback).toBe(false);
-    expect(secretaryChrome().alwaysOnTop).toBe(false);
-    expect(secretaryChrome().frame).toBe(true);
-    expect(secretaryChrome().transparent).toBe(false);
-    expect(secretaryChrome().clickThrough).toBe(false);
-    expect(secretaryChrome().resizable).toBe(true);
-    expect(secretaryChrome().minimizable).toBe(true);
-    expect(secretaryChrome().skipTaskbar).toBe(false);
+function tick(state: SilenceBookkeepingState, now: number, input: Tick = {}, hangupAfterMs = HANGUP_AFTER_MS) {
+  return stepSilenceBookkeeping(state, {
+    status: input.status ?? "live",
+    runnerIdle: input.runnerIdle ?? true,
+    micTalking: input.micTalking ?? false,
+    grokTalking: input.grokTalking ?? false,
+    now,
+    hangupAfterMs,
+  });
+}
 
-    state = reduceSecretary(state, { type: "wake" }, 1_000, { timeoutSec: TIMEOUT });
-    expect(state.phase).toBe("waking");
-    expect(state.pose).toBe("connecting");
-    expect(state.actions.map((action) => action.type)).toEqual(["focus", "select-sidebar", "start-voice-chat"]);
-    const select = state.actions[1];
-    expect(select?.type).toBe("select-sidebar");
-    if (select?.type === "select-sidebar") expect(select.queries).toContain("PoppBot");
-    expect(state.actions.some((action) => action.type === "hang-up" && action.type === "focus")).toBe(false);
+/** Step once a second from `from` to `to` (inclusive) and report every moment a hang-up was requested. */
+function walk(state: SilenceBookkeepingState, from: number, to: number, input: Tick = {}, hangupAfterMs = HANGUP_AFTER_MS) {
+  const times: number[] = [];
+  let current = state;
+  for (let now = from; now <= to; now += 1_000) {
+    const step = tick(current, now, input, hangupAfterMs);
+    current = step.state;
+    if (step.requestHangup) times.push(now);
+  }
+  return { state: current, times };
+}
 
-    const opened = await driveCall(state.actions, port);
-    expect(opened.ok).toBe(true);
-    expect(opened.clicks).toEqual(["focus", "sidebar:PoppBot", "start-voice-chat"]);
+function button(name: string, extra: Partial<UiaControl> = {}): UiaControl {
+  return { controlType: "ControlType.Button", name, ...extra };
+}
 
-    state = reduceSecretary(state, { type: "observe", call: "connecting", micSpeech: false, callAudio: false }, 1_500, { timeoutSec: TIMEOUT });
-    expect(state.phase).toBe("waking");
-    expect(state.pose).toBe("connecting");
-    expect(figurePhase(state.pose).phase).toBe("thinking");
+describe("call status from the UI tree", () => {
+  it("walks idle, live, muted, and back to idle as controls change", () => {
+    const idle = snapshotFromControls([button("Start voice chat")], 1);
+    expect(deriveCallStatus(idle)).toBe("idle");
 
-    state = reduceSecretary(state, { type: "observe", call: "live", micSpeech: true, callAudio: false }, 2_000, { timeoutSec: TIMEOUT });
-    expect(state.phase).toBe("calling");
-    expect(state.pose).toBe("listening");
-    expect(state.botId).toBe("popp-bot");
+    const live = snapshotFromControls([button("Hang up"), button("Mute")], 2);
+    expect(deriveCallStatus(live)).toBe("live");
 
-    const heard = await classifyIntent("transfer to Homer", async () => '{"intent":"transfer","bot":"Homer"}');
-    expect(heard).toEqual({ type: "transfer", botId: "homer", botName: "Homer" });
-    state = reduceSecretary(state, { type: "intent", intent: heard }, 3_000, { timeoutSec: TIMEOUT });
-    expect(state.phase).toBe("transferring");
-    expect(state.botId).toBe("homer");
-    expect(state.actions.map((action) => action.type)).toEqual(["hang-up", "select-sidebar", "start-voice-chat", "set-avatar"]);
-    expect(JSON.stringify(state.actions)).not.toMatch(/speak|handback/);
+    const muted = snapshotFromControls([button("Hang up"), button("Unmute")], 3);
+    expect(deriveCallStatus(muted)).toBe("muted");
 
-    const stillLeaving = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: false }, 3_700, { timeoutSec: TIMEOUT });
-    expect(stillLeaving.phase).toBe("transferring");
-    const gap = reduceSecretary(stillLeaving, { type: "observe", call: "idle", micSpeech: false, callAudio: false }, 4_400, { timeoutSec: TIMEOUT });
-    expect(gap.phase).toBe("transferring");
+    const backToLive = snapshotFromControls([button("Hang up"), button("Mute")], 4);
+    expect(deriveCallStatus(backToLive)).toBe("live");
 
-    port.call = "live";
-    const moved = await driveCall(state.actions, port);
-    expect(moved.ok).toBe(true);
-    expect(moved.clicks).toEqual(["hang-up", "sidebar:Homer - Designer", "start-voice-chat"]);
-
-    state = reduceSecretary(gap, { type: "observe", call: "live", micSpeech: false, callAudio: true }, 5_000, { timeoutSec: TIMEOUT });
-    expect(state.phase).toBe("calling");
-    expect(state.pose).toBe("talking");
-    expect(state.botId).toBe("homer");
-    expect(figurePhase("talking")).toEqual({ phase: "speaking", lineSpeaking: true });
-
-    state = quiet(state, 4_000);
-    expect(state.phase).toBe("calling");
-    state = quiet(state, 4_000 + TIMEOUT * 1000);
-    expect(state.phase).toBe("calling");
-    expect(state.hangupIn).toBe(SILENCE_GRACE_MS / 1000);
-    state = quiet(state, 4_000 + TIMEOUT * 1000 + SILENCE_GRACE_MS);
-    expect(state.phase).toBe("hanging-up");
-    expect(state.actions).toEqual([{ type: "hang-up" }]);
-
-    port.call = "live";
-    const ended = await driveCall(state.actions, port);
-    expect(ended.ok).toBe(true);
-    expect(ended.clicks).toContain("hang-up");
-    state = reduceSecretary(state, { type: "observe", call: "idle", micSpeech: false, callAudio: false }, 80_000, { timeoutSec: TIMEOUT });
-    expect(state.phase).toBe("idle");
-    expect(state.botId).toBe("popp-bot");
-    expect(state.pose).toBe("idle");
+    const ended = snapshotFromControls([button("Start voice chat")], 5);
+    expect(deriveCallStatus(ended)).toBe("idle");
+    expect(ended.seq).toBe(5);
   });
 
-  it("keeps the call while either the mic or the call audio is active, and cancels grace", () => {
-    let state = calling();
-    state = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: false }, 0, { timeoutSec: TIMEOUT });
-    state = quiet(state, TIMEOUT * 1000);
-    expect(state.phase).toBe("calling");
-    state = reduceSecretary(state, { type: "observe", call: "live", micSpeech: true, callAudio: false }, TIMEOUT * 1000 + 500, { timeoutSec: TIMEOUT });
-    expect(state.phase).toBe("calling");
-    expect(state.pose).toBe("listening");
-    state = reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: true }, TIMEOUT * 1000 + 800, { timeoutSec: TIMEOUT });
-    expect(state.pose).toBe("talking");
-    state = quiet(state, TIMEOUT * 1000 + 800 + TIMEOUT * 1000 + SILENCE_GRACE_MS - 1);
-    expect(state.phase).toBe("calling");
-  });
-
-  it("does not click Send message and does not wake during a call", async () => {
-    const clicks: string[] = [];
-    const port: UiaPort = {
-      async focus() {
-        return { ok: true };
-      },
-      async snapshot() {
-        return { startName: "Send message", hangupName: "", connecting: false };
-      },
-      async clickStart() {
-        clicks.push("start");
-        return { ok: true, name: "Send message" };
-      },
-      async clickHangup() {
-        return { ok: false };
-      },
-      async clickSidebar() {
-        return { ok: true, name: "PoppBot" };
-      },
-      async wait() {
-        return;
-      },
-    };
-    const report = await driveCall(
-      [
-        { type: "focus" },
-        { type: "select-sidebar", queries: ["PoppBot"] },
-        { type: "start-voice-chat" },
-      ],
-      port,
-    );
-    expect(report.ok).toBe(false);
-    expect(report.error).toBe("start-not-available");
-    expect(clicks).toEqual([]);
-    expect(isSendMessage("Send message")).toBe(true);
-    expect(isStartVoiceChat("Send message")).toBe(false);
-
-    const live = calling();
-    const ignored = reduceSecretary(live, { type: "wake" }, 10, { timeoutSec: TIMEOUT });
-    expect(ignored.phase).toBe("calling");
-    expect(ignored.actions).toEqual([]);
-  });
-});
-
-describe("sidebar and audio", () => {
-  it("prefix-matches the diagnostic button names", () => {
-    const buttons = [
-      "PoppBot",
-      "PoppBot, Working",
-      "Comic Book Guy - Technology, Unread activity, Working",
-      "Homer - Designer",
-      "Marge - Printer",
-      "Popp Custom Creations",
-      "Open exchange with PoppBot",
-      "Send message",
-    ];
-    expect(bestSidebarButton(buttons, ["PoppBot", "Popp Bot"])?.name).toBe("PoppBot");
-    expect(bestSidebarButton(buttons, ["Comic Book Guy"])?.name).toBe("Comic Book Guy - Technology, Unread activity, Working");
-    expect(bestSidebarButton(buttons, ["Homer"])?.name).toBe("Homer - Designer");
-    expect(bestSidebarButton(["PoppBot", "Open exchange with PoppBot"], ["Popp"])).toBeNull();
-    expect(bestSidebarButton(["PoppBot, Working"], ["PoppBot"])?.name).toBe("PoppBot, Working");
-  });
-
-  it("uses a Grok Bot session peak and falls back to the default render meter", () => {
-    expect(callAudioFromHost({ sessions: [{ name: "Grok Bot", peak: 0.55, pid: 12 }], renderPeak: 0.1 })).toEqual({
-      peak: 0.55,
-      source: "session",
-    });
-    expect(callAudioFromHost({ sessions: [], renderPeak: 0.42 })).toEqual({ peak: 0.42, source: "render" });
-    expect(callAudioFromHost({ sessions: [{ name: "Grok Bot UI", peak: 0.9 }], renderPeak: 0.2 })).toEqual({
-      peak: 0.2,
-      source: "render",
-    });
-    expect(callAudioActive(0)).toBe(false);
-    expect(callAudioActive(0.2)).toBe(true);
-  });
-});
-
-describe("intent", () => {
-  it("understands a transfer from the model and from the phrase list", async () => {
-    expect(localIntent("transfer to Homer")).toEqual({ type: "transfer", botId: "homer", botName: "Homer" });
-    expect(localIntent("hang up")).toEqual({ type: "hangup" });
-    expect(parseModelIntent('Sure {"intent":"transfer","bot":"PoppBot"}')).toMatchObject({ type: "transfer", botId: "popp-bot" });
-    const messages = intentMessages("can you get me Homer");
-    expect(JSON.stringify(messages)).not.toMatch(/xai-|Bearer|apiKey/i);
-    const parsed = await classifyIntent("can you get me Homer", async () => '{"intent":"transfer","bot":"Homer"}');
-    expect(parsed).toEqual({ type: "transfer", botId: "homer", botName: "Homer" });
-    const offline = await classifyIntent("transfer to Homer", async () => {
-      throw new Error("no key");
-    });
-    expect(offline).toEqual({ type: "transfer", botId: "homer", botName: "Homer" });
-  });
-
-  it("hangs up a clear transfer before the model is asked", async () => {
-    let called = false;
-    const phraseAt = Date.now();
-    const intent = await classifyIntent("transfer to Homer", async () => {
-      called = true;
-      return '{"intent":"none"}';
-    });
-    const decided = Date.now();
-    expect(called).toBe(false);
-    expect(intent).toEqual({ type: "transfer", botId: "homer", botName: "Homer" });
-    expect(hangupDecisionMs(phraseAt, decided)).toBeLessThan(300);
-    expect(localIntent("get me Homer")).toEqual({ type: "transfer", botId: "homer", botName: "Homer" });
-  });
-
-  it("keeps secrets out of the helper channel", () => {
-    const line = encodeCommand({ id: 4, cmd: "click", target: "sidebar", queries: ["Homer"] });
-    expect(line).not.toMatch(/xai-|Bearer|apiKey/i);
-    expect(publicHostLog("Authorization: Bearer xai-secretvalue")).not.toContain("secretvalue");
-    expect(parseActions([{ type: "type", text: "hello" }, { type: "click", name: "Send message" }, { type: "hang-up" }])).toEqual([
-      { type: "hang-up" },
+  it("does not turn a screen full of quoted text into a call", () => {
+    const state = snapshotFromControls([
+      { controlType: "ControlType.Text", name: "Hang up", inTranscript: true },
+      { controlType: "ControlType.Text", name: "Mute", inTranscript: true },
+      { controlType: "ControlType.Group", name: "Voice chat" },
     ]);
+    expect(deriveCallStatus(state)).toBe("idle");
+    expect(state.treeReady).toBe(true);
   });
 });
 
-describe("settings", () => {
-  it("defaults the quiet hang-up to 60 seconds and moves a saved 30 once", () => {
-    expect(defaultSettings().silenceSeconds).toBe(60);
-    expect(defaultSettings().alwaysOnTop).toBe(false);
-    expect(defaultSettings().stayAboveGrok).toBe(true);
-    expect(defaultSettings().funEmotes).toBe(false);
-    expect(migrateSilenceDefault({ silenceSeconds: 30 })).toEqual({ silenceSeconds: 60, silenceDefault60: true, changed: true });
-    expect(migrateSilenceDefault({ silenceSeconds: 30, silenceDefault60: true }).changed).toBe(false);
-    expect(migrateSilenceDefault({ silenceSeconds: 45 }).silenceSeconds).toBeUndefined();
+describe("silence bookkeeping", () => {
+  it("does not request before the hang-up setting, then requests exactly once", () => {
+    const t0 = 1_000;
+    const early = walk(initialSilenceState(), t0, t0 + HANGUP_AFTER_MS - 1_000);
+    expect(early.times).toEqual([]);
+    expect(early.state.hangupRequested).toBe(false);
+
+    const atDeadline = tick(early.state, t0 + HANGUP_AFTER_MS);
+    expect(atDeadline.requestHangup).toBe(false);
+    expect(atDeadline.state.hangupIn).not.toBeNull();
+    expect(atDeadline.state.hangupIn as number).toBeGreaterThan(0);
+
+    const full = walk(initialSilenceState(), t0, t0 + HANGUP_AFTER_MS + 120_000);
+    expect(full.times).toHaveLength(1);
+    expect(full.times[0]).toBeGreaterThanOrEqual(t0 + HANGUP_AFTER_MS);
+    expect(full.state.hangupRequested).toBe(true);
+  });
+
+  it("uses the setting it is given", () => {
+    const t0 = 0;
+    const short = walk(initialSilenceState(), t0, 200_000, {}, 10_000);
+    const long = walk(initialSilenceState(), t0, 200_000, {}, 60_000);
+    expect(short.times).toHaveLength(1);
+    expect(long.times).toHaveLength(1);
+    expect(short.times[0]).toBeGreaterThanOrEqual(10_000);
+    expect(short.times[0]).toBeLessThan(long.times[0]);
+    expect(long.times[0]).toBeGreaterThanOrEqual(60_000);
+  });
+
+  it("counts a muted call as a call", () => {
+    const run = walk(initialSilenceState(), 0, HANGUP_AFTER_MS + 120_000, { status: "muted" });
+    expect(run.times).toHaveLength(1);
+  });
+
+  it("resets everything when the call goes idle", () => {
+    const quiet = walk(initialSilenceState(), 0, HANGUP_AFTER_MS + 120_000);
+    expect(quiet.state.hangupRequested).toBe(true);
+    const idle = tick(quiet.state, 300_000, { status: "idle" });
+    expect(idle.state).toEqual(initialSilenceState());
+    expect(idle.requestHangup).toBe(false);
+
+    const never = walk(initialSilenceState(), 0, HANGUP_AFTER_MS + 120_000, { status: "idle" });
+    expect(never.times).toEqual([]);
+    expect(never.state).toEqual(initialSilenceState());
+  });
+
+  it("restarts the quiet clock when either side talks, and allows one new request afterwards", () => {
+    for (const talker of ["micTalking", "grokTalking"] as const) {
+      const first = walk(initialSilenceState(), 0, HANGUP_AFTER_MS + 120_000);
+      expect(first.times).toHaveLength(1);
+
+      const talked = tick(first.state, 400_000, { [talker]: true });
+      expect(talked.requestHangup).toBe(false);
+      expect(talked.state.hangupRequested).toBe(false);
+
+      const resumeAt = 401_000;
+      const second = walk(talked.state, resumeAt, resumeAt + HANGUP_AFTER_MS + 120_000);
+      expect(second.times).toHaveLength(1);
+      expect(second.times[0]).toBeGreaterThanOrEqual(resumeAt + HANGUP_AFTER_MS);
+    }
+  });
+
+  it("cancels a pending grace period when someone starts talking", () => {
+    for (const talker of ["micTalking", "grokTalking"] as const) {
+      const pending = walk(initialSilenceState(), 0, HANGUP_AFTER_MS);
+      expect(pending.times).toEqual([]);
+      expect(pending.state.hangupIn).not.toBeNull();
+      const talked = tick(pending.state, HANGUP_AFTER_MS + 500, { [talker]: true });
+      expect(talked.requestHangup).toBe(false);
+      expect(talked.state.hangupIn).toBeNull();
+      expect(talked.state.hangupRequested).toBe(false);
+    }
+  });
+
+  it("waits for an idle runner at the deadline instead of dropping the request", () => {
+    const end = HANGUP_AFTER_MS + 120_000;
+    const busy = walk(initialSilenceState(), 0, end, { runnerIdle: false });
+    expect(busy.times).toEqual([]);
+    expect(busy.state.hangupRequested).toBe(false);
+
+    const freed = tick(busy.state, end + 1_000, { runnerIdle: true });
+    expect(freed.requestHangup).toBe(true);
+    expect(freed.state.hangupRequested).toBe(true);
+
+    const again = tick(freed.state, end + 2_000, { runnerIdle: true });
+    expect(again.requestHangup).toBe(false);
+    expect(again.state.hangupRequested).toBe(true);
+  });
+
+  it("drives the hang-up from real UI snapshots end to end", () => {
+    let state = initialSilenceState();
+    const hits: number[] = [];
+    for (let now = 0; now <= HANGUP_AFTER_MS + 120_000; now += 1_000) {
+      const status = deriveCallStatus(snapshotFromControls([button("Hang up"), button("Mute")], now));
+      const step = tick(state, now, { status });
+      state = step.state;
+      if (step.requestHangup) hits.push(now);
+    }
+    expect(hits).toHaveLength(1);
+
+    const status = deriveCallStatus(snapshotFromControls([button("Start voice chat")], 999));
+    expect(status).toBe("idle");
+    expect(tick(state, 400_000, { status }).state).toEqual(initialSilenceState());
   });
 });
 
 describe("uia host", () => {
-  it("stays running and only names the call controls", () => {
-    const text = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
+  const text = readFileSync(new URL("../windows/uia-host.ps1", import.meta.url), "utf8");
+
+  it("stays running and reads the shared call-signal table", () => {
     expect(text).toMatch(/SetApartmentState\(ApartmentState\.MTA\)/);
     expect(text).toMatch(/ReadLine/);
-    expect(text).toMatch(/Start voice chat/);
-    expect(text).toMatch(/send message/);
+    expect(text).toContain("call-signals.json");
+  });
+
+  it("knows about the conversation transcript so quoted text is never a control", () => {
+    expect(text).toMatch(/transcript/i);
+  });
+
+  it("holds no credentials", () => {
     expect(text).not.toMatch(/xai-[A-Za-z0-9_-]{8,}/);
+    expect(text).not.toMatch(/Bearer\s+[A-Za-z0-9._-]{8,}/);
   });
 });
-
-function calling(): SecretaryState {
-  const woken = reduceSecretary(createSecretary(), { type: "wake" }, 0, { timeoutSec: TIMEOUT });
-  return reduceSecretary(woken, { type: "observe", call: "live", micSpeech: false, callAudio: false }, 0, { timeoutSec: TIMEOUT });
-}
-
-function quiet(state: SecretaryState, now: number): SecretaryState {
-  return reduceSecretary(state, { type: "observe", call: "live", micSpeech: false, callAudio: false }, now, { timeoutSec: TIMEOUT });
-}

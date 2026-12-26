@@ -425,6 +425,27 @@ export function SettingsDialog({
                 onValueCommit={() => void apply(draftRef.current)}
               />
             </div>
+            <div>
+              <div className="setting-row">
+                <Label htmlFor="mic-gate">Mic noise gate</Label>
+                <span className="text-sm text-white/70">{draft.micGate.toFixed(2)}</span>
+              </div>
+              <p className="setting-hint">Higher ignores more room noise so silence is not treated as speech.</p>
+              <Slider
+                id="mic-gate"
+                className="mt-3"
+                min={0.02}
+                max={0.2}
+                step={0.01}
+                value={[draft.micGate]}
+                onValueChange={(value) => {
+                  const next = { ...draftRef.current, micGate: value[0] ?? 0.08 };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onValueCommit={() => void apply(draftRef.current)}
+              />
+            </div>
             <Field label="Transfer phrases" htmlFor="transfer-phrases" hint="One prefix per line.">
               <Textarea id="transfer-phrases" rows={5} value={draft.transferPhrases} onChange={(event) => setDraft({ ...draft, transferPhrases: event.target.value })} onBlur={() => void apply(draftRef.current)} />
             </Field>

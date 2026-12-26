@@ -1,0 +1,614 @@
+/*
+ * room-stage.css
+ * RoomStage backdrop, JARVIS/HUD polish, mic-speaking glow, V1 sleep sizing,
+ * circular holographic avatar screen, living actor motion/lighting and room props.
+ * Imported from SecretaryOverlay.tsx ("../room-stage.css").
+ * Selectors that must beat older rules in styles.css use extra specificity
+ * (not !important), so import order does not matter.
+ *
+ * Living actor layout (position, inset, left/bottom, transform, shadow and
+ * reflection placement) is owned by LivingActor.tsx's injected styles, which
+ * use the normalized --actor-x / --actor-scale values. Do not re-add
+ * position or transform rules for .living-actor, .living-shadow or
+ * .living-reflection here; they fight the injected full-bleed layout.
+ */
+
+@import "./logo-stage.css";
+
+/* ---------- Room stage (full-bleed scene behind the actor) ---------- */
+
+.room-stage {
+  /* Theme variables used by the holo screen, state lighting and actor aura. */
+  --room-horizon: #7fe7ff;
+  --room-glow: rgba(127, 231, 255, 0.38);
+  --room-ambient: rgba(70, 150, 220, 0.18);
+  --room-ambient-opacity: 0.8;
+
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  background: #050b14; /* shown only until the SVG backdrop paints */
+}
+
+.room-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: brightness(0.94) saturate(1);
+  transition: filter 480ms ease;
+}
+
+/* ---------- State lighting ---------- */
+
+/* Ambient light layer above the backdrop, below the floor shadow and actor. */
+.room-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 70% 38% at 50% 60%, var(--room-ambient) 0%, rgba(0, 0, 0, 0) 70%),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0) 55%, var(--room-ambient) 100%);
+  opacity: var(--room-ambient-opacity);
+  transition: opacity 480ms ease, background 480ms ease;
+}
+
+/* Idle: calm cool ambient glow. */
+.room-stage[data-room-state="idle"] {
+  --room-horizon: #6fd3f2;
+  --room-glow: rgba(111, 211, 242, 0.3);
+  --room-ambient: rgba(60, 140, 210, 0.16);
+  --room-ambient-opacity: 0.75;
+}
+
+.room-stage[data-room-state="idle"] .room-backdrop {
+  filter: brightness(0.94) saturate(1);
+}
+
+/* Live: brighter, crisp horizon and grid. */
+.room-stage[data-room-state="live"] {
+  --room-horizon: #9ff0ff;
+  --room-glow: rgba(127, 231, 255, 0.55);
+  --room-ambient: rgba(80, 190, 255, 0.24);
+  --room-ambient-opacity: 0.95;
+}
+
+.room-stage[data-room-state="live"] .room-backdrop {
+  filter: brightness(1.1) saturate(1.22) contrast(1.04);
+}
+
+.room-stage[data-room-state="live"][data-listening="true"] {
+  --room-glow: rgba(150, 240, 255, 0.68);
+  --room-ambient: rgba(100, 205, 255, 0.3);
+  --room-ambient-opacity: 1;
+}
+
+.room-stage[data-room-state="live"][data-listening="true"] .room-backdrop {
+  filter: brightness(1.18) saturate(1.28) contrast(1.05);
+}
+
+/* Subtle rhythmic pulse while the bot is talking. */
+.room-stage[data-room-state="live"][data-talking="true"]::after {
+  animation: room-talk-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes room-talk-pulse {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 1;
+    filter: brightness(1.25);
+  }
+}
+
+/* Sleeping: dim, serene night mode. */
+.room-stage[data-room-state="sleeping"] {
+  --room-horizon: #3f7aa0;
+  --room-glow: rgba(63, 122, 160, 0.18);
+  --room-ambient: rgba(20, 40, 90, 0.35);
+  --room-ambient-opacity: 0.9;
+}
+
+.room-stage[data-room-state="sleeping"] .room-backdrop {
+  filter: brightness(0.55) saturate(0.7);
+}
+
+/* Soft grounded shadow on the perspective floor, under the actor. */
+.room-contact-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 6%;
+  z-index: 1;
+  width: 30%;
+  height: 4.5%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.3) 45%,
+    rgba(0, 0, 0, 0) 72%
+  );
+  filter: blur(3px);
+  transition: width 480ms ease, height 480ms ease, opacity 480ms ease;
+}
+
+/* Sleeping Popp lies lower and wider: wider, softer shadow. */
+.room-stage[data-clip="sleep"] .room-contact-shadow,
+.room-stage:has(.popbot-native-emote[data-clip="sleep"]) .room-contact-shadow {
+  width: 52%;
+  height: 6.5%;
+  bottom: 4%;
+  opacity: 0.85;
+  filter: blur(7px);
+}
+
+/* The actor layer fills the stage; the actor's own box decides its size.
+ * No blend mode is needed any more: the Popp Bot clips carry real alpha. */
+.room-actor {
+  position: absolute;
+  inset: 0;
+  z-index: auto;
+  isolation: auto;
+  pointer-events: none;
+}
+
+/* Bot swap: short portal flash plus crossfade. Runs when the veil mounts or is marked active. */
+.room-swap-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 62%,
+    rgba(127, 231, 255, 0.55) 0%,
+    rgba(40, 120, 190, 0.28) 38%,
+    rgba(4, 12, 24, 0.9) 100%
+  );
+  animation: room-swap-veil 480ms ease-in-out both;
+}
+
+.room-swap-veil[data-active="false"] {
+  animation: none;
+}
+
+@keyframes room-swap-veil {
+  0% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+  45% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+/* ---------- Native emote (Popp Bot): real VP9 yuva420p alpha, normal compositing ---------- */
+
+/* Native emote and shell backgrounds must not paint black over the room. */
+.popbot-shell .popbot-native-emote .emote-stage,
+.popbot-shell .popbot-native-emote .emote-video,
+.popbot-shell .popbot-native-emote .emote-still {
+  background: transparent;
+}
+
+.popbot-shell .popbot-native-emote {
+  z-index: auto;
+  isolation: auto;
+  mix-blend-mode: normal;
+}
+
+.popbot-shell .popbot-native-emote .emote-video,
+.popbot-shell .popbot-native-emote .emote-still {
+  mix-blend-mode: normal;
+}
+
+/* ---------- Circular holographic avatar (other bots' Grok Bot avatars) ---------- */
+/* Logo-style bots (data-portrait-kind="logo") are laid out by logo-stage.css and
+ * override the base rules below; the high-specificity image rules are scoped with
+ * :not([data-portrait-kind="logo"]) so logos are never cropped into a circle. */
+
+.popbot-gif-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* Sizing and placement live on .holo-screen: a 1:1 square centered on the stage.
+ * No 3D tilt, so the circle is never skewed or clipped. The ring and glow live on the frame. */
+.popbot-gif-stage .holo-screen {
+  position: absolute;
+  left: 50%;
+  top: 46%; /* a little above center leaves room for the floor shadow */
+  bottom: auto;
+  width: min(46%, 56vh, 480px);
+  height: auto;
+  aspect-ratio: 1 / 1;
+  perspective: none;
+  transform: translate(-50%, -50%);
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+
+.popbot-gif-stage .holo-screen-frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border: 2px solid var(--room-horizon);
+  border-radius: 50%;
+  background: rgba(4, 12, 24, 0.85);
+  box-shadow: 0 0 32px var(--room-glow), 0 0 70px var(--room-glow), inset 0 0 18px rgba(255, 255, 255, 0.06);
+}
+
+/* Crisp image, no pixelation. */
+.popbot-gif-stage .holo-screen-frame img,
+.popbot-gif-stage .holo-screen img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: auto;
+}
+
+/* Crossfade wrapper fills the circle so both stacked portraits fill it too. */
+.popbot-gif-stage .holo-screen-frame .portrait-swap {
+  width: 100%;
+  height: 100%;
+}
+
+/* Character avatars: fill the circle, keep faces centered (bias toward the top so heads are not cut).
+ * Beats portrait-swap.css (object-fit: contain) and the .secretary-portrait rules in styles.css
+ * (fixed size, max-width/max-height, 36px radius, shadow) by specificity. */
+.popbot-gif-stage:not([data-portrait-kind="logo"]) .holo-screen-frame .portrait-swap > .secretary-portrait,
+.popbot-gif-stage:not([data-portrait-kind="logo"]) .holo-screen-frame .portrait-swap > img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  object-position: center 20%;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: none;
+}
+
+/* Subtle repeating horizontal scanlines over the avatar (clipped to the circle by the frame). */
+.popbot-gif-stage .holo-scanline {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.12;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.55) 0,
+    rgba(255, 255, 255, 0.55) 1px,
+    rgba(0, 0, 0, 0) 1px,
+    rgba(0, 0, 0, 0) 3px
+  );
+  background-size: 100% 12px;
+  animation: holo-scanline-drift 6s linear infinite;
+}
+
+@keyframes holo-scanline-drift {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 0 12px;
+  }
+}
+
+/* A rectangular floor reflection under a circle looks broken: hidden.
+ * The glow and .holo-shadow below ground the avatar instead. */
+.popbot-gif-stage .holo-reflection {
+  display: none;
+}
+
+/* Grounded elliptical floor shadow under the circle. */
+.popbot-gif-stage .holo-shadow {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 70%;
+  height: 8%;
+  margin-top: 3%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0.6) 0%,
+    rgba(0, 0, 0, 0.3) 48%,
+    rgba(0, 0, 0, 0) 72%
+  );
+  filter: blur(4px);
+  z-index: -1;
+}
+
+/* ---------- Living actor: breathing, crossfade, flip, speech aura ---------- */
+/* Position and transform (full-bleed, normalized --actor-x) come from LivingActor.tsx. */
+
+.living-actor {
+  --actor-x: 0px;
+  --actor-y: 0px;
+  --actor-scale: 1;
+  --actor-tilt: 0deg;
+  --speech-glow: 0; /* 0..1, set from voice-gated speech amplitude */
+
+  pointer-events: none;
+  /* Visor / speech aura. */
+  /* Breathing uses the individual translate/scale properties so it never fights
+   * the wander transform set by LivingActor.tsx. */
+  animation: living-breathe 4.2s ease-in-out infinite;
+}
+
+/* Speech aura only while talking/listening: no filter layer at idle (perf). */
+.living-actor[data-living-state="talk"],
+.living-actor[data-living-state="listen"] {
+  filter: drop-shadow(0 0 calc(2px + var(--speech-glow) * 16px) rgba(127, 231, 255, calc(var(--speech-glow) * 0.85)))
+    drop-shadow(0 0 calc(var(--speech-glow) * 30px) rgba(127, 231, 255, calc(var(--speech-glow) * 0.4)));
+}
+
+@keyframes living-breathe {
+  0%,
+  100% {
+    translate: 0 0;
+    scale: 1 1;
+  }
+  50% {
+    translate: 0 -0.7%;
+    scale: 1.006 1.014;
+  }
+}
+
+/* Sleeping: no breathing bob, no aura. */
+.room-stage[data-room-state="sleeping"] .living-actor {
+  animation: none;
+  --speech-glow: 0;
+}
+
+/* Smooth crossfade between clips. */
+.living-clip-fade {
+  opacity: 1;
+  transition: opacity 260ms ease-in-out;
+}
+
+.living-clip-fade[data-fading="true"],
+.living-clip-fade[data-visible="false"] {
+  opacity: 0;
+}
+
+/* Placeholder flip: crisp jump-and-spin arc. */
+.living-actor[data-flip="true"] {
+  animation: living-flip 760ms cubic-bezier(0.3, 0.7, 0.4, 1) 1 both;
+}
+
+@keyframes living-flip {
+  0% {
+    translate: 0 0;
+    rotate: 0deg;
+    scale: 1 1;
+  }
+  15% {
+    translate: 0 2%;
+    rotate: 0deg;
+    scale: 1.03 0.96;
+  }
+  55% {
+    translate: 0 -16%;
+    rotate: 200deg;
+    scale: 1 1;
+  }
+  85% {
+    translate: 0 -2%;
+    rotate: 340deg;
+    scale: 1 1;
+  }
+  100% {
+    translate: 0 0;
+    rotate: 360deg;
+    scale: 1 1;
+  }
+}
+
+.room-stage[data-room-state="sleeping"] .living-reflection {
+  opacity: 0.08;
+}
+
+/* ---------- Room props layer ---------- */
+
+.room-props-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.room-props-layer .room-prop-ball,
+.room-props-layer .room-prop-cat {
+  position: absolute;
+  left: var(--prop-x, 20%);
+  bottom: var(--prop-y, 8%);
+  pointer-events: none;
+  transition: left 900ms cubic-bezier(0.22, 0.61, 0.36, 1), bottom 900ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.room-props-layer .room-prop-ball {
+  width: 6%;
+  aspect-ratio: 1;
+}
+
+.room-props-layer .room-prop-cat {
+  width: 12%;
+}
+
+/* Grounded elliptical shadows beneath each prop. */
+.room-props-layer .room-prop-ball::after,
+.room-props-layer .room-prop-cat::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -12%;
+  z-index: -1;
+  height: 22%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.28) 48%,
+    rgba(0, 0, 0, 0) 72%
+  );
+  filter: blur(2px);
+}
+
+.room-props-layer .room-prop-ball::after {
+  width: 90%;
+}
+
+.room-props-layer .room-prop-cat::after {
+  width: 85%;
+}
+
+.room-props-layer .room-prop-ball img,
+.room-props-layer .room-prop-cat img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* ---------- JARVIS / HUD polish ---------- */
+
+.popbot-shell:not([data-roam="on"]) .popbot-titlebar.popbot-titlebar,
+.popbot-shell:not([data-roam="on"]):has(.popbot-native-emote) .popbot-titlebar.popbot-titlebar {
+  background: rgba(6, 14, 28, 0.72);
+  border-bottom: 1px solid rgba(127, 231, 255, 0.22);
+  box-shadow: 0 1px 0 rgba(127, 231, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
+}
+
+/* Crisp status readout text. */
+.popbot-shell .popbot-titlebar,
+.popbot-shell .popbot-caption {
+  letter-spacing: 0.04em;
+  font-feature-settings: "tnum" 1;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+
+.popbot-shell .popbot-caption {
+  color: #bff3ff;
+  text-shadow: 0 0 8px rgba(127, 231, 255, 0.35);
+}
+
+/* Mic glow only while Jamie is actually speaking (data-speaking set from the overlay tick). */
+.popbot-mic-control[data-speaking="true"] .mic-bars {
+  border-color: #7fe7ff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 14px rgba(127, 231, 255, 0.55);
+}
+
+.popbot-mic-control[data-speaking="true"] .mic-bars span {
+  background: #7fe7ff;
+  box-shadow: 0 0 6px rgba(127, 231, 255, 0.85), 0 0 14px rgba(127, 231, 255, 0.45);
+}
+
+/* ---------- V1 sleep sizing (no stretching) ---------- */
+/* Anchored on the floor; height-driven so the clip keeps its aspect ratio. */
+/* Container width is explicit (aspect ~1.84:1 at 48% height, capped at 82% of stage width)
+ * so the absolutely positioned box has a definite width for its video child to fill. */
+
+/* fix30: sleep.webm is normalized to 640x640 at the same 88.3% foot baseline. */
+.popbot-shell .popbot-native-emote[data-clip="sleep"] {
+  inset: 0;
+}
+
+.popbot-shell .popbot-native-emote[data-clip="sleep"] .emote-stage,
+.popbot-shell .popbot-native-emote[data-clip="sleep"] .emote-video,
+.popbot-shell .popbot-native-emote[data-clip="sleep"] .emote-still {
+  width: auto;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+}
+
+/* ---------- Reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .room-backdrop,
+  .room-contact-shadow,
+  .room-stage::after,
+  .living-shadow,
+  .living-reflection,
+  .room-props-layer .room-prop-ball,
+  .room-props-layer .room-prop-cat {
+    transition: none;
+  }
+
+  /* Wandering becomes a short, gentle move. */
+  .living-actor {
+    transition: transform 200ms linear, filter 160ms ease-out;
+    animation: none;
+  }
+
+  /* No flip spin: a quick opacity blink keeps the cue without the motion. */
+  .living-actor[data-flip="true"] {
+    animation: living-flip-reduced 300ms linear 1 both;
+  }
+
+  @keyframes living-flip-reduced {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.7;
+    }
+  }
+
+  .living-clip-fade {
+    transition-duration: 120ms;
+  }
+
+  .room-stage[data-room-state="live"][data-talking="true"]::after {
+    animation: none;
+  }
+
+  .popbot-gif-stage .holo-scanline {
+    animation: none;
+  }
+
+  .room-swap-veil {
+    animation: room-swap-fade 480ms linear both;
+  }
+
+  @keyframes room-swap-fade {
+    0% {
+      opacity: 0;
+    }
+    50% {
+      opacity: 0.35;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+}

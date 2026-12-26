@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, execFile, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell, Tray } from "electron";
@@ -23,17 +23,19 @@ import { mergeSavedTransferPhrases } from "../bots/phrases";
 import { summonTarget } from "../bots/switcher";
 import { halfLayout } from "../core/layout";
 import { externalHttpsUrl } from "../core/external-link";
+import { chromeMousePassthrough, windowControlEffect } from "../core/window-chrome";
 import { coverLevel, foregroundIsGrok } from "../core/window-cover";
 import { overlayEffect } from "../core/window-policy";
 import { invokeResult, parseLearnedButton, parseUiaPayload } from "../core/uia";
+import { driveCall, grokbotProtocolReady, parseActions } from "../secretary/drive";
 import { wipeBotDesk } from "../botdesk/dispatch";
 import { viewStatus } from "../botdesk/lock";
 import { deskPaths } from "../botdesk/paths";
 import { backupFileName, hangupPhrasesNeedBye, migrateListenWindow, migrateRelease1016, shouldReplacePersona, withBye } from "./persona-migrate";
 import { APP_VISIBLE_NAME, secretaryChrome } from "../secretary/chrome";
-import { driveCall, parseActions } from "../secretary/drive";
 import { migrateSilenceDefault } from "../secretary/silence";
 import { createHostPort, UiaHost } from "./uia-host";
+import { buildSecretaryPollResult, raiseGrokVolumeViaHost, toggleGrokMuteViaHost } from "./secretary-poll";
 import { checkForUpdatesNow, currentUpdateStatus, installDownloadedUpdate, noteDeskActivity, setupUpdates } from "./updates";
 import { startScanHost, stopScanHost } from "./scan-host";
 
@@ -271,7 +273,7 @@ function startForegroundWatch(): void {
       if (name) foregroundWatchFailures = 0;
       const grok = foregroundIsGrok(name) && readSettings().stayAboveGrok;
       const now = Date.now();
-      if (grok && (!grokForeground || now - lastRaise >= 250)) {
+      if (grok && (!grokForeground || now - lastRaise >= 80)) {
         grokForeground = true;
         lastRaise = now;
         log("cover grok foreground");
@@ -364,6 +366,9 @@ function createWindow(): void {
     },
   });
   applyTopmost();
+  win.setMovable(true);
+  win.setIgnoreMouseEvents(false);
+  win.on("restore", () => applyWindowLevel());
   win.setMenu(null);
   const openHttps = (raw: string): boolean => {
     const url = externalHttpsUrl(raw);
@@ -688,7 +693,7 @@ function lastJson(raw: string): Record<string, unknown> | null {
 
 function runCapture(bin: string, args: string[], timeoutMs: number): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { windowsHide: true });
+    const child = spawn(bin, args, { windowsHide: true, env: { ...process.env, POPP_PID: String(process.pid) } });
     let out = "";
     const timer = setTimeout(() => child.kill(), timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => {
@@ -756,7 +761,7 @@ function ensureSidecar(): Promise<void> {
       env: {
         ...process.env,
         GROK_UI_WHISPER_MODEL: process.env.GROK_UI_WHISPER_MODEL?.trim() || "small.en",
-        GROK_UI_WHISPER_PROMPT: `Popp Bot, pop bot, hop bot, up bot, papa bot, pot bot, ${sidecarPrompt()}`.slice(0, 800),
+        GROK_UI_WHISPER_PROMPT: sidecarPrompt().slice(0, 800),
         HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
       },
     });
@@ -1091,18 +1096,24 @@ function registerIpc(): void {
   });
   ipcMain.handle("window:control", (event, action: string) => {
     const window = BrowserWindow.fromWebContents(event.sender);
-    if (!window) return false;
-    if (action === "minimize") {
+    if (!window || window.isDestroyed()) return false;
+    window.setIgnoreMouseEvents(false);
+    window.setMovable(true);
+    const effect = windowControlEffect(String(action));
+    if (effect === "minimize") {
       if (window.isFullScreen()) window.setFullScreen(false);
+      window.setAlwaysOnTop(false);
       window.minimize();
-    }
-    if (action === "close") window.close();
-    if (action === "maximize") {
+    } else if (effect === "close") {
+      window.setAlwaysOnTop(false);
+      window.close();
+    } else if (effect === "toggle-maximize") {
       if (window.isMaximized()) window.unmaximize();
       else window.maximize();
+    } else if (effect === "toggle-fullscreen") {
+      window.setFullScreen(!window.isFullScreen());
     }
-    if (action === "fullscreen") window.setFullScreen(!window.isFullScreen());
-    return window.isFullScreen() || window.isMaximized();
+    return window.isDestroyed() ? false : window.isFullScreen() || window.isMaximized();
   });
   ipcMain.handle("window:topmost", () => {
     if (!win) return false;
@@ -1122,43 +1133,22 @@ function registerIpc(): void {
     if (callCover) raisePopp();
     return callCover;
   });
-  ipcMain.handle("window:passthrough", (_event, on: boolean) => {
+  ipcMain.handle("window:passthrough", () => {
     if (!win || win.isDestroyed()) return;
-    if (on) win.setIgnoreMouseEvents(true, { forward: true });
-    else win.setIgnoreMouseEvents(false);
+    if (chromeMousePassthrough()) return;
+    win.setIgnoreMouseEvents(false);
+    win.setMovable(true);
   });
+  let callVolumeRunner: import("./call-volume-runner").CallVolumeRunner | null = null;
   ipcMain.handle("audio:call-volume", async (_event, level: number) => {
     const { callSessionLevel } = await import("../secretary/call-volume");
     const clamped = callSessionLevel(Number(level));
     if (process.platform !== "win32") return { ok: false, detail: `before=none after=${clamped.toFixed(2)} note=WASAPI runs on Windows. The ceiling is 1.0.` };
-    const script = resource("windows", "session-volume.ps1");
-    const names = ["GrokBot", "Grok Bot"];
-    const details: string[] = [];
-    for (const name of names) {
-      let pids: number[] = [];
-      try {
-        pids = (await import("node:child_process")).execSync(`powershell -NoProfile -Command "(Get-Process -Name '${name}' -ErrorAction SilentlyContinue).Id"`, { encoding: "utf8" })
-          .split(/\s+/)
-          .map((part) => Number(part))
-          .filter((pid) => Number.isInteger(pid) && pid > 0);
-      } catch {
-        pids = [];
-      }
-      for (const pid of pids) {
-        try {
-          const out = (await import("node:child_process")).execSync(
-            `powershell -NoProfile -ExecutionPolicy Bypass -File "${script}" -ProcessId ${pid} -Level ${clamped}`,
-            { encoding: "utf8" },
-          );
-          details.push(out.trim());
-        } catch (error) {
-          details.push(messageOf(error));
-        }
-      }
-    }
-    const detail = details[0] || `before=none after=${clamped.toFixed(2)} note=No Grok Bot audio session yet. ISimpleAudioVolume cannot exceed 1.0.`;
-    log(`call volume ${detail}`);
-    return { ok: details.some((line) => line.includes("found=1")), detail };
+    const { createCallVolumeRunner } = await import("./call-volume-runner");
+    callVolumeRunner ??= createCallVolumeRunner({ scriptPath: resource("windows", "session-volume.ps1") });
+    const result = await callVolumeRunner.apply(clamped);
+    log(`call volume ${result.detail}`);
+    return result;
   });
   ipcMain.handle("shell:openExternal", (_event, raw: string) => {
     const url = externalHttpsUrl(String(raw ?? ""));
@@ -1198,12 +1188,58 @@ function registerIpc(): void {
     const state = parsed?.state === "live" || parsed?.state === "idle" ? parsed.state : "unknown";
     return { ok: parsed?.ok === true, window: parsed?.window === true, state, names };
   });
-  ipcMain.handle("grok:summon", async (_event, url: string) => {
-    const target = summonTarget(String(url ?? ""));
+async function registryKeyExists(key: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile("reg", ["query", key], { windowsHide: true, timeout: 2000 }, (error) => resolve(!error));
+  });
+}
+
+/** HKCU or HKCR. Missing means grokbot:// is not installed, so openExternal must not run. */
+async function grokbotProtocolRegistered(): Promise<boolean> {
+  if (process.platform !== "win32") return false;
+  const hkcu = await registryKeyExists("HKCU\\Software\\Classes\\grokbot");
+  const hkcr = hkcu ? false : await registryKeyExists("HKCR\\grokbot");
+  return grokbotProtocolReady({ hkcu, hkcr });
+}
+
+function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
+ipcMain.handle("grok:summon", async (_event, payload: unknown) => {
+    const request = typeof payload === "string" ? { url: payload, botName: "" } : (payload as { url?: unknown; botName?: unknown; openOnly?: unknown } | null);
+    // fix32 I3: the transfer runner opens the link only and presses Start itself through the persistent UIA host.
+    const openOnly = Boolean(request && typeof request === "object" && (request as { openOnly?: unknown }).openOnly === true);
+    const url = String(request?.url ?? "");
+    const botName = String(request?.botName ?? "");
+    const target = summonTarget(url);
     if (!target.ok) return { ok: false, started: false, message: "That is not a Grok Bot chat link." };
+    const registered = await grokbotProtocolRegistered();
+    log(`summon ${botName || "bot"} registered=${registered}`);
+    if (!registered) return { ok: false, started: false, message: "grokbot-unregistered" };
     try {
       keepOverlayVisible();
-      await shell.openExternal(target.url);
+      raisePopp();
+      const opened = await within(shell.openExternal(target.url).then(() => true), 1500);
+      raisePopp();
+      if (!opened) return { ok: false, started: false, message: "chat-open-timeout" };
+      if (openOnly) {
+        keepOverlayVisible();
+        log(`summon ${botName || "bot"} open-only`);
+        return { ok: true, started: false, message: "" };
+      }
       let invoked: { ok: boolean; method: "invoke" | "click" | "fallback" } = { ok: false, method: "fallback" };
       for (const wait of [200, 350]) {
         await new Promise((resolve) => setTimeout(resolve, wait));
@@ -1227,10 +1263,14 @@ function registerIpc(): void {
     return { ok: invoked.ok, method: invoked.method };
   });
   ipcMain.handle("grok:mute", async (_event, on: boolean) => {
-    const ran = await runUia("invoke", on ? "mute" : "unmute");
-    const invoked = invokeResult(ran.out);
-    log(`uia mute on=${Boolean(on)} ok=${invoked.ok} method=${invoked.method}`);
-    return { ok: invoked.ok, method: invoked.method };
+    const fallback = async () => {
+      const ran = await runUia("invoke", on ? "mute" : "unmute");
+      const invoked = invokeResult(ran.out);
+      return { ok: invoked.ok, method: invoked.method };
+    };
+    const result = await toggleGrokMuteViaHost(uiaHost, Boolean(on), fallback, log);
+    log(`uia mute on=${Boolean(on)} ok=${result.ok} method=${result.method}`);
+    return { ok: result.ok, method: result.method };
   });
   ipcMain.handle("grok:deliver", async (_event, payload: { url?: string; text?: string }) => {
     const target = summonTarget(String(payload?.url ?? ""));
@@ -1371,23 +1411,19 @@ function registerIpc(): void {
   ipcMain.on("chat-cancel", (_event, id: string) => chatJobs.get(id)?.abort());
   ipcMain.on("speak-cancel", (_event, id: string) => speakJobs.get(id)?.abort());
 
+  let grokVolumeRaised = false;
   ipcMain.handle("secretary:poll", async () => {
     try {
       const snap = await uiaHost.request({ cmd: "snapshot" });
       const audio = await uiaHost.request({ cmd: "audio" });
-      return {
-        ok: snap.ok || audio.ok,
-        startName: snap.startName ?? "",
-        hangupName: snap.hangupName ?? "",
-        connecting: snap.connecting === true,
-        windows: snap.windows ?? 0,
-        signals: snap.signals ?? [],
-        candidates: snap.candidates ?? [],
-        titles: snap.titles ?? [],
-        note: snap.note ?? "",
-        renderPeak: audio.renderPeak ?? 0,
-        sessions: (audio.sessions ?? []).map((session) => ({ name: session.name, peak: session.peak, pid: session.pid })),
-      };
+      const result = buildSecretaryPollResult(snap, audio);
+      if (result.hangup && !grokVolumeRaised) {
+        grokVolumeRaised = true;
+        const volume = await raiseGrokVolumeViaHost(uiaHost, log);
+        if (!volume.ok) grokVolumeRaised = false;
+      }
+      if (!result.hangup) grokVolumeRaised = false;
+      return result;
     } catch (error) {
       log(`secretary poll ${messageOf(error)}`);
       return { ok: false, startName: "", hangupName: "", connecting: false, windows: 0, signals: [], candidates: [], renderPeak: 0, sessions: [] };

@@ -1,4 +1,4 @@
-import type { SecretaryAction } from "./machine";
+import type { SecretaryAction } from "./drive";
 
 export interface TransferRace {
   uiAt: number;

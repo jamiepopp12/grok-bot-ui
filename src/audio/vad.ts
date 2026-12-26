@@ -70,7 +70,7 @@ export class EnergyVad {
     let sum = 0;
     for (const sample of frame) sum += sample * sample;
     const rms = Math.sqrt(sum / frame.length);
-    const threshold = Math.max(this.floor * (this.opts.startMultiplier ?? 4), this.opts.absoluteStart ?? 0.05);
+    const threshold = Math.max(this.floor * (this.opts.startMultiplier ?? 4), this.opts.absoluteStart ?? 0.08);
     const voiced = rms >= threshold;
     const endFrames = Math.max(1, Math.ceil((this.opts.endSilenceMs ?? VAD_END_SILENCE_MS) / this.frameMs));
     const minSpeechMs = this.opts.minSpeechMs ?? 450;

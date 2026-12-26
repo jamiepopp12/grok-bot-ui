@@ -1,8 +1,8 @@
-import { isHangupControl, isStartControl, verdictFromSignals } from "./call-signals";
+import { acceptedCallControl } from "./call-signals";
 
 /** The composer shows this only while it is empty. "Send message" must never be clicked. */
 export function isStartVoiceChat(name: string): boolean {
-  return isStartControl(name);
+  return acceptedCallControl({ controlType: "Button", name }) === "start";
 }
 
 export function isSendMessage(name: string): boolean {
@@ -10,16 +10,15 @@ export function isSendMessage(name: string): boolean {
 }
 
 export function isHangupButton(name: string): boolean {
-  return isHangupControl(name);
+  return acceptedCallControl({ controlType: "Button", name }) === "hangup";
 }
 
 export type CallVisual = "live" | "connecting" | "idle" | "unknown";
 
-/** A live signal from any Grok Bot window wins. A progress bar alone is still connecting. */
+/** Live only when the Hang up button is present. Mute, Return, and a missing Start button are not a live call. */
 export function interpretCall(input: { startName: string; hangupName: string; connecting: boolean; signals?: string[] }): CallVisual {
-  return verdictFromSignals({
-    labels: [input.hangupName, input.startName, ...(input.signals ?? [])],
-    connecting: input.connecting,
-    start: isStartVoiceChat(input.startName),
-  });
+  if (isHangupButton(input.hangupName)) return "live";
+  if (input.connecting) return "connecting";
+  if (isStartVoiceChat(input.startName)) return "idle";
+  return "unknown";
 }

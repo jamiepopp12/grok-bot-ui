@@ -12,3 +12,16 @@ export function dozeDue(lastActivityAt: number, now: number, afterSec: number, p
 export function sleepKeepsListening(phase: string): boolean {
   return phase === "idle" || phase === "waking" || phase === "calling" || phase === "transferring" || phase === "hanging-up";
 }
+
+/** Tracks whether `level >= gate` has held continuously for at least `holdMs` ms. */
+export function sustainedAboveGate(
+  since: number | null,
+  level: number,
+  gate: number,
+  now: number,
+  holdMs = 1000,
+): { since: number | null; active: boolean } {
+  if (!(level >= gate)) return { since: null, active: false };
+  const start = since ?? now;
+  return { since: start, active: now - start >= holdMs };
+}

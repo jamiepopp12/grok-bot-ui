@@ -97,6 +97,7 @@ export interface Settings {
   stayAboveGrok: boolean;
   /** Off until Jamie wants a surprise emote during idle. */
   funEmotes: boolean;
+  catMeow: boolean;
   /** Generic electron-updater feed. Empty means updates stay off. */
   updateFeedUrl: string;
   /** Optional per-bot chat addresses. Empty until Jamie saves one. */
@@ -160,6 +161,8 @@ export interface Settings {
   dozeAfterSec: number;
   /** Seconds without Jamie's microphone speech during a live call before hang-up. 0 stays up. */
   callerQuietSec: number;
+  /** Microphone energy gate. Higher ignores more room noise. */
+  micGate: number;
   /** Speak "Sending to…" with local SAPI when no call is up. */
   speakConfirmations: boolean;
   /** Recorded when Jamie clicks the chat box once. */
