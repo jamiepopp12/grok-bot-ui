@@ -34,7 +34,7 @@ import { sidebarQueries } from "../secretary/sidebar";
 import { initialAvatarBinding, liveBotFromLabels, nextAvatarBinding, type AvatarBinding, type AvatarEvent } from "../secretary/avatar";
 import { createLiveBotTracker, transferCurrentBot } from "../secretary/live-bot";
 import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../secretary/notices";
-import { deriveDeskView, type DeskView, type TransferJobView as DeskJob } from "../secretary/presence";
+import { deriveCallUiSync, deriveDeskView, type DeskView, type TransferJobView as DeskJob } from "../secretary/presence";
 import { initialSilenceState, stepSilenceBookkeeping, type SilenceBookkeepingState } from "../secretary/machine";
 import type { Settings } from "../core/types";
 import { MicLoop } from "./audio/mic";
@@ -257,6 +257,8 @@ export function useSecretary(settings: Settings): {
   callLevelRef: { current: number };
   status: GrokCallStatus;
   desk: DeskView;
+  /** fix38: the hang-up button and the Live label, both derived from the same shown status. */
+  callUi: { showEndCall: boolean; showLiveLabel: boolean };
   notices: DeskNotice[];
   confirmedBotId: string;
   muteBadge: MuteBadge;
@@ -591,6 +593,7 @@ export function useSecretary(settings: Settings): {
     const now = Date.now();
     const derived = deriveCallStatus(snap);
     // A poll that is not a real read (host error, no windows, no UIA tree) must not turn a live call idle.
+    // fix38: this hold is bounded (see call-hold.ts), and a Grok-side hang-up (Start back, Hang up gone) ends the call at once.
     const raw = poll as { ok?: unknown; error?: unknown };
     const held = callHoldRef.current.ingest(
       {
@@ -598,6 +601,8 @@ export function useSecretary(settings: Settings): {
         windows: poll.windows,
         treeReady: poll.treeReady,
         hangup: snap.hangup,
+        start: snap.start,
+        endChatModal: snap.endChatModal,
         error: typeof raw.error === "string" && raw.error ? raw.error : undefined,
       },
       derived as HeldStatus,
@@ -660,6 +665,22 @@ export function useSecretary(settings: Settings): {
       const kept = clearErrorsOnStatusChange(noticesRef.current, prev, next);
       if (kept !== noticesRef.current) commitNotices(kept);
       if (next !== "muted" && !localMutedRef.current) muteGateRef.current.reset();
+      if (prev !== "idle" && next === "idle" && !wakeBlocked()) {
+        // fix38: the live call ended (Grok-side hang-up, or an unreadable hold that ran out). Zero sticky delay:
+        // the red button and "Live" go away now and the avatar returns to Popp Bot on this very poll.
+        // A wake/transfer job in flight is exempt (the old call going down is part of the transfer).
+        liveBotRef.current.ended();
+        displayedLiveBotRef.current = null;
+        verifiedJobBotRef.current = null;
+        titleBotRef.current = null;
+        stickyBotRef.current = null;
+        jobEndedAtRef.current = 0;
+        lastJobTargetRef.current = null;
+        cancelHeldNotice();
+        setAvatar({ type: "status-idle" });
+        syncLiveKnown();
+        bridge.deskLog("call ended (grok-side)");
+      }
       if (next === "idle" && !stickyHoldActive()) verifiedJobBotRef.current = null;
       if (next === "idle" && !held.held) replayBufferedWake(now);
       if (next === "live" || next === "muted") {
@@ -928,6 +949,7 @@ export function useSecretary(settings: Settings): {
       liveBotRef.current.verified(outcome.botId);
       syncLiveKnown();
     }
+    // fix38: the job (and with it the transferring/waking phase) clears immediately, success or failure.
     if (jobSeqRef.current === id) setJob(null);
     if (kind === "wake") {
       if (outcome.ok) bridge.deskLog(`call start result ${bot.id} ok`);
@@ -982,6 +1004,13 @@ export function useSecretary(settings: Settings): {
     }
     syncLiveKnown();
     syncIdleAvatar();
+    // fix38: after a failed/timed-out job, resync status strictly from a real Grok Bot read so neither "Live" nor the
+    // red Hang-up button can linger from a runner snapshot while Grok Bot is actually idle.
+    if (!outcome.ok && jobSeqRef.current === id && !jobRef.current) {
+      void refresh().catch((error) => {
+        bridge.deskLog(`resync after ${kind} failure error ${error instanceof Error ? error.message : "failed"}`);
+      });
+    }
   };
 
   const runHangup = async (why: string) => {
@@ -1644,12 +1673,16 @@ export function useSecretary(settings: Settings): {
   const muteLabel = muteView.badge === "muting" ? "Muting…" : muteView.badge === "unmuting" ? "Unmuting…" : null;
   if (effectiveMuted) levelRef.current = 0;
   const micLiveShown = effectiveMuted ? false : micLive;
-  // Never show Live/Muted without a real Hang up read (or a state held from the last confirmed live read).
-  const liveConfirmed = status === "idle" || callHoldRef.current.heldLive() || latestSnapRef.current?.hangup === true;
+  // fix38: Live/Muted (and the red Hang-up button) need a real Hang up read, an open End and chat modal, or a bounded held-live state.
+  // A real read with hangup === false and no modal is never confirmed, so shownStatus is "idle".
+  const snapNow = latestSnapRef.current;
+  const liveConfirmed = snapNow?.hangup === true || snapNow?.endChatModal === true || callHoldRef.current.heldLive();
   const shownStatus: GrokCallStatus = liveConfirmed ? status : "idle";
+  // fix38: the button and the Live label come from this one derivation and can never disagree.
+  const callUi = deriveCallUiSync(shownStatus);
   const dozing = resting && status === "idle";
   // fix37: a live call whose bot is not known (and no wake/transfer in flight) is neutral: plain "Live"/"Muted", Popp Bot avatar.
-  const liveBotUnknown = shownStatus !== "idle" && !job && !liveKnown;
+  const liveBotUnknown = callUi.showLiveLabel && !job && !liveKnown;
   const confirmedBotId = liveBotUnknown ? POPP_BOT_ID : binding.confirmedBotId;
   const avatarName = confirmedBotId !== POPP_BOT_ID ? BOTS.find((bot) => bot.id === confirmedBotId)?.name : undefined;
 
@@ -1711,6 +1744,7 @@ export function useSecretary(settings: Settings): {
     callLevelRef,
     status: shownStatus,
     desk,
+    callUi,
     notices,
     confirmedBotId,
     muteBadge: muteView.badge,

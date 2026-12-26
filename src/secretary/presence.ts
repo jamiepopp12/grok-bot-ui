@@ -18,6 +18,16 @@ export interface DeskView {
   face: CallFace;
 }
 
+/**
+ * fix38: single source of truth for the red Hang-up button and the "Live" / "Muted" label.
+ * Both come from the same live-call status, so they can never disagree:
+ * idle -> no button and no Live label; live or muted -> button and label.
+ */
+export function deriveCallUiSync(status: GrokCallStatus): { showEndCall: boolean; showLiveLabel: boolean } {
+  const live = status !== "idle";
+  return { showEndCall: live, showLiveLabel: live };
+}
+
 export function deriveDeskView(input: {
   status: GrokCallStatus;
   job: TransferJobView | null;
@@ -36,7 +46,9 @@ export function deriveDeskView(input: {
   liveBotUnknown?: boolean;
 }): DeskView {
   const { status, job, dozing, reaction, confirmedBotId, avatarName, phase } = input;
-  const unknownLive = input.liveBotUnknown === true && status !== "idle";
+  // fix38: the Live/Muted label and the hang-up button share this one derivation.
+  const sync = deriveCallUiSync(status);
+  const unknownLive = input.liveBotUnknown === true && sync.showLiveLabel;
   const otherBot = Boolean(confirmedBotId) && confirmedBotId !== "popp-bot" && !unknownLive;
 
   // fix33: a transfer/wake in flight never reads Idle, even while the old call is down and the new one is not up yet.
@@ -47,11 +59,12 @@ export function deriveDeskView(input: {
   if (inFlight) {
     const verb = inFlightWake ? "Calling" : "Transferring";
     badge = { id: "live", label: job?.targetName ? `${verb} · ${job.targetName}` : `${verb}…` };
-  } else if (otherBot && status !== "idle") {
+  } else if (otherBot && sync.showLiveLabel) {
     badge = status === "muted"
       ? { id: "muted", label: avatarName ? `Muted · ${avatarName}` : "Muted" }
       : { id: "live", label: avatarName ? `Live · ${avatarName}` : "Live" };
-  } else if (status === "idle") {
+  } else if (!sync.showLiveLabel) {
+    // fix38: no live call means never a lingering "Live".
     badge = dozing ? { id: "sleeping", label: "Sleeping" } : { id: "idle", label: "Idle" };
   } else if (status === "live") {
     badge = { id: "live", label: "Live" };
