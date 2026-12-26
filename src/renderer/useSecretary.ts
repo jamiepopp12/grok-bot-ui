@@ -11,7 +11,7 @@ import { createMuteInterlock, muteGateActive, type MuteBadge, type MuteView, typ
 import { shortNameCommand } from "../secretary/short-name";
 import { createCallHold, type HeldStatus } from "../secretary/call-hold";
 import { detectLiveBotFromSpeech } from "../secretary/live-identity";
-import { findTransferLead, parseExplicitTransferCommand } from "../secretary/target-match";
+import { findTransferLead, liveLineRoute, parseExplicitTransferCommand } from "../secretary/target-match";
 /** Maps settings onto WakeTune. Only fields WakeTune defines are passed (threshold); wakeSensitivity has no WakeTune field. */
 function wakeTuneFrom(settings: { wakeThreshold?: number | null }): { threshold?: number } {
   return typeof settings.wakeThreshold === "number" ? { threshold: settings.wakeThreshold } : {};
@@ -1020,10 +1020,14 @@ export function useSecretary(settings: Settings): {
   /** Live (or held live) call: explicit loose transfer commands and the Popp Bot wake phrase. True when consumed. */
   const liveCallCommand = (text: string, now: number): boolean => {
     if (statusRef.current === "idle" && !callHoldRef.current.heldLive()) return false;
-    const cmd = parseExplicitTransferCommand(text);
-    // fix32 F3: a bare full label ("Mr. Smithers, Personal Assistant") heard as bot speech/echo never moves the call.
-    if (cmd.kind === "transfer" && !findTransferLead(text) && isBotSpeech(text, now)) {
-      bridge.deskLog(`transfer ${cmd.botId} ignored bot speech (bare label) text=${text.slice(0, 80)}`);
+    // fix34: a transfer phrase anywhere in the line is decided here, before the wake check at the bottom. A handled
+    // transfer returns true, so the line is never buffered (or replayed later) as a wake.
+    const route = liveLineRoute(text, () => isBotSpeech(text, now));
+    const cmd = route.cmd;
+    if (cmd.kind === "transfer" && route.via === "mid-sentence") bridge.deskLog(`transfer ${cmd.botId} mid-sentence phrase heard text=${text.slice(0, 80)}`);
+    // fix32 F3 + fix34: a bare full label or a mid-sentence phrase heard as bot speech/echo never moves the call, and is no wake.
+    if (cmd.kind === "transfer" && route.ignoredBot) {
+      bridge.deskLog(`transfer ${cmd.botId} ignored bot speech (${route.via === "mid-sentence" ? "mid-sentence" : "bare label"}) text=${text.slice(0, 80)}`);
       return true;
     }
     if (cmd.kind === "tie") {

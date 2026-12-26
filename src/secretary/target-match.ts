@@ -694,7 +694,7 @@ export function fullRosterLabel(text: string, roster: readonly DeskBot[] = BOTS)
   return hits.size === 1 ? ([...hits][0] ?? null) : null;
 }
 
-export function parseExplicitTransferCommand(
+function parseAnchoredTransfer(
   transcript: string,
   roster: readonly DeskBot[] = BOTS,
 ): TransferCommand {
@@ -716,6 +716,83 @@ export function parseExplicitTransferCommand(
     return { kind: "tie", candidates: r.candidates, question };
   }
   return { kind: "none" };
+}
+
+/**
+ * An explicit transfer command: an anchored lead ("send me to Homer", fillers and "Popp Bot," allowed) or, failing
+ * that, a strong phrase mid-sentence (parseMidSentenceTransfer).
+ */
+export function parseExplicitTransferCommand(
+  transcript: string,
+  roster: readonly DeskBot[] = BOTS,
+): TransferCommand {
+  const anchored = parseAnchoredTransfer(transcript, roster);
+  return anchored.kind === "none" ? parseMidSentenceTransfer(transcript, roster) : anchored;
+}
+
+/**
+ * Strong phrases accepted mid-sentence on a live call ("No, I'm just showing them the app. Send me back to PopBot.").
+ * Only "me" forms: "transferring you to" / "I'll send you to" is a bot narrating, never Jamie asking. Bare "back to" and
+ * "go back to" are ordinary speech ("I'll get back to you"), so they count only when an EXACT roster name follows.
+ */
+const MID_LEADS = [
+  "send me(?: (?:back|over|through))* (?:to|into)",
+  "transfer me(?: back| over)? (?:to|into)",
+  "switch me(?: back| over)? to",
+  "put me through to",
+  "patch me through to",
+  "connect me(?: back)? (?:to|with)",
+  "go back to",
+  "back to",
+].join("|");
+/** Question or narration wording in the few words before the lead ("do you want me to", "when I say", "I'm going to"). */
+const MID_BLOCK =
+  /(?:^| )(?:(?:can|could|would|will|should|shall|do|does|did|are|is|am) (?:you|i|we|they|he|she)|(?:want|wants|like|need) me to|(?:i|you|we|they|he|she|to|will|would|can|could) (?:say|said|says|saying|tell|told|ask|asked|asking|telling)|going to|gonna|about to|ill|i will|we will|trying to)(?: |$)/;
+/** A lead right after "you/him/her/them/us" is about someone else ("transferring you back to Claude"). */
+const MID_BLOCK_END = /(?:^| )(?:you|him|her|them|us)$/;
+const MID_SENTENCE = /[^.!?;\n]+[.!?;]*/g;
+
+/** A strong transfer phrase anywhere in the line (fix34). Questions, narration and ties never dispatch. */
+export function parseMidSentenceTransfer(raw: string, roster: readonly DeskBot[] = BOTS): TransferCommand {
+  const sentences = raw.replace(/\b(mr|mrs|ms|dr|prof)\./gi, "$1").match(MID_SENTENCE) ?? [];
+  for (const sentence of sentences) {
+    if (sentence.includes("?")) continue; // a question, even a polite one, never moves a call mid-sentence
+    const t = norm(sentence).replace(HEAD, "").replace(TRAILING, "");
+    if (!t || MESSAGE_HEAD.test(t) || QUESTION_HEAD.test(t)) continue;
+    const re = new RegExp(`(?:^| )(${MID_LEADS})(?= |$)`, "g");
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(t)) !== null) {
+      const before = t.slice(0, m.index).split(" ").filter(Boolean).slice(-6).join(" ");
+      if (MID_BLOCK.test(before) || MID_BLOCK_END.test(before)) continue;
+      const tail = t.slice(m.index + m[0].length).trim();
+      if (!tail) continue;
+      const strict = m[1] === "back to" || m[1] === "go back to";
+      const r = resolveLooseTarget(tail, roster, strict ? { fuzzy: false, maxStart: 0 } : { maxStart: 0 });
+      if (r.kind !== "match") continue;
+      // bare "back to": the name must be (nearly) all that is left ("back to Claude"), not a sentence that starts with one
+      const words = tail.split(" ").filter((w) => w && !DROP.has(w)).length;
+      if (strict && words > r.matchedAlias.split(" ").length + 1) continue;
+      return { kind: "transfer", botId: r.botId, botName: r.botName, score: r.score };
+    }
+  }
+  return { kind: "none" };
+}
+
+export interface LiveLineRoute {
+  cmd: TransferCommand;
+  /** none: no transfer. anchored: lead at the start. bare-label: a full roster label or garbled lead. mid-sentence: fix34. */
+  via: "none" | "anchored" | "bare-label" | "mid-sentence";
+  /** The line looks like bot speech/echo (and is not an anchored command): it must not move the call, and it is no wake. */
+  ignoredBot: boolean;
+}
+
+/** The live-call transfer decision as a pure function (liveCallCommand in useSecretary). botSpeech is asked lazily. */
+export function liveLineRoute(text: string, botSpeech: () => boolean, roster: readonly DeskBot[] = BOTS): LiveLineRoute {
+  const anchored = parseAnchoredTransfer(text, roster);
+  const cmd = anchored.kind === "none" ? parseMidSentenceTransfer(text, roster) : anchored;
+  let via: LiveLineRoute["via"] = "none";
+  if (cmd.kind !== "none") via = anchored.kind === "none" ? "mid-sentence" : findTransferLead(text) ? "anchored" : "bare-label";
+  return { cmd, via, ignoredBot: cmd.kind === "transfer" && via !== "anchored" && botSpeech() };
 }
 
 const SPLIT_MAX_TOKENS = 4; // a name after a bare lead is short ("Claude", "Mr. Smithers Personal Assistant")
