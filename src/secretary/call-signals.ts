@@ -40,6 +40,15 @@ export function deriveCallStatus(s: GrokUiState): GrokCallStatus {
   return s.mute === "on" ? "muted" : "live";
 }
 
+/**
+ * fix38b: the End chat modal keeps a call live only when the call was already live/muted before the modal appeared.
+ * A modal that shows up while Popp is idle (for example during a transfer, after the old call was hung up) is not a live call.
+ * `prev` is the status shown before this read.
+ */
+export function modalKeepsLive(prev: GrokCallStatus, s: GrokUiState): boolean {
+  return s.treeReady && s.endChatModal === true && !s.hangup && prev !== "idle";
+}
+
 function norm(value: string): string {
   return value.trim().toLowerCase();
 }

@@ -20,6 +20,7 @@ function wakeTuneFrom(settings: { wakeThreshold?: number | null }): { threshold?
 
 import {
   deriveCallStatus,
+  modalKeepsLive,
   snapshotFromControls,
   type GrokCallStatus,
   type GrokMuteState,
@@ -591,7 +592,17 @@ export function useSecretary(settings: Settings): {
 
   const ingest = (snap: GrokUiState, poll: PollResult, token: SnapshotToken) => {
     const now = Date.now();
-    const derived = deriveCallStatus(snap);
+    const derivedBase = deriveCallStatus(snap);
+    // fix38b: the End chat modal keeps a call live only if the call was already live/muted before the modal appeared.
+    // A modal that appears while Popp is idle (e.g. during a transfer, after the old call was hung up) is not a live call.
+    const modalHeld = modalKeepsLive(statusRef.current, snap);
+    const modalWhileIdle = snap.treeReady && snap.endChatModal && !snap.hangup && statusRef.current === "idle";
+    let derived: GrokCallStatus = derivedBase;
+    if (modalWhileIdle) {
+      derived = "idle";
+    } else if (modalHeld && derivedBase === "idle") {
+      derived = snap.mute === "on" ? "muted" : "live";
+    }
     // A poll that is not a real read (host error, no windows, no UIA tree) must not turn a live call idle.
     // fix38: this hold is bounded (see call-hold.ts), and a Grok-side hang-up (Start back, Hang up gone) ends the call at once.
     const raw = poll as { ok?: unknown; error?: unknown };
@@ -602,7 +613,8 @@ export function useSecretary(settings: Settings): {
         treeReady: poll.treeReady,
         hangup: snap.hangup,
         start: snap.start,
-        endChatModal: snap.endChatModal,
+        // fix38b: a modal that appeared while idle must not look like a live call to call-hold either.
+        endChatModal: modalWhileIdle ? false : snap.endChatModal,
         error: typeof raw.error === "string" && raw.error ? raw.error : undefined,
       },
       derived as HeldStatus,
