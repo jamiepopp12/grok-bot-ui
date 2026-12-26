@@ -5,6 +5,13 @@ export interface StepGuardOptions {
   readTimeoutMs?: number;
   /** Per-call timeout for clicks/drive actions. Default 12000. */
   actionTimeoutMs?: number;
+  /** Max retries after a snapshot timeout or error (so up to 1 + snapshotRetries attempts). Default 3. */
+  snapshotRetries?: number;
+  /**
+   * Sleep (ms) before retry N (1-based) is backoff[N - 1], falling back to 1500 past the end of the list.
+   * A value of 0 skips the sleep. Default [400, 800, 1500].
+   */
+  snapshotBackoffMs?: readonly number[];
   /** Optional timer injection for tests. */
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (h: unknown) => void;
@@ -79,6 +86,12 @@ export function withStepTimeout<T>(
 
 const SLOW_LOG_MS = 1500;
 
+/** fix37: snapshot retries after a timeout/error (was 1). */
+const DEFAULT_SNAPSHOT_RETRIES = 3;
+/** fix37: sleep before retry N is [N - 1]; past the end of the list the last-resort value below is used. */
+const DEFAULT_SNAPSHOT_BACKOFF_MS: readonly number[] = [400, 800, 1500];
+const SNAPSHOT_BACKOFF_FALLBACK_MS = 1500;
+
 type ActionKey =
   | "clickHangup"
   | "openDeepLink"
@@ -103,6 +116,15 @@ export function guardPort(
   const actionMs = opts.actionTimeoutMs ?? 12000;
   const timers: StepTimers = { setTimer: opts.setTimer, clearTimer: opts.clearTimer };
 
+  const rawRetries = opts.snapshotRetries ?? DEFAULT_SNAPSHOT_RETRIES;
+  const maxRetries = Number.isFinite(rawRetries) ? Math.max(0, Math.floor(rawRetries)) : DEFAULT_SNAPSHOT_RETRIES;
+  const backoffList = opts.snapshotBackoffMs ?? DEFAULT_SNAPSHOT_BACKOFF_MS;
+  /** Backoff before retry `attempt` (1-based). Returns 0 when no sleep is wanted. */
+  const backoffFor = (attempt: number): number => {
+    const v = backoffList[attempt - 1] ?? SNAPSHOT_BACKOFF_FALLBACK_MS;
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  };
+
   /** Run one underlying call with a timeout; log only if slow (and not timed out). */
   async function timed<T>(step: string, ms: number, call: () => Promise<T>): Promise<T> {
     const start = port.now();
@@ -123,23 +145,27 @@ export function guardPort(
   const snapshot: UiaPort["snapshot"] = (async (...args: unknown[]) => {
     const call = () =>
       (port.snapshot as (...a: unknown[]) => Promise<unknown>).apply(port, args);
-    try {
-      return await timed("snapshot", readMs, call);
-    } catch (e1) {
-      if (e1 instanceof StepTimeoutError) {
-        log(`transfer-guard snapshot timeout ms=${readMs} retry 1/1`);
-      } else {
-        log(`transfer-guard snapshot error=${errText(e1)} retry 1/1`);
-      }
+    for (let attempt = 0; ; attempt += 1) {
       try {
         return await timed("snapshot", readMs, call);
-      } catch (e2) {
-        if (e2 instanceof StepTimeoutError) {
-          log(`transfer-guard snapshot timeout ms=${readMs}`);
-        } else {
-          log(`transfer-guard snapshot error=${errText(e2)}`);
+      } catch (e) {
+        if (attempt >= maxRetries) {
+          // Out of retries: log the final failure and let the caller decide.
+          if (e instanceof StepTimeoutError) {
+            log(`transfer-guard snapshot timeout ms=${readMs}`);
+          } else {
+            log(`transfer-guard snapshot error=${errText(e)}`);
+          }
+          throw e;
         }
-        throw e2;
+        const next = attempt + 1;
+        if (e instanceof StepTimeoutError) {
+          log(`transfer-guard snapshot timeout ms=${readMs} retry ${next}/${maxRetries}`);
+        } else {
+          log(`transfer-guard snapshot error=${errText(e)} retry ${next}/${maxRetries}`);
+        }
+        const wait = backoffFor(next);
+        if (wait > 0) await port.sleep(wait);
       }
     }
   }) as UiaPort["snapshot"];

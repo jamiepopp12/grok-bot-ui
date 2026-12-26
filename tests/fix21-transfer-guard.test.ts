@@ -52,23 +52,27 @@ describe("guardPort", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("retries a hung snapshot once and returns the retry result", async () => {
+  // fix37: snapshot retries are now 3 (was 1), with a 400 ms backoff before the first retry.
+  it("retries a hung snapshot (fix37: up to 3 retries with backoff) and returns the retry result", async () => {
     const snap = vi.fn().mockImplementationOnce(never).mockImplementationOnce(async () => STATE);
     const { port, lines } = guarded({ snapshot: snap });
     const p = port.snapshot();
-    await vi.advanceTimersByTimeAsync(READ_MS + 1);
+    // First attempt times out at READ_MS, then the 400 ms backoff, then the second attempt resolves at once.
+    await vi.advanceTimersByTimeAsync(READ_MS + 400 + 1);
     await expect(p).resolves.toBe(STATE);
     expect(snap).toHaveBeenCalledTimes(2);
-    expect(lines.join("\n")).toContain("retry 1/1");
+    expect(lines.join("\n")).toContain("retry 1/3");
   });
 
-  it("rejects with StepTimeoutError when the snapshot hangs twice", async () => {
+  // fix37: 1 initial attempt + 3 retries = 4 attempts, with backoff 400 + 800 + 1500 between them.
+  it("rejects with StepTimeoutError when the snapshot hangs on every attempt (1 + 3 retries)", async () => {
     const snap = vi.fn(never);
-    const { port } = guarded({ snapshot: snap });
+    const { port, lines } = guarded({ snapshot: snap });
     const assertion = expect(port.snapshot()).rejects.toBeInstanceOf(StepTimeoutError);
-    await vi.advanceTimersByTimeAsync(READ_MS * 2 + 10);
+    await vi.advanceTimersByTimeAsync(READ_MS * 4 + 400 + 800 + 1500 + 10);
     await assertion;
-    expect(snap).toHaveBeenCalledTimes(2);
+    expect(snap).toHaveBeenCalledTimes(4);
+    expect(lines.join("\n")).toContain("retry 3/3");
   });
 
   it("resolves step-timeout for a hung click, without retrying", async () => {

@@ -15,8 +15,8 @@ export type AvatarEvent =
   | { type: "live-observed"; botId: string };
 
 /**
- * The avatar follows a verified transfer/wake job, an explicit manual pick, or the return to idle.
- * Nothing else changes it, so a live window label can never pull a transferred call back to Popp Bot.
+ * The avatar follows a verified transfer/wake job, an explicit manual pick, the return to idle,
+ * or a bot observed in Grok Bot's live UI (window title / active row / chat header).
  */
 export function nextAvatarBinding(current: AvatarBinding, event: AvatarEvent): AvatarBinding {
   if (event.type === "live-observed") {
@@ -59,9 +59,25 @@ function onlyBot(labels: string[]): string | null {
 }
 
 /**
- * The bot named by the live Grok Bot window. Several sidebar names at once are not a choice.
- * Informational only: do not feed this into nextAvatarBinding.
+ * A label that marks the live / active / selected row or the chat header of the call.
+ * A timer ("3:07"), or one of the live-call words.
+ */
+const LIVE_MARKER =
+  /\b\d+:\d{2}\b|\blive\b|voice chat|\bin call\b|\bactive\b|\bselected\b|\bcalling\b|\bconnected\b|return to the voice chat|chat header|header:/i;
+
+/**
+ * The bot named by Grok Bot's live UI. Several bot names at once are not a choice.
+ *  1. A window title naming a single bot.
+ *  2. A live-marked label (timer, live, voice chat, in call, active, selected, calling, connected,
+ *     return to the voice chat, chat header, header:) naming exactly one bot across the marked labels.
+ *  3. Fallback: only one bot appears in all labels (e.g. the chat header).
+ * Informational only: do not feed this into nextAvatarBinding for a stale guess; callers decide.
  */
 export function liveBotFromLabels(titles: string[], labels: string[]): string | null {
-  return onlyBot(titles) ?? onlyBot(labels);
+  const fromTitle = onlyBot(titles);
+  if (fromTitle) return fromTitle;
+  const marked = labels.filter((label) => typeof label === "string" && LIVE_MARKER.test(label));
+  const fromMarked = onlyBot(marked);
+  if (fromMarked) return fromMarked;
+  return onlyBot(labels);
 }

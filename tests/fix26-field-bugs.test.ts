@@ -186,8 +186,12 @@ describe("fix26 #3: LivingActor walking, z-index, wake", () => {
 describe("fix26 #4: transfer avatar uses titles only", () => {
   const src = readSrc("src/renderer/useSecretary.ts");
 
-  it("calls liveBotFromLabels(poll.titles ?? [], [])", () => {
-    expect(src).toMatch(/liveBotFromLabels\(\s*poll\.titles\s*\?\?\s*\[\]\s*,\s*\[\]\s*\)/);
+  // fix37: superseded. The poll now passes poll.labels too, so a sidebar row with a timer / Live marker
+  // can identify the bot (liveBotFromLabels only trusts marked rows or a single-bot header).
+  it("calls liveBotFromLabels(poll.titles ?? [], poll.labels ?? [])", () => {
+    expect(src).toMatch(
+      /liveBotFromLabels\(\s*poll\.titles\s*\?\?\s*\[\]\s*,\s*(?:poll\.labels\s*\?\?\s*\[\]|pollLabelsOf\(poll\))\s*\)/,
+    );
   });
 
   it("never feeds poll.candidates or poll.signals into liveBotFromLabels", () => {

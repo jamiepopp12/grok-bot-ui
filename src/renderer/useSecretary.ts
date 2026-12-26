@@ -117,20 +117,22 @@ export function hasLiveCallSigns(
 }
 
 /**
- * Screen lock. Mid-call (status not idle, or the End and chat modal open) only a verified transfer or a confirmed call end
- * may switch the avatar. The one exception is a self-intro while the live bot is still unknown (null) or Popp Bot.
+ * Screen lock. Mid-call (status not idle, or the End and chat modal open) only a verified transfer, a confirmed call end,
+ * or a bot observed in Grok Bot's own UI (window title / active row / chat header) may switch the avatar.
+ * The one other exception is a self-intro while the live bot is still unknown (null) or Popp Bot.
  * A bot name mentioned in speech never switches the avatar. A wake switches only when no call is live.
  */
 export function canSwitchAvatarMidCall(opts: {
   status: string;
   endChatModal: boolean;
   currentBotId: string | null;
-  reason: "transfer-verified" | "call-ended" | "self-intro" | "speech-mention" | "wake";
+  reason: "transfer-verified" | "call-ended" | "self-intro" | "ui-observed" | "speech-mention" | "wake";
 }): boolean {
   const midCall = opts.status !== "idle" || opts.endChatModal;
   switch (opts.reason) {
     case "transfer-verified":
     case "call-ended":
+    case "ui-observed":
       return true;
     case "self-intro":
       return opts.currentBotId === null || opts.currentBotId === POPP_BOT_ID;
@@ -139,6 +141,12 @@ export function canSwitchAvatarMidCall(opts: {
     default:
       return false;
   }
+}
+
+/** Sidebar/chat-header labels from the poll (empty when the host does not send any). */
+function pollLabelsOf(poll: PollResult): string[] {
+  const raw = (poll as { labels?: unknown }).labels;
+  return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : [];
 }
 
 const MESSAGE_LINE =
@@ -264,6 +272,8 @@ export function useSecretary(settings: Settings): {
   const [polled, setPolled] = useState(false);
   const [job, setJobState] = useState<DeskJob | null>(null);
   const [binding, setBinding] = useState<AvatarBinding>(() => initialAvatarBinding());
+  /** fix37: true once the live bot tracker knows who is on the call (observed, verified, or self-intro). */
+  const [liveKnown, setLiveKnown] = useState(false);
   const [notices, setNotices] = useState<DeskNotice[]>([]);
   const [micReady, setMicReady] = useState(true);
   const [heard, setHeard] = useState(0);
@@ -438,6 +448,12 @@ export function useSecretary(settings: Settings): {
     setBinding(next);
   };
 
+  /** fix37: mirrors "does the live bot tracker know who is on the call" into render state (so the badge can go neutral / named). */
+  const syncLiveKnown = () => {
+    const known = liveBotRef.current.get() !== null;
+    setLiveKnown((was) => (was === known ? was : known));
+  };
+
   /**
    * Back to Popp Bot only when idle and nothing is in flight. A transfer's brief idle must not flicker the avatar.
    * Never while the End and chat modal is open (the call is still there).
@@ -485,6 +501,7 @@ export function useSecretary(settings: Settings): {
     displayedLiveBotRef.current = match.botId;
     liveBotRef.current.observed(match.botId);
     if (match.botId !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: match.botId });
+    syncLiveKnown();
     bridge.deskLog(`live bot ${match.botId} from speech ${match.kind}`);
     return true;
   };
@@ -662,38 +679,64 @@ export function useSecretary(settings: Settings): {
       }
     }
 
+    // fix37: the bot named by Grok Bot's own UI (window title, then live-marked rows / chat header, then a lone bot in the labels).
+    const uiBot: string | null = next !== "idle" ? liveBotFromLabels(poll.titles ?? [], pollLabelsOf(poll)) : null;
+
     if (prev === "idle" && next !== "idle") {
       const failed = lastFailedStartRef.current;
       if (failed && now - failed.at <= 30_000 && !jobRef.current) {
         lastFailedStartRef.current = null;
-        setAvatar({ type: "job-verified", botId: failed.botId });
-        displayedLiveBotRef.current = failed.botId;
-        bridge.deskLog(`${failed.kind} verified ${failed.botId} late`);
+        // The UI is the truth when it names a bot; otherwise the bot whose start just failed late is the one that came up.
+        const target = uiBot ?? failed.botId;
+        if (uiBot) titleBotRef.current = uiBot;
+        setAvatar({ type: "job-verified", botId: target });
+        displayedLiveBotRef.current = target;
+        liveBotRef.current.observed(target);
+        bridge.deskLog(`${failed.kind} verified ${target} late${uiBot && uiBot !== failed.botId ? ` (ui observed, start was ${failed.botId})` : ""}`);
         commitNotices(noticesRef.current.filter((n) => n.text !== "Couldn't start call"));
       } else if (!jobRef.current) {
-        // Window titles only: sidebar candidates/signals contain other bots' names.
-        const observed = liveBotFromLabels(poll.titles ?? [], []);
-        // Only a window title proves which bot is live. The guess below is for the avatar display only.
-        if (observed) {
-          titleBotRef.current = observed;
-          displayedLiveBotRef.current = observed;
-          liveBotRef.current.observed(observed);
+        // fix37: never reuse a stale previous live bot on idle->live. Only the UI, or a transfer verified in this hold, names the bot.
+        const verified = verifiedJobBotRef.current;
+        if (uiBot) {
+          titleBotRef.current = uiBot;
+          displayedLiveBotRef.current = uiBot;
+          liveBotRef.current.observed(uiBot);
+          if (uiBot !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: uiBot });
+          bridge.deskLog(`live bot ${uiBot} from ui (call came up)`);
+        } else if (verified) {
+          titleBotRef.current = null;
+          displayedLiveBotRef.current = verified;
+          liveBotRef.current.verified(verified);
+          if (verified !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: verified });
+          bridge.deskLog(`live bot ${verified} from verified transfer (call came up)`);
+        } else {
+          // Unknown: clear anything stale and go neutral (plain "Live", Popp Bot avatar) until the UI or a self-intro names the bot.
+          liveBotRef.current.ended();
+          displayedLiveBotRef.current = null;
+          titleBotRef.current = null;
+          if (avatarRef.current.confirmedBotId !== POPP_BOT_ID) setAvatar({ type: "live-observed", botId: POPP_BOT_ID });
+          // An intro heard just before the call was detected may name the bot (the live bot is unknown now, so speech may identify it).
+          const spoken = replayHeardForLiveBot(now);
+          if (!spoken) bridge.deskLog("live bot unknown; label stays plain Live");
         }
-        // Speech wins over a stale guess: an intro heard just before the call was detected (live bot still unidentified).
-        const spoken = !observed && replayHeardForLiveBot(now);
-        // No job and no verified job means Popp Bot did not start this call: never default to popp-bot.
-        const target = observed ?? verifiedJobBotRef.current ?? (stickyHoldActive() ? lastJobTargetRef.current : null) ?? displayedLiveBotRef.current;
-        if (!spoken && target && target !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: target });
-        if (!spoken && !target) bridge.deskLog("live bot unknown; label stays plain Live");
       }
     } else if (next !== "idle" && !jobRef.current) {
-      // Window titles only: never let noisy sidebar labels overwrite a transferred bot.
-      const observed = liveBotFromLabels(poll.titles ?? [], []);
-      if (observed && observed !== titleBotRef.current) {
-        titleBotRef.current = observed;
-        displayedLiveBotRef.current = observed;
-        liveBotRef.current.observed(observed);
-        if (observed !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: observed });
+      // fix37: on every poll while live the screen follows the bot found in Grok Bot's UI.
+      if (
+        uiBot &&
+        canSwitchAvatarMidCall({
+          status: next,
+          endChatModal: snap.endChatModal,
+          currentBotId: liveBotRef.current.get(),
+          reason: "ui-observed",
+        })
+      ) {
+        const changed = uiBot !== liveBotRef.current.get() || uiBot !== titleBotRef.current;
+        titleBotRef.current = uiBot;
+        displayedLiveBotRef.current = uiBot;
+        liveBotRef.current.observed(uiBot);
+        if (uiBot !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: uiBot });
+        if (changed) bridge.deskLog(`live bot ${uiBot} from ui`);
       }
     }
 
@@ -719,6 +762,7 @@ export function useSecretary(settings: Settings): {
       }
     }
 
+    syncLiveKnown();
     syncIdleAvatar();
   };
 
@@ -879,6 +923,11 @@ export function useSecretary(settings: Settings): {
     }
 
     pendingRef.current -= 1;
+    // fix37: record the verified live bot before the job clears, so the badge never flashes a neutral "Live" in between.
+    if (outcome.ok) {
+      liveBotRef.current.verified(outcome.botId);
+      syncLiveKnown();
+    }
     if (jobSeqRef.current === id) setJob(null);
     if (kind === "wake") {
       if (outcome.ok) bridge.deskLog(`call start result ${bot.id} ok`);
@@ -890,7 +939,6 @@ export function useSecretary(settings: Settings): {
 
     if (outcome.ok) {
       verifiedJobBotRef.current = outcome.botId;
-      liveBotRef.current.verified(outcome.botId);
       displayedLiveBotRef.current = outcome.botId;
       if (jobSeqRef.current === id) {
         stickyBotRef.current = { botId: outcome.botId, until: Number.POSITIVE_INFINITY };
@@ -932,6 +980,7 @@ export function useSecretary(settings: Settings): {
         addNotice(text);
       }
     }
+    syncLiveKnown();
     syncIdleAvatar();
   };
 
@@ -960,6 +1009,7 @@ export function useSecretary(settings: Settings): {
       bridge.deskLog(`hangup error ${result.reason ?? "failed"}`);
       addNotice("Couldn't hang up");
     }
+    syncLiveKnown();
     syncIdleAvatar();
   };
 
@@ -1598,7 +1648,10 @@ export function useSecretary(settings: Settings): {
   const liveConfirmed = status === "idle" || callHoldRef.current.heldLive() || latestSnapRef.current?.hangup === true;
   const shownStatus: GrokCallStatus = liveConfirmed ? status : "idle";
   const dozing = resting && status === "idle";
-  const confirmedBotId = binding.confirmedBotId;
+  // fix37: a live call whose bot is not known (and no wake/transfer in flight) is neutral: plain "Live"/"Muted", Popp Bot avatar.
+  const liveBotUnknown = shownStatus !== "idle" && !job && !liveKnown;
+  const confirmedBotId = liveBotUnknown ? POPP_BOT_ID : binding.confirmedBotId;
+  const avatarName = confirmedBotId !== POPP_BOT_ID ? BOTS.find((bot) => bot.id === confirmedBotId)?.name : undefined;
 
   const phase: SecretaryViewState["phase"] =
     job?.kind === "wake" ? "waking" : job?.kind === "transfer" ? "transferring" : shownStatus === "idle" ? "idle" : "calling";
@@ -1608,6 +1661,8 @@ export function useSecretary(settings: Settings): {
     job,
     phase,
     confirmedBotId,
+    avatarName,
+    liveBotUnknown,
     dozing,
     grokTalking: callTalking,
     micTalking: micLiveShown,

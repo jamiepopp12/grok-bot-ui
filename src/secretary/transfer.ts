@@ -95,6 +95,10 @@ export interface TransferRunnerOptions {
   modalTimeoutMs?: number;
   startTimeoutMs?: number;
   verifyTimeoutMs?: number;
+  /** fix37: max snapshot-timeout retries inside the verify stage. Default 4. */
+  verifySnapshotRetries?: number;
+  /** fix37: sleep (ms) before verify snapshot retry N (1-based) is [N - 1]; past the end the last entry is reused. Default [500, 1000, 1500]. */
+  verifySnapshotBackoffMs?: readonly number[];
 }
 
 export interface MuteOutcome {
@@ -155,6 +159,11 @@ const MODAL_RETRY_GAP_MS = 500;
 /** Max End and chat clicks from the start and verify stages combined (per transfer). */
 const END_CHAT_EXTRA_MAX_CLICKS = 2;
 
+/** fix37: verify-stage snapshot timeouts are retried this many times (per transfer) before the transfer fails. */
+const DEFAULT_VERIFY_SNAPSHOT_RETRIES = 4;
+/** fix37: back-off before verify snapshot retry N is [N - 1]; past the end the last entry is reused. */
+const DEFAULT_VERIFY_SNAPSHOT_BACKOFF_MS: readonly number[] = [500, 1000, 1500];
+
 /** Verified hang-up: at most this many Hang up clicks in total (attempt 2 uses the LegacyIAccessible fallback). */
 const HANGUP_MAX_ATTEMPTS = 3;
 /** No new hang-up retry once this long has passed since the first attempt left the call live. */
@@ -177,6 +186,15 @@ class Fail extends Error {
   ) {
     super(reason);
   }
+}
+
+/**
+ * A snapshot read that timed out (StepTimeoutError from transfer-guard, or any error that says "timed out").
+ * Matched by name/message so this file does not import transfer-guard (which imports types from here).
+ */
+function isSnapshotTimeout(e: unknown): boolean {
+  if (e instanceof Error) return e.name === "StepTimeoutError" || /timed out/i.test(e.message);
+  return /timed out/i.test(String(e));
 }
 
 /** On means muted: Grok Bot's Mute button is TogglePattern only. */
@@ -215,6 +233,14 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
   const modalTimeoutMs = opts.modalTimeoutMs ?? DEFAULT_MODAL_TIMEOUT_MS;
   const startTimeoutMs = opts.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
   const verifyTimeoutMs = opts.verifyTimeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
+  const verifySnapshotRetriesRaw = opts.verifySnapshotRetries ?? DEFAULT_VERIFY_SNAPSHOT_RETRIES;
+  const verifySnapshotMaxRetries = Number.isFinite(verifySnapshotRetriesRaw)
+    ? Math.max(0, Math.floor(verifySnapshotRetriesRaw))
+    : DEFAULT_VERIFY_SNAPSHOT_RETRIES;
+  const verifySnapshotBackoffMs: readonly number[] =
+    opts.verifySnapshotBackoffMs && opts.verifySnapshotBackoffMs.length > 0
+      ? opts.verifySnapshotBackoffMs
+      : DEFAULT_VERIFY_SNAPSHOT_BACKOFF_MS;
 
   let generation = 0;
   let stopReason: StopReason = "cancelled";
@@ -394,21 +420,68 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       return true;
     };
 
+    // fix37: verify-stage snapshot timeout tolerance (per transfer).
+    // verifyDeadlineAt is set when the verify stage begins; until then it is -Infinity (no effect).
+    let verifySnapshotRetries = 0;
+    let verifyDeadlineAt = Number.NEGATIVE_INFINITY;
+    /**
+     * Verify-stage snapshot read. A timeout is not a transfer failure: the target call may already be live
+     * (the host was just slow). On a timeout this logs, backs off (port.sleep) and returns null so the caller
+     * re-reads. Throws Fail("no-hangup") once the retries are spent or the verify deadline has passed.
+     * Any other error is rethrown unchanged.
+     */
+    const readVerifySnapshot = async (): Promise<GrokUiState | null> => {
+      try {
+        return await readSnapshot();
+      } catch (e) {
+        if (!isSnapshotTimeout(e)) throw e;
+        guard(token);
+        const detail = e instanceof Error ? e.message : String(e);
+        if (verifySnapshotRetries >= verifySnapshotMaxRetries) {
+          throw new Fail(
+            "no-hangup",
+            `verify snapshot timed out ${verifySnapshotRetries + 1}x; Hang up never confirmed (${detail})`,
+          );
+        }
+        if (port.now() >= verifyDeadlineAt) {
+          throw new Fail("no-hangup", `verify deadline passed after snapshot timeout; Hang up never confirmed (${detail})`);
+        }
+        verifySnapshotRetries += 1;
+        const rawBackoff =
+          verifySnapshotBackoffMs[verifySnapshotRetries - 1] ??
+          verifySnapshotBackoffMs[verifySnapshotBackoffMs.length - 1];
+        const backoff = Number.isFinite(rawBackoff) && rawBackoff > 0 ? rawBackoff : 0;
+        log(`verify snapshot timeout retry ${verifySnapshotRetries}/${verifySnapshotMaxRetries} backoff=${backoff}ms`);
+        if (backoff > 0) await port.sleep(backoff);
+        guard(token);
+        return null;
+      }
+    };
+
     /**
      * Like poll(), but a snapshot that shows the End and chat modal is never "ready": it is handled
      * (confirmed when allowed, otherwise left alone) and polling continues.
+     * With tolerateTimeouts (verify stage only) a snapshot timeout backs off and keeps polling instead of failing;
+     * the poll window is then stretched to the overall verify deadline, because a timed-out read says nothing
+     * about whether Start or Hang up is showing.
      */
     const pollHandlingModal = async (
       timeoutMs: number,
       where: string,
       ready: (snap: GrokUiState) => boolean,
+      tolerateTimeouts = false,
     ): Promise<GrokUiState | null> => {
-      const deadline = port.now() + timeoutMs;
+      let deadline = port.now() + timeoutMs;
       for (;;) {
         guard(token);
         const readAt = port.now();
-        const snap = await readSnapshot();
+        const snap = tolerateTimeouts ? await readVerifySnapshot() : await readSnapshot();
         guard(token);
+        if (snap === null) {
+          // Timed out and already backed off: read again right away.
+          deadline = Math.max(deadline, verifyDeadlineAt);
+          continue;
+        }
         if (snap.endChatModal) {
           await tryConfirmEndChat(where);
         } else if (ready(snap)) {
@@ -657,8 +730,12 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     // The poll reads a snapshot immediately (no sleep before the first check), so the verify
     // starts the moment the Start click returns. A modal that shows up while waiting for Hang up is
     // confirmed only when canConfirmEndChat allows it.
+    // fix37: a snapshot timeout here (the host was slow after hangup + summon) never fails the transfer by itself.
+    // It backs off, re-reads, and succeeds as soon as a read shows Hang up. Only spent retries or an expired
+    // verify deadline without a live read fail it (no-hangup).
     job.stage = "verifying";
     const verifyStartedAt = port.now();
+    verifyDeadlineAt = verifyStartedAt + verifyTimeoutMs;
     const startRetryAfterMs = 3000; // Start still visible this long after the click: retry once.
     let lastVerifyLogAt = Number.NEGATIVE_INFINITY;
     const verifyReady = (snap: GrokUiState): boolean => {
@@ -679,12 +756,15 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         Math.min(startRetryAfterMs, verifyTimeoutMs),
         "verify",
         verifyReady,
+        true,
       );
     if (!live && !ready.hangup) {
       // We clicked Start but it did not take. Click it one more time, then keep verifying.
-      const stuck = await readSnapshot();
+      const stuck = await readVerifySnapshot();
       guard(token);
-      if (stuck.endChatModal) {
+      if (stuck === null) {
+        // The read timed out (already backed off). Nothing to act on; the verify poll below decides.
+      } else if (stuck.endChatModal) {
         // Never press Start behind the modal. Confirm it when allowed; the verify poll below decides.
         await tryConfirmEndChat("verify");
       } else if (!stuck.hangup && stuck.start) {
@@ -697,6 +777,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         Math.max(0, verifyTimeoutMs - (port.now() - verifyStartedAt)),
         "verify",
         verifyReady,
+        true,
       );
     }
     if (!live) throw new Fail("no-hangup", "Hang up never appeared");
