@@ -1,7 +1,7 @@
 /*
  * room-stage.css
  * RoomStage backdrop, JARVIS/HUD polish, mic-speaking glow, V1 sleep sizing,
- * framed holographic GIF screen, living actor motion/lighting and room props.
+ * circular holographic avatar screen, living actor motion/lighting and room props.
  * Imported from SecretaryOverlay.tsx ("../room-stage.css").
  * Selectors that must beat older rules in styles.css use extra specificity
  * (not !important), so import order does not matter.
@@ -216,26 +216,31 @@
   mix-blend-mode: normal;
 }
 
-/* ---------- Holographic framed screen (other bots' GIFs) ---------- */
+/* ---------- Circular holographic avatar (other bots' Grok Bot avatars) ---------- */
+/* Logo-style bots (data-portrait-kind="logo") are laid out by logo-stage.css and
+ * override the base rules below; the high-specificity image rules are scoped with
+ * :not([data-portrait-kind="logo"]) so logos are never cropped into a circle. */
 
 .popbot-gif-stage {
   position: absolute;
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  perspective: 900px;
 }
 
-/* Sizing, placement and the 3D tilt live on .holo-screen; the bezel lives on the frame. */
+/* Sizing and placement live on .holo-screen: a 1:1 square centered on the stage.
+ * No 3D tilt, so the circle is never skewed or clipped. The ring and glow live on the frame. */
 .popbot-gif-stage .holo-screen {
   position: absolute;
   left: 50%;
-  bottom: 27%; /* stands above the perspective floor */
-  width: min(54%, 560px);
-  aspect-ratio: 16 / 10;
-  perspective: 900px;
-  transform: translateX(-50%) rotateX(2deg) rotateY(-4deg);
-  transform-origin: 50% 100%;
+  top: 46%; /* a little above center leaves room for the floor shadow */
+  bottom: auto;
+  width: min(46%, 56vh, 480px);
+  height: auto;
+  aspect-ratio: 1 / 1;
+  perspective: none;
+  transform: translate(-50%, -50%);
+  transform-origin: 50% 50%;
   pointer-events: none;
 }
 
@@ -243,13 +248,13 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  border: 1.5px solid var(--room-horizon);
-  border-radius: 14px;
+  border: 2px solid var(--room-horizon);
+  border-radius: 50%;
   background: rgba(4, 12, 24, 0.85);
-  box-shadow: 0 0 28px var(--room-glow), inset 0 0 18px rgba(255, 255, 255, 0.06);
+  box-shadow: 0 0 32px var(--room-glow), 0 0 70px var(--room-glow), inset 0 0 18px rgba(255, 255, 255, 0.06);
 }
 
-/* Crisp GIF, no pixelation. */
+/* Crisp image, no pixelation. */
 .popbot-gif-stage .holo-screen-frame img,
 .popbot-gif-stage .holo-screen img {
   display: block;
@@ -259,14 +264,36 @@
   image-rendering: auto;
 }
 
-/* Subtle repeating horizontal scanlines over the GIF. */
+/* Crossfade wrapper fills the circle so both stacked portraits fill it too. */
+.popbot-gif-stage .holo-screen-frame .portrait-swap {
+  width: 100%;
+  height: 100%;
+}
+
+/* Character avatars: fill the circle, keep faces centered (bias toward the top so heads are not cut).
+ * Beats portrait-swap.css (object-fit: contain) and the .secretary-portrait rules in styles.css
+ * (fixed size, max-width/max-height, 36px radius, shadow) by specificity. */
+.popbot-gif-stage:not([data-portrait-kind="logo"]) .holo-screen-frame .portrait-swap > .secretary-portrait,
+.popbot-gif-stage:not([data-portrait-kind="logo"]) .holo-screen-frame .portrait-swap > img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  object-position: center 20%;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: none;
+}
+
+/* Subtle repeating horizontal scanlines over the avatar (clipped to the circle by the frame). */
 .popbot-gif-stage .holo-scanline {
   position: absolute;
   inset: 0;
   z-index: 2;
-  border-radius: inherit;
+  border-radius: 50%;
   pointer-events: none;
-  opacity: 0.16;
+  opacity: 0.12;
   background: repeating-linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.55) 0,
@@ -287,41 +314,20 @@
   }
 }
 
-/* Soft vertical floor reflection below the screen. */
+/* A rectangular floor reflection under a circle looks broken: hidden.
+ * The glow and .holo-shadow below ground the avatar instead. */
 .popbot-gif-stage .holo-reflection {
-  position: absolute;
-  top: 100%;
-  left: 3%;
-  width: 94%;
-  height: 38%;
-  overflow: hidden;
-  border-radius: 0 0 14px 14px;
-  pointer-events: none;
-  opacity: 0.22;
-  background: linear-gradient(to bottom, var(--room-glow) 0%, rgba(0, 0, 0, 0) 100%);
-  filter: blur(2px);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0) 85%);
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0) 85%);
+  display: none;
 }
 
-.popbot-gif-stage .holo-reflection img {
-  display: block;
-  width: 100%;
-  height: 263%;
-  object-fit: cover;
-  object-position: center bottom;
-  transform: scaleY(-1);
-  transform-origin: top center;
-}
-
-/* Grounded elliptical floor shadow. */
+/* Grounded elliptical floor shadow under the circle. */
 .popbot-gif-stage .holo-shadow {
   position: absolute;
   left: 50%;
   top: 100%;
-  width: 92%;
-  height: 9%;
-  margin-top: -2%;
+  width: 70%;
+  height: 8%;
+  margin-top: 3%;
   transform: translateX(-50%);
   border-radius: 50%;
   pointer-events: none;

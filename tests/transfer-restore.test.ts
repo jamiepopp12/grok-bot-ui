@@ -85,13 +85,14 @@ describe("transfer restore (2.5.0)", () => {
   });
 
   it("an unknown poll never becomes a live call", async () => {
-    // Only modal button names with no real controls around them: not a call.
+    // Only modal button names with no real controls around them: no Hang up button, so no call hangup.
+    // fix36 Item 2: an open End chat modal counts as a live call (the call is still up behind it).
     const modalOnly = snapshotFromControls([
       { controlType: "Button", name: "End and chat" },
       { controlType: "Button", name: "Cancel" },
     ]);
     expect(modalOnly.hangup).toBe(false);
-    expect(deriveCallStatus(modalOnly)).toBe("idle");
+    expect(deriveCallStatus(modalOnly)).toBe("live");
 
     // No UIA tree yet: nothing is trustworthy.
     expect(deriveCallStatus(ui({ treeReady: false, hangup: true, mute: "off" }))).toBe("idle");
@@ -363,7 +364,8 @@ describe("transfer restore (2.5.0)", () => {
       { controlType: "Button", name: "Cancel" },
     ]);
     expect(modal).toMatchObject({ hangup: false, hangupName: null, endChatModal: true });
-    expect(deriveCallStatus(modal)).toBe("idle");
+    // fix36 Item 2: the open End chat modal is a live call (it hides Hang up, the call is still up behind it).
+    expect(deriveCallStatus(modal)).toBe("live");
 
     const overCall = snapshotFromControls([
       { controlType: "Button", name: "Hang up" },

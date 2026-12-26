@@ -66,12 +66,23 @@ export interface TransferJobView {
 }
 
 /**
+ * Whether the user explicitly asked for this transfer, and when.
+ * Only an explicit, recent request may confirm the "End and chat" modal.
+ */
+export interface ExplicitTransferOptions {
+  /** Default true when omitted (backward compatible). Pass false for wake / non-explicit calls. */
+  explicitUserTransfer?: boolean;
+  /** Epoch ms (port.now() clock) when the user requested this transfer. Default: transfer start when explicitUserTransfer !== false. */
+  explicitTransferAt?: number;
+}
+
+/**
  * Optional timing metadata for startCall.
  * kind: which latency line to log ("wake" or "transfer"). Default "transfer".
  * startedAt: epoch ms (same clock as port.now()) when the wake phrase / transfer commit began.
  * Default: port.now() at startCall entry.
  */
-export interface StartCallMeta {
+export interface StartCallMeta extends ExplicitTransferOptions {
   kind?: "wake" | "transfer";
   startedAt?: number;
   /** Wake only: the caller's last poll (<=1 s old) showed no Hang up, so the first UI read is skipped. */
@@ -110,6 +121,25 @@ export interface TransferRunner {
   cancel(): void;
 }
 
+/** An explicit user transfer may confirm "End and chat" only this long after the request. */
+export const END_CHAT_CONFIRM_WINDOW_MS = 15_000;
+
+/**
+ * May the runner click "End and chat" right now?
+ * False for non-explicit (wake) calls, and false unless the explicit request is no older than
+ * END_CHAT_CONFIRM_WINDOW_MS (and not in the future).
+ */
+export function canConfirmEndChat(
+  nowMs: number,
+  explicitTransferAt: number | null | undefined,
+  explicitUserTransfer?: boolean,
+): boolean {
+  if (explicitUserTransfer === false) return false;
+  if (explicitTransferAt == null) return false;
+  const age = nowMs - explicitTransferAt;
+  return Number.isFinite(age) && age >= 0 && age <= END_CHAT_CONFIRM_WINDOW_MS;
+}
+
 /** Faster detection of !hangup, modal, start and hangup transitions. */
 const DEFAULT_POLL_MS = 75;
 const DEFAULT_END_TIMEOUT_MS = 6000;
@@ -118,10 +148,12 @@ const DEFAULT_MODAL_TIMEOUT_MS = 9000;
 const DEFAULT_START_TIMEOUT_MS = 6000;
 const DEFAULT_VERIFY_TIMEOUT_MS = 22_000;
 const MUTE_VERIFY_MS = 3000;
-/** Max End and chat clicks while the modal stays open. */
+/** Max End and chat clicks while the modal stays open (resolving-modal step, also used by the pre-check modal). */
 const MODAL_MAX_CLICKS = 3;
 /** Minimum gap between End and chat clicks (never below one poll). */
 const MODAL_RETRY_GAP_MS = 500;
+/** Max End and chat clicks from the start and verify stages combined (per transfer). */
+const END_CHAT_EXTRA_MAX_CLICKS = 2;
 
 /** Verified hang-up: at most this many Hang up clicks in total (attempt 2 uses the LegacyIAccessible fallback). */
 const HANGUP_MAX_ATTEMPTS = 3;
@@ -317,6 +349,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     kind: "wake" | "transfer",
     startedAt: number,
     idleHint: boolean,
+    explicitOpts: ExplicitTransferOptions = {},
   ): Promise<TransferOutcome> {
     guard(token);
     job.stage = "ending-old-call";
@@ -324,6 +357,111 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     const marks: string[] = [];
     const mark = (name: string): void => {
       marks.push(`${name}=${Math.round(port.now() - t0)}`);
+    };
+
+    // Explicit-transfer gate for "End and chat". Default (omitted) is an explicit transfer that started now.
+    const explicitUserTransfer = explicitOpts.explicitUserTransfer !== false;
+    const explicitTransferAt: number | null = explicitUserTransfer
+      ? typeof explicitOpts.explicitTransferAt === "number" && Number.isFinite(explicitOpts.explicitTransferAt)
+        ? explicitOpts.explicitTransferAt
+        : t0
+      : null;
+    const confirmAllowed = (): boolean =>
+      canConfirmEndChat(port.now(), explicitTransferAt, explicitUserTransfer);
+
+    // Bounded End and chat confirmation used by the start and verify stages.
+    let extraEndChatClicks = 0;
+    let lastExtraEndChatAt = Number.NEGATIVE_INFINITY;
+    let noConfirmLogged = false;
+    const extraGapMs = Math.max(pollMs, MODAL_RETRY_GAP_MS);
+    /** Clicks End and chat only when allowed and within the bounds. Never clicks Cancel. Returns true if it clicked. */
+    const tryConfirmEndChat = async (where: string): Promise<boolean> => {
+      if (!confirmAllowed()) {
+        if (!noConfirmLogged) {
+          noConfirmLogged = true;
+          log(`end-and-chat modal at ${where}; no explicit confirmation, not clicking`);
+        }
+        return false;
+      }
+      if (extraEndChatClicks >= END_CHAT_EXTRA_MAX_CLICKS) return false;
+      if (port.now() - lastExtraEndChatAt < extraGapMs) return false;
+      extraEndChatClicks += 1;
+      lastExtraEndChatAt = port.now();
+      log(`end-and-chat confirm at ${where} ${extraEndChatClicks}/${END_CHAT_EXTRA_MAX_CLICKS}`);
+      const hit = await port.clickEndAndChat();
+      guard(token);
+      if (!hit.ok) log(`end-and-chat click not confirmed ${hit.reason ?? "unknown"} at ${where}; modal recheck`);
+      return true;
+    };
+
+    /**
+     * Like poll(), but a snapshot that shows the End and chat modal is never "ready": it is handled
+     * (confirmed when allowed, otherwise left alone) and polling continues.
+     */
+    const pollHandlingModal = async (
+      timeoutMs: number,
+      where: string,
+      ready: (snap: GrokUiState) => boolean,
+    ): Promise<GrokUiState | null> => {
+      const deadline = port.now() + timeoutMs;
+      for (;;) {
+        guard(token);
+        const readAt = port.now();
+        const snap = await readSnapshot();
+        guard(token);
+        if (snap.endChatModal) {
+          await tryConfirmEndChat(where);
+        } else if (ready(snap)) {
+          return snap;
+        }
+        if (port.now() >= deadline) return null;
+        const rest = pollMs - (port.now() - readAt);
+        if (rest > 0) await port.sleep(rest);
+      }
+    };
+
+    /**
+     * Pre-check modal resolution (an End and chat modal is already open before anything was opened).
+     * Same bounded loop as the post-open resolving-modal step: up to MODAL_MAX_CLICKS clicks, at least
+     * max(pollMs, MODAL_RETRY_GAP_MS) apart, all inside modalTimeoutMs. Every click is gated by confirmAllowed().
+     * Never clicks Cancel, never presses Start. Returns the first snapshot without the modal.
+     * Throws Fail("modal-stuck") when the modal does not clear (the caller has set stage "resolving-modal").
+     */
+    const resolvePreCheckModal = async (initial: GrokUiState): Promise<GrokUiState> => {
+      const deadline = port.now() + modalTimeoutMs;
+      const gapMs = Math.max(pollMs, MODAL_RETRY_GAP_MS);
+      let snap = initial;
+      let clicks = 0;
+      let lastClickAt = 0;
+      for (;;) {
+        if (!snap.endChatModal) return snap;
+        let clickedThisPass = false;
+        if (!confirmAllowed()) {
+          throw new Fail("modal-stuck", "end-and-chat confirmation window expired");
+        }
+        // No new click once the modal window is spent (a legacy click can take up to 4 s).
+        const inWindow = port.now() < deadline;
+        const due = inWindow && (clicks === 0 || (clicks < MODAL_MAX_CLICKS && port.now() - lastClickAt >= gapMs));
+        if (due) {
+          clicks += 1;
+          lastClickAt = port.now();
+          clickedThisPass = true;
+          if (clicks > 1) log(`end-and-chat retry ${clicks}/${MODAL_MAX_CLICKS}`);
+          const hit = await port.clickEndAndChat();
+          guard(token);
+          // A swallowed click (ok:false, for example start-not-available) is not a failure by itself:
+          // the next snapshot decides, and only the modal deadline fails modal-stuck.
+          if (!hit.ok) {
+            if (hit.reason === "click-refused") throw new Fail("modal-stuck", hit.reason);
+            log(`end-and-chat click not confirmed ${hit.reason ?? "unknown"}; modal recheck`);
+          }
+        }
+        if (port.now() >= deadline) throw new Fail("modal-stuck", "modal did not resolve (pre-check)");
+        if (!clickedThisPass) await port.sleep(pollMs);
+        guard(token);
+        snap = await readSnapshot();
+        guard(token);
+      }
     };
 
     // Step 1: end the old call. On failure click nothing else.
@@ -354,12 +492,28 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     }
 
     // Wake from idle with a fresh idle hint (last poll <=1 s old showed no Hang up): skip the first UI read.
-    // If the hint was stale and a call is live, opening the target raises the End and chat modal, which step 3 resolves.
-    const skipPre = !endedOld && currentBotId === null && idleHint;
+    // The hint is never trusted for a non-explicit (wake) call: a call or modal may be live, so read the UI first.
+    // For an explicit transfer with a stale hint, opening the target raises the End and chat modal, which step 3 resolves.
+    const skipPre = !endedOld && currentBotId === null && idleHint && explicitUserTransfer;
     if (skipPre) log("transfer skip pre-snapshot (idle hint)");
+    else if (!endedOld && currentBotId === null && idleHint) log("transfer idle hint ignored (not an explicit transfer)");
     if (!endedOld && !skipPre) {
-      const first = await readSnapshot();
+      let first = await readSnapshot();
       guard(token);
+
+      // Pre-check: an End and chat modal is already open. Only an explicit, recent request may confirm it.
+      // Otherwise stop here: no Start, no End and chat, no Cancel.
+      if (first.endChatModal) {
+        if (!confirmAllowed()) {
+          throw new Fail("modal-stuck", "end-and-chat modal open without explicit confirmation");
+        }
+        // Same stage and same bounded resolution loop as the post-open modal step.
+        job.stage = "resolving-modal";
+        first = await resolvePreCheckModal(first);
+        // The modal is gone: back to ending the old call (a live Hang up may still need to be clicked).
+        job.stage = "ending-old-call";
+      }
+
       if (first.hangup) hangupAlreadyClicked = false;
 
       if (first.hangup && currentBotId === target.botId) {
@@ -406,6 +560,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     // Step 3: End and chat modal, if one shows up.
     // If the first click is silently ignored and the modal is still open, click again ~500 ms later
     // (up to MODAL_MAX_CLICKS), all inside modalTimeoutMs (default 9 s).
+    // Clicks only happen while canConfirmEndChat is true; otherwise the modal is left alone (never Cancel).
     job.stage = "resolving-modal";
     const modalDeadline = port.now() + modalTimeoutMs;
     const retryGapMs = Math.max(pollMs, MODAL_RETRY_GAP_MS);
@@ -425,8 +580,15 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         modalSeen = true;
         // No new click once the modal window is spent (a legacy click can take up to 4 s).
         const inWindow = port.now() < modalDeadline;
+        const allowed = confirmAllowed();
+        if (!allowed && !noConfirmLogged) {
+          noConfirmLogged = true;
+          log("end-and-chat modal after open; no explicit confirmation, not clicking");
+        }
         const due =
-          inWindow && (clicks === 0 || (clicks < MODAL_MAX_CLICKS && port.now() - lastClickAt >= retryGapMs));
+          allowed &&
+          inWindow &&
+          (clicks === 0 || (clicks < MODAL_MAX_CLICKS && port.now() - lastClickAt >= retryGapMs));
         if (due) {
           clicks += 1;
           lastClickAt = port.now();
@@ -463,9 +625,12 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     mark("modal");
 
     // Step 4: Start voice chat (or already live after End and chat).
+    // A snapshot that still shows the End and chat modal is never ready (its Hang up may be the old call,
+    // and Start must not be pressed behind the modal).
     job.stage = "starting";
     let startWaitLogged = false;
     const startReady = (snap: GrokUiState): boolean => {
+      if (snap.endChatModal) return false;
       if (!snap.start && !snap.hangup && !startWaitLogged) {
         startWaitLogged = true;
         log("start absent, waiting for Hang up");
@@ -474,7 +639,9 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     };
     // The modal loop just read a snapshot that already shows Start or a live call: do not read the UI again.
     const ready: GrokUiState | null =
-      resolvedSnap && startReady(resolvedSnap) ? resolvedSnap : await poll(token, startTimeoutMs, startReady);
+      resolvedSnap && startReady(resolvedSnap)
+        ? resolvedSnap
+        : await pollHandlingModal(startTimeoutMs, "start", startReady);
     if (!ready) throw new Fail("start-not-available", "no start button and no live call");
     if (!ready.hangup) {
       const hit = await port.clickStartVoiceChat();
@@ -487,8 +654,9 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     const startSeq = ready.seq;
 
     // Step 5: verify a real Hang up. Never assume live.
-    // poll() reads a snapshot immediately (no sleep before the first check), so the verify
-    // starts the moment the Start click returns.
+    // The poll reads a snapshot immediately (no sleep before the first check), so the verify
+    // starts the moment the Start click returns. A modal that shows up while waiting for Hang up is
+    // confirmed only when canConfirmEndChat allows it.
     job.stage = "verifying";
     const verifyStartedAt = port.now();
     const startRetryAfterMs = 3000; // Start still visible this long after the click: retry once.
@@ -507,24 +675,27 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     let live: GrokUiState | null = ready.hangup && verifyReady(ready) ? ready : null;
     if (live) log("verify reused the live snapshot");
     else
-      live = await poll(
-        token,
+      live = await pollHandlingModal(
         Math.min(startRetryAfterMs, verifyTimeoutMs),
+        "verify",
         verifyReady,
       );
     if (!live && !ready.hangup) {
       // We clicked Start but it did not take. Click it one more time, then keep verifying.
       const stuck = await readSnapshot();
       guard(token);
-      if (!stuck.hangup && stuck.start) {
+      if (stuck.endChatModal) {
+        // Never press Start behind the modal. Confirm it when allowed; the verify poll below decides.
+        await tryConfirmEndChat("verify");
+      } else if (!stuck.hangup && stuck.start) {
         log("start retry");
         const again = await port.clickStartVoiceChat();
         guard(token);
         if (!again.ok) log(`start retry failed: ${again.reason ?? "unknown"}`);
       }
-      live = await poll(
-        token,
+      live = await pollHandlingModal(
         Math.max(0, verifyTimeoutMs - (port.now() - verifyStartedAt)),
+        "verify",
         verifyReady,
       );
     }
@@ -553,6 +724,10 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     const kind: "wake" | "transfer" = meta?.kind === "wake" ? "wake" : "transfer";
     const startedAt =
       typeof meta?.startedAt === "number" && Number.isFinite(meta.startedAt) ? meta.startedAt : enteredAt;
+    const explicitOpts: ExplicitTransferOptions = {
+      explicitUserTransfer: meta?.explicitUserTransfer,
+      explicitTransferAt: meta?.explicitTransferAt,
+    };
     const job: TransferJobView = {
       id: (nextJobId += 1),
       botId: target.botId,
@@ -563,7 +738,16 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     current = job;
     return enqueue(async (): Promise<TransferOutcome> => {
       try {
-        return await runTransfer(token, job, target, currentBotId, kind, startedAt, meta?.idleHint === true);
+        return await runTransfer(
+          token,
+          job,
+          target,
+          currentBotId,
+          kind,
+          startedAt,
+          meta?.idleHint === true,
+          explicitOpts,
+        );
       } catch (err) {
         const base = { ok: false as const, botId: target.botId, stage: job.stage };
         if (err instanceof Stop) {

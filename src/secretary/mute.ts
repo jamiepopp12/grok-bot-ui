@@ -44,17 +44,49 @@ const UNMUTE_CORE = new RegExp(`^(?:un ?${MUTE_WORD}${TARGET}|take me off mute|m
 /** Whole-utterance mute commands. */
 const MUTE_CORE = new RegExp(`^(?:${MUTE_WORD}${TARGET}|go on mute|go mute|put me on mute|on mute|mic off|turn (?:the )?mic(?:rophone)? off)$`);
 
+/** Sentence-ending punctuation that separates clauses in a raw transcript. */
+const CLAUSE_END = /[.!?;\u2026]+/;
+
+/** Splits the RAW transcript (before punctuation is stripped) into normalized, non-empty clauses. */
+function clausesOf(transcript: string): string[] {
+  return transcript
+    .split(CLAUSE_END)
+    .map(lineOf)
+    .filter((c) => c.length > 0);
+}
+
+/**
+ * Matches one normalized clause as a complete command.
+ * Unmute is checked first so "unmute" and "unmute yourself" can never press mute.
+ */
+function matchCommand(line: string): MuteCommand | null {
+  // "mute, mute" (a partial that doubled up) is still one command.
+  const deduped = line.replace(/\b(\w+)(?: \1\b)+/g, "$1");
+  if (!deduped) return null;
+  const core = commandCore(deduped);
+  if (UNMUTE_CORE.test(core)) return "unmute";
+  if (MUTE_CORE.test(core)) return "mute";
+  return null;
+}
+
 /**
  * The spoken control for the on-screen mute button.
+ * Accepts the command as the whole utterance, or as the standalone FINAL clause after
+ * sentence-ending punctuation ("Let's test this. Mute yourself.").
+ * A mention earlier in a sentence ("the mute button isn't working") never matches.
  * Unmute is checked first so "unmute" and "unmute yourself" can never press mute.
  */
 export function selfMuteCommand(transcript: string): MuteCommand | null {
-  // "mute, mute" (a partial that doubled up) is still one command.
-  const line = lineOf(transcript).replace(/\b(\w+)(?: \1\b)+/g, "$1");
+  const line = lineOf(transcript);
   if (!line) return null;
-  const core = commandCore(line);
-  if (UNMUTE_CORE.test(core)) return "unmute";
-  if (MUTE_CORE.test(core)) return "mute";
+
+  // Whole utterance (existing behavior).
+  const whole = matchCommand(line);
+  if (whole) return whole;
+
+  // Trailing spoken command: only the last clause counts, and it must be the entire command.
+  const clauses = clausesOf(transcript);
+  if (clauses.length > 1) return matchCommand(clauses[clauses.length - 1]);
   return null;
 }
 

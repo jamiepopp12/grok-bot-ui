@@ -72,9 +72,15 @@ describe("fix23 avatar title: avatar rule", () => {
     expect(src).toContain("liveBotFromLabels(poll.titles");
   });
 
-  it("deriveCallStatus returns idle when hangup is not visible", () => {
+  it("deriveCallStatus returns idle without a tree or without hangup/modal, and live/muted behind an open End chat modal (fix36)", () => {
     const signals = readSource("../src/secretary/call-signals.ts");
-    expect(signals).toContain('if (!s.treeReady || !s.hangup) return "idle"');
+    // fix36: idle when !treeReady, or when neither Hang up nor the End chat modal is present.
+    expect(signals).toContain('if (!s.treeReady) return "idle"');
+    expect(signals).toContain('if (!s.hangup) return "idle"');
+    // fix36: the End chat modal hides Hang up but the call is still live (or muted) behind it.
+    expect(signals).toContain("s.endChatModal === true");
+    // The modal check must come before the hangup check, otherwise the modal would read as idle.
+    expect(signals.indexOf("s.endChatModal === true")).toBeLessThan(signals.indexOf('if (!s.hangup) return "idle"'));
   });
 });
 

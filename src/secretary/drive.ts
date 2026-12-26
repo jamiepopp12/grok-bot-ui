@@ -8,6 +8,7 @@ export type SecretaryAction =
   | { type: "focus" }
   | { type: "start-voice-chat" }
   | { type: "hang-up" }
+  | { type: "click-end-and-chat" }
   | { type: "set-avatar"; botId: string }
   | { type: "select-sidebar"; queries: string[] };
 
@@ -27,6 +28,8 @@ export interface UiaPort {
   clickStart(): Promise<{ ok: boolean; name?: string }>;
   /** method "legacy" asks the host for LegacyIAccessible DoDefaultAction (hang-up retry fallback). Default is InvokePattern. */
   clickHangup(method?: "invoke" | "legacy"): Promise<{ ok: boolean; name?: string; error?: string }>;
+  /** Click "End and chat" in the End chat modal. Sent directly to the host, never routed through clickStart. */
+  clickEndAndChat?(): Promise<{ ok: boolean; name?: string; error?: string }>;
   /** Return to the live call when Hang up is not mounted because another chat is showing. */
   clickReturn?(): Promise<{ ok: boolean; name?: string }>;
   /** Restore a minimized Grok Bot so its web tree exists, then put Popp Bot back on top. */
@@ -42,7 +45,7 @@ export interface DriveReport {
   error?: string;
 }
 
-const ALLOWED = new Set(["focus", "select-sidebar", "start-voice-chat", "hang-up", "set-avatar"]);
+const ALLOWED = new Set(["focus", "select-sidebar", "start-voice-chat", "hang-up", "click-end-and-chat", "set-avatar"]);
 
 /**
  * waitFor sleeps this long between snapshots (was 200 ms).
@@ -68,7 +71,7 @@ export function parseActions(value: unknown): SecretaryAction[] {
     if (!item || typeof item !== "object") continue;
     const type = (item as { type?: unknown }).type;
     if (typeof type !== "string" || !ALLOWED.has(type)) continue;
-    if (type === "focus" || type === "start-voice-chat" || type === "hang-up") {
+    if (type === "focus" || type === "start-voice-chat" || type === "hang-up" || type === "click-end-and-chat") {
       actions.push({ type });
       continue;
     }
@@ -177,6 +180,13 @@ export async function driveCall(
         if (race) Object.assign(race, markTransferStep(race, "focus", now()));
         continue;
       }
+      if (action.type === "click-end-and-chat") {
+        // Sent straight to the host. Never routed through clickStart.
+        const hit = port.clickEndAndChat ? await port.clickEndAndChat() : null;
+        if (!hit || !hit.ok) return { ok: false, clicks, error: hit?.error ?? "end-and-chat-absent" };
+        clicks.push("click-end-and-chat");
+        continue;
+      }
       if (action.type === "hang-up") {
         let hit = await port.clickHangup();
         if (hit.error === "call-still-live") return { ok: false, clicks, error: "call-still-live" };
@@ -207,7 +217,12 @@ export async function driveCall(
         await port.wait(250);
         continue;
       }
-      const ready = await waitFor(port, (snap) => isStartVoiceChat(snap.startName) || snap.endChat === true);
+      let ready = await waitFor(port, (snap) => isStartVoiceChat(snap.startName) || snap.endChat === true);
+      if (ready?.endChat === true && port.clickEndAndChat) {
+        // fix36: the End chat modal is open. Clear it before looking for Start.
+        await port.clickEndAndChat();
+        ready = await waitFor(port, (snap) => isStartVoiceChat(snap.startName));
+      }
       const hit = await port.clickStart();
       const name = hit.name || ready?.startName || "";
       if (!hit.ok || !isStartVoiceChat(name)) return { ok: false, clicks, error: "start-not-available" };

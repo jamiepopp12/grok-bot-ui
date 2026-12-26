@@ -196,7 +196,7 @@ function rawNumberList(raw: Record<string, unknown>, key: string, limit: number)
   return rows.filter((item): item is number => typeof item === "number" && Number.isFinite(item)).slice(0, limit);
 }
 
-/** Existing UiaPort surface, unchanged. main.ts keeps compiling against this. */
+/** Existing UiaPort surface plus clickEndAndChat. main.ts keeps compiling against this. */
 export function createHostPort(host: UiaHost): UiaPort {
   return {
     async focus() {
@@ -220,6 +220,11 @@ export function createHostPort(host: UiaHost): UiaPort {
     async clickHangup() {
       const response = await host.request({ cmd: "click", target: "hang-up" });
       return { ok: response.ok, name: response.name ?? "", error: response.error };
+    },
+    // fix36: sent straight to the host's click-end-and-chat command (windows/uia-host.ps1). Never goes through clickStart.
+    clickEndAndChat: async () => {
+      const response = await host.request({ cmd: "click-end-and-chat" });
+      return { ok: Boolean(response.ok), name: response.name ?? "", error: response.error };
     },
     async clickReturn() {
       const response = await host.request({ cmd: "click", target: "return-to-call" });

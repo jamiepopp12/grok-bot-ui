@@ -25,9 +25,6 @@ describe("fix32 A3: loose transfer parsing", () => {
     ["call Claude", "claude"],
     ["Put me through to Moe", "moe"],
     ["Bamboo Assistant, The Printer One", "bambu"],
-    ["Once we get the, uh, Transformator Claude", "claude"],
-    ["transfer it Claude", "claude"],
-    ["translate into Moe", "moe"],
     ["Mr. Smithers, Personal Assistant", "smithers"],
     ["Mr. Smithers - Personal Assistant", "smithers"],
     ["transfer to Smithurs", "smithers"],
@@ -36,6 +33,16 @@ describe("fix32 A3: loose transfer parsing", () => {
     ["transfer to Marj", "marge"],
   ])("%s -> %s", (text, id) => {
     expect(parse(text)).toBe(id);
+  });
+
+  // fix36 intentionally rejects garbled leads ("Transformator", "transfer it", "translate into"):
+  // they used to transfer in fix32, but they caused false transfers, so they now return "none".
+  it.each([
+    ["Once we get the, uh, Transformator Claude"],
+    ["transfer it Claude"],
+    ["translate into Moe"],
+  ])("fix36 rejects garbled lead: %s -> none", (text) => {
+    expect(parse(text)).toBe("none");
   });
 
   it.each([
@@ -90,10 +97,10 @@ describe("fix32 A3: utterance debouncer", () => {
     return { d, commits, misses };
   };
 
-  it("final accepts garbled leads", () => {
+  it("final rejects garbled leads (fix36)", () => {
     const { d, commits } = make();
-    expect(d.onFinal("u1", "Once we get the, uh, Transformator Claude", 0)).toBe("fired");
-    expect(commits.map((c) => c.botId)).toEqual(["claude"]);
+    expect(d.onFinal("u1", "Once we get the, uh, Transformator Claude", 0)).toBe("none");
+    expect(commits).toEqual([]);
   });
 
   it("a bare lead is silent", () => {

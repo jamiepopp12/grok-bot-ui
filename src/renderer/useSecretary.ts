@@ -61,8 +61,16 @@ const FAILURE_GRACE_MS = 20_000;
 const STICKY_HOLD_MS = 45_000;
 /** A wake heard while the call looks live is replayed if the call ends within this window. */
 const WAKE_GRACE_MS = 15_000;
+/** Recent call audio/speech within this window counts as a sign that a call may be live. */
+const LIVE_AUDIO_WINDOW_MS = 15_000;
+/** The Popp Bot id: while it is the "live bot" (or none is known), a self-intro may still identify the real live bot. */
+const POPP_BOT_ID = "popp-bot";
 /** A model-recognized transfer only counts when the utterance has a transfer-like word. */
 const TRANSFER_WORD = /\b(?:transfer|transferred|switch|through|connect|go to|talk to|transformed)\b/i;
+/** "<name> filled me in" is a phrase the bot says, never a wake word. */
+const FILL_ME_IN = /\bfilled\s+me\s+in\b/i;
+/** A bot's own offer/question ("do you want me to transfer you?"). */
+const BOT_QUESTION_OFFER = /\b(?:do you want me to|want me to|would you like me to|should i|shall i)\b/i;
 
 type Bridge = ReturnType<typeof getBridge>;
 type PollResult = Awaited<ReturnType<Bridge["secretaryPoll"]>>;
@@ -76,6 +84,61 @@ export interface SecretaryViewState {
   botId: string;
   pose: "idle" | "connecting" | "calling";
   actions: never[];
+}
+
+/** True for "<name> filled me in": this phrase must never act as a wake word. */
+export function isFillMeInWakeTrap(text: string): boolean {
+  return typeof text === "string" && FILL_ME_IN.test(text);
+}
+
+/** True when the utterance is a bot's own question/offer, which must never commit a model-path transfer. */
+export function isBotQuestionTransferTrap(text: string): boolean {
+  if (typeof text !== "string") return false;
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (/\?[\s"'’”)\]]*$/.test(trimmed)) return true;
+  return BOT_QUESTION_OFFER.test(trimmed);
+}
+
+/**
+ * Signs that a call may be live even when the status reads idle: the End and chat modal is open, the UIA tree is ready
+ * with neither a Start nor a Hang up button, or call audio/speech was heard within the last 15 s.
+ */
+export function hasLiveCallSigns(
+  snap: Pick<GrokUiState, "endChatModal" | "treeReady" | "start" | "hangup"> | null | undefined,
+  lastCallAudioAt: number,
+  now: number,
+): boolean {
+  if (snap) {
+    if (snap.endChatModal) return true;
+    if (snap.treeReady && !snap.start && !snap.hangup) return true;
+  }
+  return now - lastCallAudioAt <= LIVE_AUDIO_WINDOW_MS;
+}
+
+/**
+ * Screen lock. Mid-call (status not idle, or the End and chat modal open) only a verified transfer or a confirmed call end
+ * may switch the avatar. The one exception is a self-intro while the live bot is still unknown (null) or Popp Bot.
+ * A bot name mentioned in speech never switches the avatar. A wake switches only when no call is live.
+ */
+export function canSwitchAvatarMidCall(opts: {
+  status: string;
+  endChatModal: boolean;
+  currentBotId: string | null;
+  reason: "transfer-verified" | "call-ended" | "self-intro" | "speech-mention" | "wake";
+}): boolean {
+  const midCall = opts.status !== "idle" || opts.endChatModal;
+  switch (opts.reason) {
+    case "transfer-verified":
+    case "call-ended":
+      return true;
+    case "self-intro":
+      return opts.currentBotId === null || opts.currentBotId === POPP_BOT_ID;
+    case "wake":
+      return !midCall;
+    default:
+      return false;
+  }
 }
 
 const MESSAGE_LINE =
@@ -227,6 +290,8 @@ export function useSecretary(settings: Settings): {
   const noticesRef = useRef<DeskNotice[]>([]);
   const seqRef = useRef(0);
   const callAudioRef = useRef(false);
+  /** Last time call audio (or bot speech heard through the echo gate) was seen. Never set by Jamie's own speech. */
+  const lastCallAudioAtRef = useRef<number>(Number.NEGATIVE_INFINITY);
   const speakingRef = useRef(false);
   const micUntilRef = useRef(0);
   const connectedAtRef = useRef(0);
@@ -267,6 +332,9 @@ export function useSecretary(settings: Settings): {
   const utteranceTextRef = useRef<Map<string, string>>(new Map());
   /** Utterance ids the debouncer committed to a transfer (an unresolved final is not one). */
   const committedRef = useRef<Set<string>>(new Set());
+
+  /** Live-call signs from the latest UIA read and recent call audio (see hasLiveCallSigns). */
+  const liveSigns = (now: number): boolean => hasLiveCallSigns(latestSnapRef.current, lastCallAudioAtRef.current, now);
 
   const setJob = (next: DeskJob | null) => {
     jobRef.current = next;
@@ -370,22 +438,30 @@ export function useSecretary(settings: Settings): {
     setBinding(next);
   };
 
-  /** Back to Popp Bot only when idle and nothing is in flight. A transfer's brief idle must not flicker the avatar. */
+  /**
+   * Back to Popp Bot only when idle and nothing is in flight. A transfer's brief idle must not flicker the avatar.
+   * Never while the End and chat modal is open (the call is still there).
+   */
   const syncIdleAvatar = () => {
     const idle = statusRef.current === "idle";
     // Sticky hold: keep the job's target avatar (and its refs) through a failed or just-finished job.
     if (idle && stickyHoldActive()) return;
     if (idle && stickyBotRef.current) stickyBotRef.current = null;
     if (idle) verifiedJobBotRef.current = null;
-    if (idle && !jobRef.current && pendingRef.current === 0) {
+    const modalOpen = latestSnapRef.current?.endChatModal === true;
+    if (idle && !modalOpen && !jobRef.current && pendingRef.current === 0) {
       lastJobTargetRef.current = null;
       setAvatar({ type: "status-idle" });
     }
   };
 
-  /** Identity from speech: a self-introduction or native transfer announcement names the bot actually on the call. */
+  /**
+   * Identity from speech: a self-introduction or native transfer announcement names the bot actually on the call.
+   * Screen lock: only while the live bot is still unknown (or Popp Bot). Once a real live bot is identified, speech never overwrites it.
+   */
   const identifyLiveBot = (text: string): boolean => {
-    if (statusRef.current === "idle") return false;
+    const modalOpen = latestSnapRef.current?.endChatModal === true;
+    if (statusRef.current === "idle" && !modalOpen) return false;
     const kind = jobRef.current?.kind;
     if (kind === "wake" || kind === "transfer") return false;
     // fix32 I1: pass the bot on screen so a bare "<Name>, <Role>" label can identify a different live bot.
@@ -394,6 +470,18 @@ export function useSecretary(settings: Settings): {
     // A bare label only names the live bot when the bot said it. Jamie saying a label is a transfer request;
     // recording it as the live bot here would make that transfer look "already live".
     if (match.kind === "label" && !isBotSpeech(text, Date.now())) return false;
+    const currentLive = liveBotRef.current.get() ?? displayedLiveBotRef.current;
+    if (
+      !canSwitchAvatarMidCall({
+        status: statusRef.current,
+        endChatModal: modalOpen,
+        currentBotId: currentLive,
+        reason: "self-intro",
+      })
+    ) {
+      if (match.botId !== currentLive) bridge.deskLog(`live bot ${match.botId} from speech ignored (screen lock, live=${currentLive ?? "none"})`);
+      return false;
+    }
     displayedLiveBotRef.current = match.botId;
     liveBotRef.current.observed(match.botId);
     if (match.botId !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: match.botId });
@@ -401,18 +489,44 @@ export function useSecretary(settings: Settings): {
     return true;
   };
 
+  /** A call just became live (or the modal is open) and the live bot is not identified: replay the last heard line as an intro. */
+  const replayHeardForLiveBot = (now: number): boolean => {
+    const recent = lastHeardRef.current;
+    if (!recent || now - recent.at > 10_000) return false;
+    const currentLive = liveBotRef.current.get() ?? displayedLiveBotRef.current;
+    if (currentLive && currentLive !== POPP_BOT_ID) return false;
+    return identifyLiveBot(recent.text);
+  };
+
   /** Every heard final: remember it (for a call that shows up just after) and try to identify the live bot. */
   const onHeardSpeech = (text: string) => {
     const now = Date.now();
     lastHeardRef.current = { text, at: now };
     // While the call audio is playing the bot's voice, what the mic hears is likely an echo of the bot.
-    if (callAudioRef.current) botSpeechRef.current.add(text, now);
+    if (callAudioRef.current) {
+      botSpeechRef.current.add(text, now);
+      lastCallAudioAtRef.current = now;
+    }
     identifyLiveBot(text);
   };
 
   /** True when this line must be treated as bot speech (echo gate or matches recent bot speech). */
   const isBotSpeech = (text: string, now: number): boolean =>
     callAudioRef.current || botSpeechRef.current.matches(text, now);
+
+  /**
+   * Spoken self mute/unmute, with the bot-speech guard: a line that is bot speech never presses mute.
+   * Jamie's own "Mute." / "Mute yourself." / "Unmute." (and the mute button) still go through pressMute.
+   */
+  const spokenSelfMute = (text: string, now: number, via: string): "mute" | "unmute" | null => {
+    const press = selfMuteCommand(text);
+    if (!press) return null;
+    if (isBotSpeech(text, now)) {
+      bridge.deskLog(`mute voice ignored bot speech via=${via} press=${press} text=${text.replace(/\s+/g, " ").trim().slice(0, 80)}`);
+      return null;
+    }
+    return press;
+  };
 
   /**
    * Options for the debouncer's onFinal. Bot speech never arms or completes a split lead (fromBot). A line that names a
@@ -519,6 +633,7 @@ export function useSecretary(settings: Settings): {
     const peak = next === "muted" ? 0 : Math.max(0, Math.min(1, audio.peak));
     callLevelRef.current = peak;
     callAudioRef.current = next !== "muted" && callAudioActive(peak);
+    if (callAudioRef.current) lastCallAudioAtRef.current = now;
     setCallTalking((was) => (was === callAudioRef.current ? was : callAudioRef.current));
 
     if (next !== prev) {
@@ -564,9 +679,8 @@ export function useSecretary(settings: Settings): {
           displayedLiveBotRef.current = observed;
           liveBotRef.current.observed(observed);
         }
-        // Speech wins over a stale guess: an intro heard just before the call was detected.
-        const recent = lastHeardRef.current;
-        const spoken = !observed && recent !== null && now - recent.at <= 10_000 && identifyLiveBot(recent.text);
+        // Speech wins over a stale guess: an intro heard just before the call was detected (live bot still unidentified).
+        const spoken = !observed && replayHeardForLiveBot(now);
         // No job and no verified job means Popp Bot did not start this call: never default to popp-bot.
         const target = observed ?? verifiedJobBotRef.current ?? (stickyHoldActive() ? lastJobTargetRef.current : null) ?? displayedLiveBotRef.current;
         if (!spoken && target && target !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: target });
@@ -657,7 +771,7 @@ export function useSecretary(settings: Settings): {
         if (result.ok) bridge.deskLog(`sidebar:${name}`);
         return result;
       },
-      clickEndAndChat: () => drive([{ type: "start-voice-chat" }]),
+      clickEndAndChat: () => drive([{ type: "click-end-and-chat" }]),
       clickStartVoiceChat: () => drive([{ type: "start-voice-chat" }]),
       clickMuteToggle: async () => {
         try {
@@ -682,13 +796,24 @@ export function useSecretary(settings: Settings): {
 
   if (!runnerRef.current) runnerRef.current = createTransferRunner(guardPort(makePort(), (line) => bridge.deskLog(line)));
 
-  const startJob = async (kind: "wake" | "transfer", botId: string, source = "wake") => {
+  /**
+   * Starts a wake call or a transfer. `explicitUser` is true only for a transfer Jamie asked for (spoken or button);
+   * wake / self-call starts always pass explicitUserTransfer: false so End and chat is never clicked for them.
+   */
+  const startJob = async (kind: "wake" | "transfer", botId: string, source = "wake", explicitUser = false) => {
     const runner = runnerRef.current;
     const bot = BOTS.find((item) => item.id === botId);
     if (!runner || !bot) {
       addNotice(`Couldn't find ${botId}`);
       return;
     }
+    // A wake-word self-call never starts while a call is (or may be) live. A buffered replay after a confirmed end is exempt.
+    if (kind === "wake" && source !== "replay" && (statusRef.current !== "idle" || liveSigns(Date.now()))) {
+      bridge.deskLog(`call start blocked ${bot.id} source=${source} status=${statusRef.current} (call may be live)`);
+      return;
+    }
+    const explicit = kind === "transfer" && explicitUser;
+    const explicitAt = Date.now();
     const id = (jobSeqRef.current += 1);
     if (kind === "wake") bridge.deskLog(`call start attempt ${bot.id} source=${source}`);
     lastJobTargetRef.current = bot.id;
@@ -714,13 +839,23 @@ export function useSecretary(settings: Settings): {
     pendingRef.current += 1;
     const startedAt = Date.now();
     // Per attempt: only a real (tree ready) idle read <=1 s old, taken while the call is idle, lets a wake skip its first read.
+    // Never while the End and chat modal is open, a call may be live, or the status is not idle.
     const idleHint = (): boolean => {
       const snap = latestSnapRef.current;
-      return kind === "wake" && snap !== null && snap.treeReady && !snap.hangup && statusRef.current === "idle" && Date.now() - latestSnapAtRef.current <= 1000;
+      const now = Date.now();
+      if (kind !== "wake" || snap === null || !snap.treeReady || snap.hangup) return false;
+      if (snap.endChatModal || statusRef.current !== "idle" || hasLiveCallSigns(snap, lastCallAudioAtRef.current, now)) return false;
+      return now - latestSnapAtRef.current <= 1000;
     };
     const attempt = (): Promise<TransferOutcome> =>
       runner
-        .startCall({ botId: bot.id, name: bot.name, chatUrl: deepLinkUrl(bot) }, currentBotId, { kind, startedAt, idleHint: idleHint() })
+        .startCall({ botId: bot.id, name: bot.name, chatUrl: deepLinkUrl(bot) }, currentBotId, {
+          kind,
+          startedAt,
+          idleHint: idleHint(),
+          explicitUserTransfer: explicit,
+          ...(explicit ? { explicitTransferAt: explicitAt } : {}),
+        })
         .catch(
           (error): TransferOutcome => ({
             ok: false,
@@ -818,6 +953,8 @@ export function useSecretary(settings: Settings): {
     if (result.ok) {
       liveBotRef.current.ended();
       displayedLiveBotRef.current = null;
+      // A confirmed end of the call: its audio no longer counts as a live-call sign.
+      lastCallAudioAtRef.current = Number.NEGATIVE_INFINITY;
       setResting(true);
     } else if (result.reason !== "cancelled" && result.reason !== "superseded") {
       bridge.deskLog(`hangup error ${result.reason ?? "failed"}`);
@@ -916,7 +1053,8 @@ export function useSecretary(settings: Settings): {
     if (committedRef.current.size > 60) committedRef.current.clear();
     committedRef.current.add(commit.utteranceId);
     const inTransfer = jobRef.current?.kind === "transfer";
-    if (current === "idle" && !inTransfer) {
+    // Idle status with live-call signs (modal, no start/hangup, recent call audio) still allows Jamie's explicit transfer.
+    if (current === "idle" && !inTransfer && !liveSigns(now)) {
       bridge.deskLog(`transfer ignored no call ${commit.botId}`);
       return;
     }
@@ -929,11 +1067,12 @@ export function useSecretary(settings: Settings): {
       bridge.deskLog(`transfer ${commit.botId} ignored already live (debouncer)`);
       return;
     }
+    const heardLog = heardCommit.replace(/\s+/g, " ").trim();
     bridge.deskLog(
-      `transfer commit ${commit.botId} utt=${commit.utteranceId} text=${(commit.text || utteranceTextRef.current.get(commit.utteranceId) || "").replace(/\s+/g, " ").trim().slice(0, 120)} observed=${liveBotRef.current.get() ?? "none"}${commit.via ? ` via=${commit.via}` : ""}`,
+      `transfer commit ${commit.botId} utt=${commit.utteranceId} heard=${JSON.stringify(heardLog.slice(0, 140))} observed=${liveBotRef.current.get() ?? "none"}${commit.via ? ` via=${commit.via}` : ""}`,
     );
     setCommand({ id: now, text: `transfer to ${commit.botName}`.slice(0, 42) });
-    void startJob("transfer", commit.botId);
+    void startJob("transfer", commit.botId, "debouncer", true);
   };
 
   const onUnresolved = (message: string, utteranceId?: string) => {
@@ -948,8 +1087,8 @@ export function useSecretary(settings: Settings): {
   const handlePartialText = (utteranceId: string, text: string, quiet = false) => {
     const now = Date.now();
     utteranceTextRef.current.set(utteranceId, text);
-    // Self mute/unmute is checked FIRST so a spoken "unmute" always works while muted.
-    const press = selfMuteCommand(text);
+    // Self mute/unmute is checked FIRST so a spoken "unmute" always works while muted (never for bot speech).
+    const press = spokenSelfMute(text, now, "partial");
     if (press) {
       requestSelfMute(utteranceId, press, text);
       return;
@@ -960,22 +1099,27 @@ export function useSecretary(settings: Settings): {
     }
     muteGateRef.current.shouldLog(now, false);
     if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
-      // Idle partial: wake right away only on a near-certain match. Otherwise wait for the final.
-      if (!jobRef.current) {
-        // A quiet partial is background noise: it never wakes.
+      // A wake / hangup job is in flight: nothing else to do on an idle partial.
+      if (jobRef.current) return;
+      if (!liveSigns(now)) {
+        // Idle partial: wake right away only on a near-certain match. Otherwise wait for the final.
+        // A quiet partial is background noise: it never wakes. "<name> filled me in" is never a wake.
         const addr = quiet ? null : idlePoppWake(text, wakeTuneFrom(settingsRef.current));
-        if (addr && addr.matched && addr.score >= WAKE_PARTIAL_SCORE) {
+        if (addr && addr.matched && addr.score >= WAKE_PARTIAL_SCORE && !isFillMeInWakeTrap(text)) {
           bridge.deskLog(`wake phrase heard (partial) score=${addr.score.toFixed(2)} text=${text.slice(0, 70)}`);
           void startJob("wake", "popp-bot");
         }
+        return;
       }
-      return;
+      // Idle status but the call may be live: no wake; only the debouncer's explicit user transfer check below.
     }
     debouncerRef.current?.onPartial(utteranceId, text, now);
   };
 
   /** Short-name voice command ("Homer", "hey Bart"). Returns true when the text was consumed. */
   const runShortName = (text: string, source: "final" | "probe"): boolean => {
+    // "<name> filled me in" is a phrase the bot says, never a name call.
+    if (isFillMeInWakeTrap(text)) return false;
     const r = shortNameCommand(text);
     if (r.kind === "none") return false;
     if (r.kind === "ambiguous") {
@@ -987,6 +1131,10 @@ export function useSecretary(settings: Settings): {
       return true;
     }
     if (statusRef.current === "idle") {
+      if (liveSigns(Date.now())) {
+        bridge.deskLog(`short name ${r.botId} ignored call may be live (${source})`);
+        return true;
+      }
       bridge.deskLog(`short name call ${r.botId} (${source})`);
       void startJob("wake", r.botId, "short-name");
       return true;
@@ -1011,6 +1159,10 @@ export function useSecretary(settings: Settings): {
         bridge.deskLog("wake ignored job running");
         return;
       }
+      if (liveSigns(Date.now())) {
+        bridge.deskLog("wake ignored (call may be live)");
+        return;
+      }
       bridge.deskLog("wake phrase heard; call already ended");
       void startJob("wake", "popp-bot");
       return;
@@ -1019,14 +1171,24 @@ export function useSecretary(settings: Settings): {
     bridge.deskLog(`wake buffered (call still live) grace=${WAKE_GRACE_MS}ms`);
   };
 
-  /** Live (or held live) call: explicit loose transfer commands and the Popp Bot wake phrase. True when consumed. */
+  /**
+   * Live (or held live) call: explicit loose transfer commands and the Popp Bot wake phrase. True when consumed.
+   * Idle status with live-call signs runs only the explicit user transfer check (never for bot speech, never a wake).
+   */
   const liveCallCommand = (text: string, now: number): boolean => {
-    if (statusRef.current === "idle" && !callHoldRef.current.heldLive()) return false;
+    const idleNow = statusRef.current === "idle" && !callHoldRef.current.heldLive();
+    const signsOnly = idleNow && liveSigns(now);
+    if (idleNow && !signsOnly) return false;
     // fix34: a transfer phrase anywhere in the line is decided here, before the wake check at the bottom. A handled
     // transfer returns true, so the line is never buffered (or replayed later) as a wake.
     const route = liveLineRoute(text, () => isBotSpeech(text, now));
     const cmd = route.cmd;
     if (cmd.kind === "transfer" && route.via === "mid-sentence") bridge.deskLog(`transfer ${cmd.botId} mid-sentence phrase heard text=${text.slice(0, 80)}`);
+    // Idle status + live signs: bot speech never transfers.
+    if (signsOnly && (cmd.kind === "transfer" || cmd.kind === "tie") && isBotSpeech(text, now)) {
+      bridge.deskLog(`transfer ignored bot speech (idle, call may be live) text=${text.slice(0, 80)}`);
+      return true;
+    }
     // fix32 F3 + fix34: a bare full label or a mid-sentence phrase heard as bot speech/echo never moves the call, and is no wake.
     if (cmd.kind === "transfer" && route.ignoredBot) {
       bridge.deskLog(`transfer ${cmd.botId} ignored bot speech (${route.via === "mid-sentence" ? "mid-sentence" : "bare label"}) text=${text.slice(0, 80)}`);
@@ -1046,13 +1208,13 @@ export function useSecretary(settings: Settings): {
       } else if (callHoldRef.current.heldLive()) {
         bridge.deskLog(`transfer ${cmd.botId} deferred (uia unavailable); following native transfer`);
       } else {
-        bridge.deskLog(`transfer commit ${cmd.botId} (explicit)`);
+        bridge.deskLog(`transfer commit ${cmd.botId} (explicit) heard=${JSON.stringify(text.slice(0, 140))}`);
         setCommand({ id: now, text: `transfer to ${cmd.botName}`.slice(0, 42) });
-        void startJob("transfer", cmd.botId);
+        void startJob("transfer", cmd.botId, "explicit", true);
       }
       return true;
     }
-    if (!wakeBlocked() && poppAddress(text, wakeTuneFrom(settingsRef.current)).matched) {
+    if (!signsOnly && !wakeBlocked() && !isFillMeInWakeTrap(text) && poppAddress(text, wakeTuneFrom(settingsRef.current)).matched) {
       void handleWakeWhileLive(text);
       return true;
     }
@@ -1063,8 +1225,8 @@ export function useSecretary(settings: Settings): {
     const now = Date.now();
     utteranceTextRef.current.set(utteranceId, text);
     onHeardSpeech(text);
-    // Self mute/unmute is checked FIRST so a spoken "unmute" always works while muted.
-    const press = selfMuteCommand(text);
+    // Self mute/unmute is checked FIRST so a spoken "unmute" always works while muted (never for bot speech).
+    const press = spokenSelfMute(text, now, "final");
     if (press) {
       requestSelfMute(utteranceId, press, text);
       return;
@@ -1078,9 +1240,11 @@ export function useSecretary(settings: Settings): {
     // Live (or held live) call: explicit transfer commands and the wake grace buffer.
     if (liveCallCommand(text, now)) return;
     const finalOptsNow = finalOpts(text, now);
+    // Idle status but the call may be live: the debouncer still sees the line (explicit user transfer), nothing may wake.
+    const signsIdle = current === "idle" && !jobRef.current && liveSigns(now);
     // Live call: the debouncer sees the line BEFORE the short-name gate, so a bare name ("Amazon") can finish a pending
     // split lead ("let's transfer to"). With no lead pending it returns "none" and the short-name gate runs as before.
-    if (current !== "idle") {
+    if (current !== "idle" || signsIdle) {
       const result = debouncerRef.current?.onFinal(utteranceId, text, now, finalOptsNow) ?? "none";
       if (result !== "none") return; // fired or duplicate: this line was a transfer
     }
@@ -1088,9 +1252,16 @@ export function useSecretary(settings: Settings): {
     if ((current === "idle" ? jobRef.current?.kind !== "transfer" : true) && runShortName(text, "final")) return;
 
     if (current === "idle") {
+      if (signsIdle) {
+        bridge.deskLog(`wake ignored (call may be live) text=${text.slice(0, 60)}`);
+        return;
+      }
       const quiet = rms !== undefined && rms < SEGMENT_RMS_MIN;
       const addr = idlePoppWake(text, wakeTuneFrom(settingsRef.current));
-      if (!jobRef.current && addr.matched && quiet) {
+      const fillMe = isFillMeInWakeTrap(text);
+      if (!jobRef.current && addr.matched && fillMe) {
+        bridge.deskLog(`wake ignored "filled me in" text=${text.slice(0, 70)}`);
+      } else if (!jobRef.current && addr.matched && quiet) {
         bridge.deskLog(`wake dropped quiet rms=${(rms ?? 0).toFixed(3)} text=${text.slice(0, 60)}`);
       } else if (!jobRef.current && addr.matched) {
         bridge.deskLog(`wake phrase heard score=${addr.score.toFixed(2)} text=${text.slice(0, 70)}`);
@@ -1142,10 +1313,13 @@ export function useSecretary(settings: Settings): {
         if (target && !jobRef.current && target.id !== liveBot && TRANSFER_WORD.test(text)) {
           if (callHoldRef.current.heldLive()) {
             bridge.deskLog(`transfer ${target.id} deferred (uia unavailable); following native transfer`);
+          } else if (isBotQuestionTransferTrap(text) || isBotSpeech(text, Date.now())) {
+            // A bot's own question/offer ("do you want me to transfer you to X?") is never a transfer command.
+            bridge.deskLog(`transfer ${target.id} ignored bot question/speech (model) heard=${JSON.stringify(text.slice(0, 140))}`);
           } else {
-            bridge.deskLog(`transfer commit ${target.id} (model)`);
+            bridge.deskLog(`transfer commit ${target.id} (model) heard=${JSON.stringify(text.slice(0, 140))}`);
             setCommand({ id: Date.now(), text: `transfer to ${target.name}`.slice(0, 42) });
-            void startJob("transfer", target.id);
+            void startJob("transfer", target.id, "model", true);
           }
         }
       }
@@ -1258,17 +1432,20 @@ export function useSecretary(settings: Settings): {
         void runHangup("spoken");
         return;
       }
-      const mutePress = selfMuteCommand(text);
+      const mutePress = spokenSelfMute(text, Date.now(), "probe");
       if (mutePress) {
         // Safety net: handlePartialText normally pressed already; the once-per-utterance guard makes this a no-op then.
         requestSelfMute(utteranceId, mutePress, text);
         return;
       }
       if (speechGated()) return;
-      if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
+      const idleNoTransfer = statusRef.current === "idle" && jobRef.current?.kind !== "transfer";
+      // Idle status but the call may be live: no wake; the explicit user transfer check below still runs.
+      const signsIdle = idleNoTransfer && !jobRef.current && liveSigns(Date.now());
+      if (idleNoTransfer && !signsIdle) {
         // Wake phrase while idle: behave like a mic segment final. Other idle probe phrases stay dropped.
         if (!jobRef.current && runShortName(text, "probe")) return;
-        if (!jobRef.current && idlePoppWake(text, wakeTuneFrom(settingsRef.current)).matched) void handleFinalText(utteranceId, text, rms);
+        if (!jobRef.current && !isFillMeInWakeTrap(text) && idlePoppWake(text, wakeTuneFrom(settingsRef.current)).matched) void handleFinalText(utteranceId, text, rms);
         return;
       }
       const probeNow = Date.now();

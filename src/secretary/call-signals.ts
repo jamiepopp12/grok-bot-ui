@@ -33,7 +33,10 @@ const RETURN_PREFIX = "return to the voice chat";
 const UNMUTE_LABEL = "unmute";
 
 export function deriveCallStatus(s: GrokUiState): GrokCallStatus {
-  if (!s.treeReady || !s.hangup) return "idle";
+  if (!s.treeReady) return "idle";
+  // fix36: the End chat modal hides the Hang up button, but the call is still live behind it.
+  if (s.endChatModal === true) return s.mute === "on" ? "muted" : "live";
+  if (!s.hangup) return "idle";
   return s.mute === "on" ? "muted" : "live";
 }
 

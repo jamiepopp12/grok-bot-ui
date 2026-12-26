@@ -20,6 +20,11 @@
  *
  * parseExplicitTransferCommand and the utterance debouncer share findTransferLead + resolveLooseTarget: a lead verb
  * (after fillers or "Popp Bot,") plus a loose name. Weak leads (call, go to, talk to) need a bot name right away.
+ *
+ * Fix36 item 4 (strict transfer phrases only): a transfer fires ONLY on a real imperative transfer phrase followed
+ * cleanly by a bot name. There is no sound-alike "garbled lead" matching any more ("transformer" never transfers).
+ * Discussion about transfers (list words, "phrasing", "when I say ...", quoted phrases, "phone call with Marge")
+ * never dispatches, and common words such as "call" never fuzzy-match a bot name (call != Carl).
  */
 import { BOTS } from "../bots/map";
 
@@ -490,6 +495,19 @@ const DROP = new Set(["the", "my", "uh", "um", "er", "ah", "please", "over", "gu
 const LOOSE_TOKENS = 6; // only the first tokens of a tail are searched
 const WEAK_MIN_SCORE = 0.9; // fuzzy floor after a weak lead ("call", "go to", "talk to", ...)
 
+/**
+ * Ordinary words that must never FUZZY-match a bot name ("call" is not "Carl"). They can still match when they are
+ * an exact alias. A span made only of these words is never a fuzzy hit.
+ */
+const NO_FUZZY = new Set([
+  "call", "calls", "called", "calling", "caller", "phone", "last", "next", "first", "voice", "line", "hold",
+  "transfer", "transfers", "transferred", "transferring", "transform", "transformer", "transformers", "translate",
+  "phrase", "phrases", "phrasing", "word", "words", "wording", "name", "names", "command", "commands", "bot", "bots",
+  "like", "then", "them", "this", "that", "with", "back", "through", "switch", "send", "put", "hand", "connect",
+  "talk", "speak", "open", "tell", "said", "say", "says", "instead",
+]);
+const allCommon = (span: string): boolean => span.split(" ").every((w) => NO_FUZZY.has(w));
+
 export interface LooseOptions {
   fuzzy?: boolean; // false: exact alias hits only (partials, bot speech)
   maxStart?: number; // a hit must begin within this many tokens (default 2)
@@ -526,6 +544,7 @@ export function resolveLooseTarget(
     (fuzzy &&
       score >= minScore &&
       span.length >= 4 &&
+      !allCommon(span) && // "call" must never fuzzy-match "Carl"
       // Phonetic hits (score 0.9) need real spelling similarity too ("qwerty" ~ "crowd"), checked on every de-titled variant ("miss hoovr" -> "hoovr").
       (!alias || variantsOf(span).some((v) => jaroWinkler(v, alias) >= (v.includes(" ") ? 0.88 : 0.8))));
   const hits: Hit[] = [];
@@ -566,6 +585,7 @@ export interface TransferLead {
 
 const STRONG = [
   "transfer(?: me)?(?: back| over)? (?:to|into)",
+  "(?:do|make) (?:a|the) transfer(?: me)?(?: back| over)? (?:to|into)", // "let's do a transfer to Smithers"
   "transfer (?:media|me (?:2|two))", // ASR manglings of "transfer me to"
   "transfer me",
   "switch(?: me)?(?: back| over)? to",
@@ -594,13 +614,37 @@ const ANCHORED_ONLY = [
 ].join("|");
 const ANCHORED_STRONG = new RegExp(`^(${STRONG}|${ANCHORED_ONLY})(?: (.*))?$`);
 const ANCHORED_WEAK = new RegExp(`^(${WEAK})(?: (.*))?$`);
-const ANYWHERE_STRONG = new RegExp(`(?:^| )(${STRONG})(?: (.*))?$`);
 /** "Can you transfer me to Claude?": STT adds the "?" to a polite request, so it does not make it a question. */
 const POLITE_HEAD = /^(?:(?:hey|hi|ok|okay|please|so|well|and|now|then|popp ?bot|pop ?bot) )*(?:can|could|would|will) you /;
 
 /**
+ * Strictness guards (fix36). A tail that holds list / discussion / meta words is talk ABOUT transfers, not a command:
+ * "put me through, or call, or transfer, and then the bot name". Matched on " tail " (normalized, space padded).
+ */
+const DISCUSS_TAIL =
+  / (?:or|like|instead|phrasing|phrases?|words?|wording|commands?|says?|said|saying|means?|examples?|quotes?|quoted|and then|bot names?) /;
+/** Discussion wording in the few words BEFORE a mid-sentence lead ("for phrasing like", "the phrase", "quote", "or"). */
+const DISCUSS_BEFORE =
+  /(?:^| )(?:phrasing|phrases?|words?|wording|commands?|examples?|quotes?|quoted|says?|said|saying|means?)(?: |$)|(?:^| )(?:like|or|instead|than|such as)$/;
+/** A weak lead followed by one of these is not a bot name ("call with Marge", "call me back", "call is over"). */
+const WEAK_BAD_START = new Set([
+  "with", "for", "about", "from", "was", "is", "are", "were", "be", "that", "which", "and", "or", "in", "on", "at",
+  "of", "by", "as", "when", "if", "because", "but", "so", "then", "me", "us", "you", "him", "her", "them", "it",
+  "back", "again", "later", "this", "these", "those", "there", "here",
+]);
+const tailIsDiscussion = (tail: string): boolean => !!tail && DISCUSS_TAIL.test(` ${tail} `);
+/** True when a found lead may dispatch: no discussion words in its tail, and a weak lead is not followed by a function word. */
+function leadAllowed(l: TransferLead): boolean {
+  if (tailIsDiscussion(l.tail)) return false;
+  if (l.weak && WEAK_BAD_START.has(l.tail.split(" ")[0] ?? "")) return false;
+  return true;
+}
+
+/**
  * The transfer lead in an utterance, after fillers and an address like "Popp Bot,". Message verbs never lead.
  * anywhere=true also finds a strong lead mid-sentence (the partial-utterance debouncer); weak leads must start the line.
+ * A lead whose tail is discussion/list wording, or a mid-sentence lead preceded by question/narration/discussion
+ * wording, is not a lead at all.
  */
 export function findTransferLead(raw: string, anywhere = false): TransferLead | null {
   const t = norm(raw).replace(HEAD, "").replace(TRAILING, "");
@@ -612,12 +656,21 @@ export function findTransferLead(raw: string, anywhere = false): TransferLead | 
   const pick = (m: RegExpExecArray | null, weak: boolean): TransferLead | null =>
     m ? { lead: m[1] ?? "", tail: (m[2] ?? "").trim(), weak } : null;
   const put = PUT_ON.exec(t);
-  return (
+  const anchored =
     pick(ANCHORED_STRONG.exec(t), false) ??
     pick(ANCHORED_WEAK.exec(t), true) ??
-    (put ? { lead: "put on", tail: put[1] ?? "", weak: false } : null) ??
-    (anywhere ? pick(ANYWHERE_STRONG.exec(t), false) : null)
-  );
+    (put ? { lead: "put on", tail: put[1] ?? "", weak: false } : null);
+  if (anchored) return leadAllowed(anchored) ? anchored : null;
+  if (!anywhere) return null;
+  const re = new RegExp(`(?:^| )(${STRONG})(?= |$)`, "g");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t)) !== null) {
+    const before = t.slice(0, m.index).split(" ").filter(Boolean).slice(-6).join(" ");
+    if (midBlocked(before)) continue;
+    const lead: TransferLead = { lead: m[1] ?? "", tail: t.slice(m.index + m[0].length).trim(), weak: false };
+    if (leadAllowed(lead)) return lead;
+  }
+  return null;
 }
 
 /** Resolve a lead's tail. Weak leads accept only a bot named right away, with a stricter fuzzy floor. */
@@ -630,29 +683,15 @@ export function resolveLeadTarget(
 }
 
 const QUESTION_HEAD = /^(?:you|want me|do you|did you|are you|shall i|should i)\b/;
-const LEAD_NOISE = new Set(["it", "me", "you", "into", "onto", "over", "back", "through", "with", "two", "too", "2"]);
-/** The speaker narrates ("I'm transferring you to Claude"): a bot line, not a request. */
-const NARRATION = new Set(["im", "ill", "were", "hes", "shes", "theyre"]);
 
 /**
- * STT-mangled "transfer to" ("Transformator Claude", "translate into Homer"): a token that sounds like "transfer"
- * (Double Metaphone TRNS) counts as a lead ONLY when the words after it resolve to exactly one roster bot.
- * A bot's own question ("You want me to translate into Claude?") and message lines never count.
+ * REMOVED from the transfer path (fix36 item 4). The old Double Metaphone "sounds like transfer" matcher let words
+ * such as "transformer" start a transfer. Only real imperative transfer phrases (findTransferLead,
+ * parseMidSentenceTransfer) dispatch now. This stub is kept only so existing imports still compile; it never
+ * returns a lead.
+ * @deprecated always returns null.
  */
-export function findGarbledLead(raw: string, roster: readonly DeskBot[] = BOTS): TransferLead | null {
-  const n = norm(raw);
-  if (!n || /\?\s*$/.test(raw) || QUESTION_HEAD.test(n) || MESSAGE_HEAD.test(n.replace(HEAD, ""))) return null;
-  const toks = n.split(" ");
-  for (let i = 0; i < toks.length && i <= 6; i++) {
-    const tok = toks[i] ?? "";
-    if (toks.slice(0, i).some((w) => NARRATION.has(w))) break;
-    if (tok.length < 5 || doubleMetaphone(tok)[0] !== "TRNS") continue;
-    const rest = toks.slice(i + 1);
-    while (rest.length && (LEAD_NOISE.has(rest[0] ?? "") || DROP.has(rest[0] ?? ""))) rest.shift();
-    if (!rest.length || rest.length > MAX_TARGET_WORDS + 1) continue;
-    const lead: TransferLead = { lead: tok, tail: rest.join(" "), weak: true };
-    if (resolveLeadTarget(lead, roster).kind === "match") return lead;
-  }
+export function findGarbledLead(_raw: string, _roster: readonly DeskBot[] = BOTS): TransferLead | null {
   return null;
 }
 
@@ -698,7 +737,7 @@ function parseAnchoredTransfer(
   transcript: string,
   roster: readonly DeskBot[] = BOTS,
 ): TransferCommand {
-  const lead = findTransferLead(transcript) ?? findGarbledLead(transcript, roster);
+  const lead = findTransferLead(transcript);
   if (!lead) {
     // No lead verb: a bare full roster label ("Mr. Smithers, Personal Assistant") names its bot.
     const id = fullRosterLabel(transcript, roster);
@@ -734,10 +773,12 @@ export function parseExplicitTransferCommand(
  * Strong phrases accepted mid-sentence on a live call ("No, I'm just showing them the app. Send me back to PopBot.").
  * Only "me" forms: "transferring you to" / "I'll send you to" is a bot narrating, never Jamie asking. Bare "back to" and
  * "go back to" are ordinary speech ("I'll get back to you"), so they count only when an EXACT roster name follows.
+ * A bare "call" is never a mid-sentence lead ("phone call with Marge", "or call").
  */
 const MID_LEADS = [
   "send me(?: (?:back|over|through))* (?:to|into)",
   "transfer me(?: back| over)? (?:to|into)",
+  "(?:do|make) (?:a|the) transfer(?: me)?(?: back| over)? (?:to|into)",
   "switch me(?: back| over)? to",
   "put me through to",
   "patch me through to",
@@ -752,20 +793,26 @@ const MID_BLOCK =
 const MID_BLOCK_END = /(?:^| )(?:you|him|her|them|us)$/;
 const MID_SENTENCE = /[^.!?;\n]+[.!?;]*/g;
 
-/** A strong transfer phrase anywhere in the line (fix34). Questions, narration and ties never dispatch. */
+/** The words before a mid-sentence lead make it a question, narration, or talk about transfer phrases. */
+function midBlocked(before: string): boolean {
+  return MID_BLOCK.test(before) || MID_BLOCK_END.test(before) || DISCUSS_BEFORE.test(before);
+}
+
+/** A strong transfer phrase anywhere in the line (fix34). Questions, narration, discussion and ties never dispatch. */
 export function parseMidSentenceTransfer(raw: string, roster: readonly DeskBot[] = BOTS): TransferCommand {
   const sentences = raw.replace(/\b(mr|mrs|ms|dr|prof)\./gi, "$1").match(MID_SENTENCE) ?? [];
   for (const sentence of sentences) {
     if (sentence.includes("?")) continue; // a question, even a polite one, never moves a call mid-sentence
+    if (/["\u201c\u201d]/.test(sentence)) continue; // a quoted phrase is being talked about, not said
     const t = norm(sentence).replace(HEAD, "").replace(TRAILING, "");
     if (!t || MESSAGE_HEAD.test(t) || QUESTION_HEAD.test(t)) continue;
     const re = new RegExp(`(?:^| )(${MID_LEADS})(?= |$)`, "g");
     let m: RegExpExecArray | null;
     while ((m = re.exec(t)) !== null) {
       const before = t.slice(0, m.index).split(" ").filter(Boolean).slice(-6).join(" ");
-      if (MID_BLOCK.test(before) || MID_BLOCK_END.test(before)) continue;
+      if (midBlocked(before)) continue;
       const tail = t.slice(m.index + m[0].length).trim();
-      if (!tail) continue;
+      if (!tail || tailIsDiscussion(tail)) continue;
       const strict = m[1] === "back to" || m[1] === "go back to";
       const r = resolveLooseTarget(tail, roster, strict ? { fuzzy: false, maxStart: 0 } : { maxStart: 0 });
       if (r.kind !== "match") continue;
@@ -780,7 +827,7 @@ export function parseMidSentenceTransfer(raw: string, roster: readonly DeskBot[]
 
 export interface LiveLineRoute {
   cmd: TransferCommand;
-  /** none: no transfer. anchored: lead at the start. bare-label: a full roster label or garbled lead. mid-sentence: fix34. */
+  /** none: no transfer. anchored: lead at the start. bare-label: a full roster label. mid-sentence: fix34. */
   via: "none" | "anchored" | "bare-label" | "mid-sentence";
   /** The line looks like bot speech/echo (and is not an anchored command): it must not move the call, and it is no wake. */
   ignoredBot: boolean;
