@@ -208,11 +208,18 @@ export function thumbFor(clip: EmoteClip, urls: Map<string, string>): string | n
 const FUN_CATEGORIES = new Set<EmoteCategory>(["gesture", "dance", "hero", "idle-fun"]);
 
 /** Gesture, dance, hero and idle-fun clips. Core call states and travel clips stay out of the idle surprise. */
-export function pickFunEmote(clips: EmoteClip[], random: () => number = Math.random): EmoteClip | null {
+export function pickFunEmote(
+  clips: EmoteClip[],
+  random: () => number = Math.random,
+  recent: readonly string[] = [],
+): EmoteClip | null {
   const pool = clips.filter((clip) => FUN_CATEGORIES.has(clip.category));
   if (!pool.length) return null;
-const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
-  return pool[index] ?? null;
+  const recentSet = new Set(recent);
+  const fresh = pool.filter((clip) => !recentSet.has(clip.id));
+  const candidates = fresh.length > 0 ? fresh : pool;
+  const index = Math.min(candidates.length - 1, Math.floor(Math.max(0, Math.min(0.999999, random())) * candidates.length));
+  return candidates[index] ?? null;
 }
 
 /** HTML media volume is 0 to 1. Older settings used 0.5–3, so those are scaled into this range. */

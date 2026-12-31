@@ -16,6 +16,7 @@ import {
   stepLifeScheduler,
 } from "../stage-life";
 import type { LifeDemo, LifeRoutineId } from "../stage-life";
+import { stepSpeechGlow, targetSpeechGlow } from "../speech-glow";
 
 const STAGE_CLIP_GLOB = import.meta.glob("../../../assets/popbot/stage/*.webm", {
   eager: true,
@@ -61,6 +62,8 @@ export interface LivingActorProps {
   talking: boolean;
   listening: boolean;
   speechLevel: number;
+  /** Optional live audio level ref (0..1) sampled smoothly in rAF without React re-renders. */
+  levelRef?: { readonly current: number };
   clipKey: string;
   flipActive?: boolean;
   hopActive?: boolean;
@@ -300,7 +303,7 @@ const LIVING_ACTOR_CSS = `
   z-index: 1;
   transform-origin: 50% 95%;
   animation: livingBreathe 4.2s ease-in-out infinite;
-  transition: filter 120ms linear;
+  filter: url(#popp-matte-close);
 }
 /* Lifelike idle micro-motion: slow weight shift layered on top of breathing.
    Uses the individual translate/rotate properties so it composes with the
@@ -316,8 +319,11 @@ const LIVING_ACTOR_CSS = `
 .living-actor[data-living-state="talk"] .living-actor-body {
   animation: livingBreatheTalk 2.6s ease-in-out infinite;
   filter:
-    drop-shadow(0 0 calc(var(--speech-glow) * 18px)
-      rgba(90, 225, 255, calc(var(--speech-glow) * 0.85)));
+    url(#popp-matte-close)
+    drop-shadow(0 0 calc(1.5px + var(--speech-glow) * 7px)
+      rgba(96, 230, 255, calc(var(--speech-glow) * 0.78)))
+    drop-shadow(0 0 calc(var(--speech-glow) * 13px)
+      rgba(56, 189, 248, calc(var(--speech-glow) * 0.32)));
 }
 .living-actor[data-living-state="sleep"] .living-actor-body {
   animation: livingSettle 6.5s ease-in-out infinite;
@@ -330,7 +336,7 @@ const LIVING_ACTOR_CSS = `
 .living-actor[data-living-state="wake"] .living-actor-body {
   animation: livingWakePerk 520ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
   animation-play-state: running;
-  filter: drop-shadow(0 0 10px rgba(90, 225, 255, 0.55));
+  filter: url(#popp-matte-close) drop-shadow(0 0 8px rgba(90, 225, 255, 0.48));
 }
 /* Walking fallback: if the walk clip is not decoded yet, step-bob the main
    actor so it never just glides stiffly. */
@@ -399,7 +405,7 @@ const LIVING_ACTOR_CSS = `
     scale(calc(var(--actor-scale) * var(--shadow-sx)));
   background: radial-gradient(
     ellipse at center,
-    rgba(120, 220, 255, calc(0.10 + var(--speech-glow) * 0.18)) 0%,
+    rgba(120, 220, 255, 0.10) 0%,
     rgba(120, 220, 255, 0) 70%
   );
   opacity: calc(0.35 + var(--shadow-opacity) * 0.5);
@@ -437,6 +443,8 @@ const LIVING_ACTOR_CSS = `
   transform: translateX(-50%);
   object-fit: contain;
   pointer-events: none;
+  filter: url(#popp-matte-close);
+  will-change: opacity;
 }
 
 @keyframes livingBreathe {
@@ -538,6 +546,7 @@ export function LivingActor(props: LivingActorProps) {
     talking,
     listening,
     speechLevel,
+    levelRef,
     clipKey,
     flipActive,
     hopActive,
@@ -837,7 +846,50 @@ export function LivingActor(props: LivingActorProps) {
           : "idle";
 
   const level = Number.isFinite(speechLevel) ? clamp(speechLevel, 0, 1) : 0;
-  const glow = sleeping ? 0 : level;
+  const rootElRef = useRef<HTMLDivElement | null>(null);
+  const glowValRef = useRef<number>(0);
+  const speechPropRef = useRef<number>(level);
+  speechPropRef.current = level;
+  const levelSourceRef = useRef(levelRef);
+  levelSourceRef.current = levelRef;
+
+  const talkGlowActive = talking && !sleeping;
+  useEffect(() => {
+    const el = rootElRef.current;
+    if (!el) return undefined;
+    if (reducedMotion) {
+      const staticGlow = talkGlowActive ? targetSpeechGlow(speechPropRef.current, true, 0) : 0;
+      glowValRef.current = staticGlow;
+      el.style.setProperty("--speech-glow", staticGlow.toFixed(3));
+      return undefined;
+    }
+    if (!talkGlowActive && glowValRef.current <= 0.004) {
+      glowValRef.current = 0;
+      el.style.setProperty("--speech-glow", "0");
+      return undefined;
+    }
+    let rafId = 0;
+    let lastAt = performance.now();
+    const startAt = lastAt;
+    const step = (now: number): void => {
+      const dt = now - lastAt;
+      lastAt = now;
+      const liveRaw = levelSourceRef.current ? levelSourceRef.current.current : speechPropRef.current;
+      const next = stepSpeechGlow(glowValRef.current, liveRaw, talkGlowActive, dt, now - startAt);
+      glowValRef.current = next;
+      el.style.setProperty("--speech-glow", next.toFixed(3));
+      if (talkGlowActive || next > 0.004) {
+        rafId = requestAnimationFrame(step);
+      } else {
+        glowValRef.current = 0;
+        el.style.setProperty("--speech-glow", "0");
+      }
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [talkGlowActive, reducedMotion]);
+
+  const glow = talkGlowActive ? glowValRef.current : 0;
 
   const hasDemo =
     typeof demoElevation === "number" && Number.isFinite(demoElevation);
@@ -907,8 +959,8 @@ export function LivingActor(props: LivingActorProps) {
       ? {
           opacity: bodyOpacity,
           transition: hidingBodyBehindStage
-            ? "filter 120ms linear, opacity 0ms linear 120ms"
-            : "filter 120ms linear, opacity 150ms linear",
+            ? "opacity 0ms linear 180ms"
+            : "opacity 180ms cubic-bezier(0.22, 1, 0.36, 1)",
         }
       : undefined;
 
@@ -937,6 +989,7 @@ export function LivingActor(props: LivingActorProps) {
 
   return (
     <div
+      ref={rootElRef}
       className="living-actor"
       data-living-state={state}
       data-flip={flipActive ? "true" : "false"}
@@ -956,6 +1009,23 @@ export function LivingActor(props: LivingActorProps) {
       style={style}
     >
       <style>{LIVING_ACTOR_CSS}</style>
+      <svg
+        aria-hidden="true"
+        focusable="false"
+        width="0"
+        height="0"
+        style={{ position: "absolute", width: 0, height: 0, pointerEvents: "none" }}
+      >
+        <defs>
+          <filter id="popp-matte-close" colorInterpolationFilters="sRGB" x="-10%" y="-10%" width="120%" height="120%">
+            <feMorphology in="SourceAlpha" operator="dilate" radius="5" result="dilated" />
+            <feMorphology in="dilated" operator="erode" radius="5" result="closed" />
+            <feFlood floodColor="#0b172a" floodOpacity="1" result="jointFill" />
+            <feComposite in="jointFill" in2="closed" operator="in" result="underlay" />
+            <feComposite in="SourceGraphic" in2="underlay" operator="over" />
+          </filter>
+        </defs>
+      </svg>
       <div className="living-reflection" aria-hidden="true" />
       <div
         className="living-shadow"
@@ -980,7 +1050,7 @@ export function LivingActor(props: LivingActorProps) {
                 src={stageUrl}
                 style={{
                   opacity: stageVideoReady ? drinkMix : 0,
-                  transition: `opacity ${isDrinkClip ? 150 : 120}ms linear`,
+                  transition: `opacity ${isDrinkClip ? 200 : 180}ms cubic-bezier(0.22, 1, 0.36, 1)`,
                 }}
                 muted
                 loop

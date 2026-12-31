@@ -2,25 +2,39 @@
 // x: normalized stage x (0 left .. 1 right). depth d: 0 = front (Popp Bot's normal spot), 1 = far back near horizon.
 
 export const FRONT_Y = 0.75;
-export const BACK_Y = 0.585;
+export const BACK_Y = 0.575;
 export const FRONT_SCALE = 1.0;
-export const BACK_SCALE = 0.35;
+export const BACK_SCALE = 0.24;
 
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+/** Quintic smootherstep: zero velocity AND zero acceleration at both ends. */
 const smooth = (t: number): number => {
   const c = clamp01(t);
-  return c * c * (3 - 2 * c);
+  return c * c * c * (c * (c * 6 - 15) + 10);
 };
 const easeOut = (t: number): number => 1 - Math.pow(1 - clamp01(t), 3);
+/** Smooth run-up curve: accelerates from tiny in the far background, decelerates cleanly at front center. */
+const easeRunIn = (t: number): number => {
+  const c = clamp01(t);
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+};
 const seg = (t: number, start: number, dur: number): number => clamp01((t - start) / dur);
 
 export function depthToFloorY(d: number): number {
-  return lerp(FRONT_Y, BACK_Y, clamp01(d));
+  // Subtle perspective foreshortening along the floor plane.
+  const c = clamp01(d);
+  const persp = c / (1 + 0.35 * (1 - c));
+  return lerp(FRONT_Y, BACK_Y, clamp01(persp));
 }
 
 export function depthToScale(d: number): number {
-  return lerp(FRONT_SCALE, BACK_SCALE, clamp01(d));
+  // True 1/z perspective scaling: exact endpoints FRONT_SCALE (d=0) and BACK_SCALE (d=1),
+  // strictly monotonically decreasing, realistic foreshortening as Popp Bot approaches from far back.
+  const c = clamp01(d);
+  const invFront = 1 / FRONT_SCALE;
+  const invBack = 1 / BACK_SCALE;
+  return 1 / lerp(invFront, invBack, c);
 }
 
 /**
@@ -99,22 +113,27 @@ export function routinePoseAt(id: LifeRoutineId, tMs: number): LifePose {
     // out 3000, hidden 1200, in 3500, idle 4500, fade 1200, hold 1600
     if (t <= 3000) {
       const p = smooth(seg(t, 0, 3000));
-      return pose(lerp(0.5, -0.15, p), lerp(0, 0.1, p), "walk-left");
+      const x = lerp(0.5, -0.15, p);
+      const edgeFade = x < 0.04 ? clamp01((x + 0.12) / 0.16) : 1;
+      return pose(x, lerp(0, 0.1, p), "walk-left", edgeFade);
     }
     if (t <= 4200) return pose(-0.15, 0.1, "walk-left", 0);
     if (t <= 7700) {
       const p = smooth(seg(t, 4200, 3500));
-      return pose(lerp(1.15, 0.5, p), lerp(0.1, 0, p), "walk-left-drink", 1, 1);
+      const x = lerp(1.15, 0.5, p);
+      const edgeFade = x > 0.96 ? clamp01((1.12 - x) / 0.16) : 1;
+      return pose(x, lerp(0.1, 0, p), "walk-left-drink", edgeFade, 1);
     }
     if (t <= 12200) return pose(0.5, 0, "idle-drink", 1, 1);
     if (t <= 13400) return pose(0.5, 0, "idle-drink", 1, 1 - smooth(seg(t, 12200, 1200)));
     return pose(0.5, 0, "normal", 1, 0);
   }
 
-  // run-up: run 3500 (ease-out) from far back, then hold 3500
+  // run-up: run 3500 from tiny far back with smooth perspective ease-in-out, then hold 3500
   if (t <= 3500) {
-    const p = easeOut(seg(t, 0, 3500));
-    return pose(0.5, lerp(1, 0, p), "walk-toward");
+    const p = easeRunIn(seg(t, 0, 3500));
+    const fadeIn = smooth(seg(t, 0, 450));
+    return pose(0.5, lerp(1, 0, p), "walk-toward", 0.35 + 0.65 * fadeIn);
   }
   return pose(0.5, 0, "normal");
 }

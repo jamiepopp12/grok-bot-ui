@@ -10,7 +10,7 @@ import { EmotePlayer } from "../emotes/EmotePlayer";
 import { popbotLibrary } from "../emotes/library";
 import { FUN_EMOTE_MS, pickFunEmote, resolveClip, resolveClipById } from "../emotes/manifest";
 import { transferredAvatar } from "../../secretary/avatar";
-import { bodyEmote, faceForCall, gateReaction, landingClip, stepMicHype, type MicHypeState } from "../../secretary/call-emote";
+import { bodyEmote, faceForCall, gateReaction, landingClip, matchEmoteCommand, stepMicHype, type MicHypeState } from "../../secretary/call-emote";
 import { emoteLogLine, reactionPlayerGone, reactionWatchdogMs, resolveDisplayFace } from "../../secretary/reaction-guard";
 import { localIntent } from "../../secretary/intent";
 import type { GrokCallStatus } from "../../secretary/call-signals";
@@ -133,6 +133,11 @@ export function SecretaryOverlay({
   const library = popbotLibrary();
   const [reaction, setReaction] = useState<{ clips: string[]; index: number; fly: boolean } | null>(null);
   const reactionAt = useRef<number | null>(null);
+  const recentEmotesRef = useRef<string[]>([]);
+  const rememberEmote = (id: string) => {
+    const next = [...recentEmotesRef.current.filter((x) => x !== id), id].slice(-6);
+    recentEmotesRef.current = next;
+  };
   const phaseWas = useRef(desk.state.phase);
   const hypeRef = useRef<MicHypeState>({ since: null, previous: 0 });
   const heardReaction = useRef("");
@@ -334,7 +339,7 @@ export function SecretaryOverlay({
     funEmotes: settings.funEmotes !== false,
     clips: library.manifest.clips,
   };
-  const logEmotePlay = (id: string, source: "idle" | "phrase" | "event") => {
+  const logEmotePlay = (id: string, source: "idle" | "phrase" | "event" | "command") => {
     bridge.deskLog(`emote play id=${id} source=${source}`);
   };
   // fix30: one place that turns a state change into a clip sequence (see nextTransition). Returns true if a reaction was started.
@@ -819,13 +824,26 @@ export function SecretaryOverlay({
     if (!line || line === heardReaction.current || desk.state.botId !== POPP_BOT_ID) return;
     heardReaction.current = line;
     const intent = localIntent(line);
+    const intentKind = intent.type === "transfer" || intent.type === "hangup" ? intent.type : "none";
+    if (intentKind === "none") {
+      const cmd = matchEmoteCommand(line, Math.random, recentEmotesRef.current);
+      if (cmd) {
+        reactionAt.current = Date.now();
+        const nextReaction = { clips: cmd.clips, index: 0, fly: cmd.fly };
+        setReaction((current) => (current && current.clips[current.index] === "get-up" ? current : nextReaction));
+        bridge.deskLog(`emote command ${cmd.clips.join(" ")}`);
+        cmd.clips.forEach((id) => { rememberEmote(id); logEmotePlay(id, "command"); });
+        return;
+      }
+    }
     const gated = gateReaction({
       line,
       source: "jamie",
-      intent: intent.type === "transfer" || intent.type === "hangup" ? intent.type : "none",
+      intent: intentKind,
       now: Date.now(),
       lastAt: reactionAt.current,
       cooldownSec: settingsRef.current.reactionCooldownSec ?? 18,
+      recent: recentEmotesRef.current,
     });
     reactionAt.current = gated.lastAt;
     if (!gated.reaction) return;
@@ -833,7 +851,7 @@ export function SecretaryOverlay({
     // fix30: a phrase reaction must not cut a get-up (lying to standing) mid-way.
     setReaction((current) => (current && current.clips[current.index] === "get-up" ? current : nextReaction));
     bridge.deskLog(`reaction ${gated.reaction.clips.join(" ")}`);
-    gated.reaction.clips.forEach((id) => logEmotePlay(id, "phrase"));
+    gated.reaction.clips.forEach((id) => { rememberEmote(id); logEmotePlay(id, "phrase"); });
   }, [bridge, desk.heardLine, desk.state.botId]);
 
   useEffect(() => {
@@ -854,8 +872,9 @@ export function SecretaryOverlay({
     if (!settings.funEmotes || asleep) return;
     const timer = window.setInterval(() => {
       if (desk.state.pose !== "idle") return;
-      const fun = pickFunEmote(library.manifest.clips);
+      const fun = pickFunEmote(library.manifest.clips, Math.random, recentEmotesRef.current);
       if (fun) {
+        rememberEmote(fun.id);
         setPicked(fun.id);
         logEmotePlay(fun.id, "idle");
       }
@@ -1100,6 +1119,7 @@ export function SecretaryOverlay({
               talking={desk.callTalking}
               listening={desk.micLive && !isMuted}
               speechLevel={desk.micLive ? desk.levelRef.current : 0}
+              levelRef={desk.levelRef}
               clipKey={stageClip}
               flipActive={flipActive}
               kickActive={kickActive}

@@ -276,7 +276,8 @@ export function RoomStage(props: RoomStageProps) {
   const level = clamp01(speakingLevel ?? 0);
   const baseEnergy =
     badgeId === "sleeping" ? 0.35 : badgeId === "live" ? 1 : badgeId === "muted" ? 0.6 : 0.75;
-  const energy = Math.min(1.25, baseEnergy + level * 0.25);
+  // Keep room lighting steady when talking so glow stays strictly on Popp Bot (no room spill).
+  const energy = baseEnergy;
 
   const sleeping = clip === "sleep" || badgeId === "sleeping";
   const uid = `rs-${theme.id.replace(/[^a-zA-Z0-9]/g, "")}`;

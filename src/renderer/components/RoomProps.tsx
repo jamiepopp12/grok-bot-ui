@@ -5,10 +5,12 @@ import { CAT_YAWN_MS, catIdleVariant, catYawnTimerMs, newCatYawnState, stepCatYa
 
 export interface BallState { x: number; y: number; vx: number; vy: number; spin: number; }
 export type CatMode = "sit" | "groom" | "wander" | "follow" | "trot" | "chase" | "pounce";
+export type CatFlavor = "sit" | "groom" | "stretch" | "tail-flick" | "look" | "play" | "nap";
 export type CatClipId = "walk" | "trot" | "sit" | "groom" | "pounce" | "chase" | "sleep" | "cat-yawn";
 export interface CatState {
   x: number; y: number; facing: 1 | -1; mode: CatMode;
   targetX: number; targetY: number; modeUntil: number;
+  flavor?: CatFlavor;
 }
 export type BallPhase = "materialize" | "throw" | "bounce" | "dematerialize";
 export interface BallFrame {
@@ -90,9 +92,10 @@ export function actorFootprintHalfWidth(sleeping: boolean): number {
   return sleeping ? 0.23 : 0.13;
 }
 
-export function catClipForMode(mode: CatMode, sleeping: boolean, inCall: boolean): CatClipId {
+export function catClipForMode(mode: CatMode, sleeping: boolean, inCall: boolean, flavor?: CatFlavor): CatClipId {
   if (sleeping) return "sleep";
   if (inCall) return "sit";
+  if (flavor === "nap" && mode === "sit") return "sleep";
   switch (mode) {
     case "wander": return "walk";
     case "follow":
@@ -227,17 +230,43 @@ function pickMode(c: CatState, actorX: number, actorY: number, gap: number, now:
     c.targetX = tx;
     c.targetY = FLOOR_MIN_Y + rnd() * (FLOOR_MAX_Y - FLOOR_MIN_Y);
   };
-  if (r < 0.36) { c.mode = "wander"; randomTarget(); c.modeUntil = now + 3000 + rnd() * 3000; }
-  else if (r < 0.62) { c.mode = "trot"; randomTarget(); c.modeUntil = now + 2000 + rnd() * 2000; }
-  else if (r < 0.76) {
-    c.mode = "follow";
+  const prevFlavor = c.flavor;
+  // Active travel (~68%: wander/trot/follow) + natural idle behaviors (sit, stretch, groom, tail-flick, look at Popp Bot, playful pounce, catnap).
+  if (r < 0.32) {
+    c.mode = "wander"; c.flavor = undefined; randomTarget(); c.modeUntil = now + 3200 + rnd() * 3200;
+  } else if (r < 0.52) {
+    c.mode = "trot"; c.flavor = undefined; randomTarget(); c.modeUntil = now + 2200 + rnd() * 2000;
+  } else if (r < 0.68) {
+    c.mode = "follow"; c.flavor = undefined;
     const side = c.x >= actorX ? 1 : -1;
     c.targetX = resolveOutside(actorX + side * (gap + 0.05 + rnd() * 0.08), actorX, gap);
     c.targetY = clamp(actorY, FLOOR_MIN_Y, FLOOR_MAX_Y);
     c.modeUntil = now + 3000 + rnd() * 2000;
+  } else if (r < 0.74) {
+    c.mode = "pounce"; c.flavor = "play";
+    c.facing = actorX >= c.x ? 1 : -1;
+    c.modeUntil = now + 1300 + rnd() * 600;
+  } else if (r < 0.84) {
+    c.mode = "groom";
+    c.flavor = prevFlavor === "stretch" ? "groom" : (rnd() < 0.5 ? "stretch" : "groom");
+    c.modeUntil = now + 2000 + rnd() * 1400;
+  } else {
+    c.mode = "sit";
+    const sitFlavors: CatFlavor[] = ["sit", "tail-flick", "look", "nap"];
+    const pool = sitFlavors.filter((f) => f !== prevFlavor);
+    const chosen = pool[Math.floor(rnd() * pool.length)] ?? "sit";
+    c.flavor = chosen;
+    if (chosen === "look") {
+      c.facing = actorX >= c.x ? 1 : -1;
+      c.modeUntil = now + 2200 + rnd() * 1600;
+    } else if (chosen === "tail-flick") {
+      c.modeUntil = now + 1600 + rnd() * 1400;
+    } else if (chosen === "nap") {
+      c.modeUntil = now + 5500 + rnd() * 3500;
+    } else {
+      c.modeUntil = now + 1600 + rnd() * 1200;
+    }
   }
-  else if (r < 0.88) { c.mode = "sit"; c.modeUntil = now + 1200 + rnd() * 1000; }
-  else { c.mode = "groom"; c.modeUntil = now + 1600 + rnd() * 1000; }
 }
 
 /** Max cat speed (normalised room units / s); the per-frame move cap derives from it. */
@@ -448,10 +477,13 @@ const CAT_ZZZ_LETTERS: ReadonlyArray<{ x: number; y: number; size: number; delay
 ];
 const CAT_ZZZ_CSS = `
 @keyframes room-cat-zzz-float {
-  0% { opacity: 0; transform: translateY(6px); }
-  25% { opacity: 0.95; }
-  75% { opacity: 0.8; }
-  100% { opacity: 0; transform: translateY(-8px); }
+  0% { opacity: 0; transform: translate(0px, 7px) scale(0.76); }
+  22% { opacity: 0.96; transform: translate(1.5px, 2px) scale(0.96); }
+  72% { opacity: 0.85; transform: translate(4px, -6px) scale(1.06); }
+  100% { opacity: 0; transform: translate(6px, -12px) scale(1.12); }
+}
+.room-cat-zzz-letter {
+  filter: drop-shadow(0 0 3px rgba(127, 231, 255, 0.55));
 }
 @media (prefers-reduced-motion: reduce) {
   .room-cat-zzz-letter { animation: none !important; opacity: 0.85 !important; }
@@ -480,8 +512,34 @@ const CAT_MOTION_CSS = `
   75% { translate: 0 -1.4%; rotate: 0deg; }
 }
 .room-cat { transform-origin: 50% 100%; }
+@keyframes room-cat-elongate {
+  0%, 100% { scale: 1 1; translate: 0 0; rotate: 0deg; }
+  35% { scale: 1.07 0.94; translate: 0 1%; rotate: -1.4deg; }
+  68% { scale: 0.98 1.045; translate: 0 -1.2%; rotate: 0.8deg; }
+}
+@keyframes room-cat-look {
+  0%, 100% { scale: 1 1; translate: 0 0; rotate: 0deg; }
+  30% { scale: 1.01 1.02; translate: 0 -0.6%; rotate: 2.2deg; }
+  70% { scale: 1.01 1.015; translate: 0 -0.4%; rotate: -1.6deg; }
+}
+@keyframes room-cat-tail-flick {
+  0%, 100% { rotate: 0deg; translate: 0 0; }
+  20% { rotate: -1.6deg; translate: -0.4% 0; }
+  45% { rotate: 1.8deg; translate: 0.4% 0; }
+  70% { rotate: -0.8deg; translate: -0.2% 0; }
+}
+@keyframes room-cat-play-hop {
+  0%, 100% { translate: 0 0; scale: 1 1; rotate: 0deg; }
+  25% { translate: 0 1.2%; scale: 1.04 0.95; rotate: -1deg; }
+  55% { translate: 0 -4.5%; scale: 0.97 1.05; rotate: 1.5deg; }
+  80% { translate: 0 0.5%; scale: 1.02 0.98; rotate: 0deg; }
+}
 .room-cat[data-cat-mode=sit] { animation: room-cat-breathe 3.6s ease-in-out infinite; }
 .room-cat[data-cat-mode=groom] { animation: room-cat-stretch 2.8s ease-in-out infinite; }
+.room-cat[data-cat-flavor=stretch] { animation: room-cat-elongate 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.room-cat[data-cat-flavor=look] { animation: room-cat-look 2.6s ease-in-out infinite; }
+.room-cat[data-cat-flavor=tail-flick] { animation: room-cat-tail-flick 1.1s ease-in-out infinite; }
+.room-cat[data-cat-flavor=play] { animation: room-cat-play-hop 0.95s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
 .room-cat[data-cat-mode=wander] { animation: room-cat-stride-bob 0.72s ease-in-out infinite; }
 .room-cat[data-cat-mode=trot], .room-cat[data-cat-mode=follow] { animation: room-cat-stride-bob 0.5s ease-in-out infinite; }
 .room-cat[data-cat-mode=chase] { animation: room-cat-stride-bob 0.4s ease-in-out infinite; }
@@ -780,7 +838,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
     ? demoPose(demoScene as DemoScene, actorX, actorY, demoBallElapsedSec ?? 2.6)
     : sim;
   const { cat, ball, spin, lift, seek } = view;
-  const baseClipId = catClipForMode(cat.mode, sleeping, inCall);
+  const baseClipId = catClipForMode(cat.mode, sleeping, inCall, cat.flavor);
   // fix30: occasional cat-yawn while sitting (decision logic in src/secretary/cat-idle.ts).
   const yawnUsable = Boolean(catClipUrl("cat-yawn")) && !reducedMotion && !propsPaused && !isDemo;
   const [yawning, setYawning] = useState(false);
@@ -1098,7 +1156,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
 
   // Micro-motion: paused while props are paused or reduced motion is on; off in demo scenes
   // (they show a fixed, seeked frame) and for reduced motion.
-  const catMotion = propsPaused || reducedMotion || sleeping ? "still" : (cat.mode === "sit" || cat.mode === "groom") ? "rest" : (cat.mode === "wander" || cat.mode === "trot" || cat.mode === "chase" || cat.mode === "follow") ? "stride" : "still";
+  const catMotion = propsPaused || reducedMotion || sleeping ? "still" : (cat.mode === "sit" || cat.mode === "groom" || cat.flavor === "play") ? "rest" : (cat.mode === "wander" || cat.mode === "trot" || cat.mode === "chase" || cat.mode === "follow") ? "stride" : "still";
 
   return (
     <div
@@ -1155,6 +1213,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
         data-testid="room-cat"
         data-cat-clip={clipId}
         data-cat-mode={cat.mode}
+        data-cat-flavor={cat.flavor ?? cat.mode}
         onClick={(e) => { e.stopPropagation(); onCatClick?.(); }}
         style={{
           position: "absolute",

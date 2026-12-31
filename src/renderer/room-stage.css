@@ -93,21 +93,7 @@
   filter: brightness(1.18) saturate(1.28) contrast(1.05);
 }
 
-/* Subtle rhythmic pulse while the bot is talking. */
-.room-stage[data-room-state="live"][data-talking="true"]::after {
-  animation: room-talk-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes room-talk-pulse {
-  0%,
-  100% {
-    opacity: 0.85;
-  }
-  50% {
-    opacity: 1;
-    filter: brightness(1.25);
-  }
-}
+/* Room ambient stays calm and steady while talking; talking glow is masked strictly to Popp Bot himself. */
 
 /* Sleeping: dim, serene night mode. */
 .room-stage[data-room-state="sleeping"] {
@@ -358,12 +344,7 @@
   animation: living-breathe 4.2s ease-in-out infinite;
 }
 
-/* Speech aura only while talking/listening: no filter layer at idle (perf). */
-.living-actor[data-living-state="talk"],
-.living-actor[data-living-state="listen"] {
-  filter: drop-shadow(0 0 calc(2px + var(--speech-glow) * 16px) rgba(127, 231, 255, calc(var(--speech-glow) * 0.85)))
-    drop-shadow(0 0 calc(var(--speech-glow) * 30px) rgba(127, 231, 255, calc(var(--speech-glow) * 0.4)));
-}
+/* Speech aura is rendered tightly on .living-actor-body inside LivingActor.tsx so it never spills onto shadows, floor, or room. */
 
 @keyframes living-breathe {
   0%,
@@ -383,13 +364,11 @@
   --speech-glow: 0;
 }
 
-/* Smooth crossfade between clips. */
+/* Inner EmotePlayer already double-buffers crossfades; wrapper stays opaque to prevent see-through flashes. */
 .living-clip-fade {
   opacity: 1;
-  transition: opacity 260ms ease-in-out;
 }
 
-.living-clip-fade[data-fading="true"],
 .living-clip-fade[data-visible="false"] {
   opacity: 0;
 }
@@ -586,10 +565,6 @@
 
   .living-clip-fade {
     transition-duration: 120ms;
-  }
-
-  .room-stage[data-room-state="live"][data-talking="true"]::after {
-    animation: none;
   }
 
   .popbot-gif-stage .holo-scanline {

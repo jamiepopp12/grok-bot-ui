@@ -45,12 +45,20 @@ export interface Reaction {
 export const REACTION_COOLDOWN_DEFAULT_SEC = 18;
 
 const DANCE = ["dance-groove", "dance-robot", "dance-shuffle", "dance-spin"];
+const DANCE_ALL = ["dance-groove", "dance-robot", "dance-shuffle", "dance-spin", "dance-floss"];
 const WIN = ["victory-celebrate", "fist-pump"];
+const WIN_ALL = ["victory-celebrate", "fist-pump", "victory-pump"];
+const GREET = ["wave", "holo-wave", "patrol-wave"];
+const CHILL = ["cool-pose", "drink-coffee", "stroll-drink"];
+const EXCITED = ["excited", "hype-jump", "backflip"];
+const HAPPY = ["happy", "arm-swing", "thumbsup"];
 
 interface PhraseGroup {
   phrases: string[];
   clips?: string[];
   pick?: string[];
+  /** Expanded pool used when cycling during conversation (when recent history is non-empty). */
+  cyclePool?: string[];
   fly?: boolean;
 }
 
@@ -58,19 +66,19 @@ interface PhraseGroup {
 const GROUPS: PhraseGroup[] = [
   { phrases: ["just do it", "make it happen", "handle it", "let's go", "on it"], clips: ["hero-powerup", "hero-blast"] },
   { phrases: ["fast", "quick", "hurry", "asap", "rush", "speed"], clips: ["hero-hover"], fly: true },
-  { phrases: ["nailed it", "done", "finished", "perfect", "shipped", "sold"], pick: WIN },
+  { phrases: ["nailed it", "done", "finished", "perfect", "shipped", "sold"], pick: WIN, cyclePool: WIN_ALL },
   { phrases: ["money", "profit", "sale", "order", "offer", "paid"], clips: ["hype-jump"] },
   { phrases: ["thank you", "good job", "thanks", "nice"], clips: ["thumbsup"] },
-  { phrases: ["morning", "hi", "hey", "bye", "later"], clips: ["wave"] },
+  { phrases: ["morning", "hi", "hey", "bye", "later"], clips: ["wave"], cyclePool: GREET },
   { phrases: ["yes sir", "copy that", "will do", "roger"], clips: ["salute"] },
   { phrases: ["strong", "beast", "power", "tough"], clips: ["flex"] },
-  { phrases: ["chill", "relax", "cool", "easy"], clips: ["cool-pose"] },
-  { phrases: ["christmas", "celebrate", "party", "music", "dance"], pick: DANCE },
+  { phrases: ["chill", "relax", "cool", "easy"], clips: ["cool-pose"], cyclePool: CHILL },
+  { phrases: ["christmas", "celebrate", "party", "music", "dance"], pick: DANCE, cyclePool: DANCE_ALL },
   { phrases: ["haha", "lol", "funny", "laughing", "laugh"], clips: ["laugh"] },
   { phrases: ["no way", "oh my", "wow", "whoa", "surprised"], clips: ["surprised"] },
   { phrases: ["don't get it", "do not get it", "confused", "huh"], clips: ["confused"] },
-  { phrases: ["excited", "awesome", "yes"], clips: ["excited"] },
-  { phrases: ["love it", "happy", "great"], clips: ["happy"] },
+  { phrases: ["excited", "awesome", "yes"], clips: ["excited"], cyclePool: EXCITED },
+  { phrases: ["love it", "happy", "great"], clips: ["happy"], cyclePool: HAPPY },
 ];
 
 const NEAREST: Record<string, string[]> = {
@@ -115,18 +123,155 @@ function orderedPhrases(phrases: string[]): string[] {
     .map((row) => row.phrase);
 }
 
+/** Pick from pool avoiding any clip in `recent` when alternatives exist. */
+export function pickWithoutRecent(
+  pool: readonly string[],
+  recent: readonly string[] = [],
+  random: () => number = Math.random,
+): string {
+  if (!pool.length) return "happy";
+  const recentSet = new Set(recent);
+  const fresh = pool.filter((id) => !recentSet.has(id));
+  const candidates = fresh.length > 0 ? fresh : pool;
+  const index = Math.min(candidates.length - 1, Math.floor(Math.max(0, Math.min(0.999999, random())) * candidates.length));
+  return candidates[index] ?? candidates[0];
+}
+
 /** One reaction for the line. Whole words only, and a longer phrase beats a shorter one in the same group. */
-export function reactionFromLine(line: string, random: () => number = Math.random): Reaction | null {
+export function reactionFromLine(
+  line: string,
+  random: () => number = Math.random,
+  recent: readonly string[] = [],
+): Reaction | null {
   const words = tokens(line);
   if (!words.length) return null;
   for (const group of GROUPS) {
     for (const phrase of orderedPhrases(group.phrases)) {
       if (!hasPhrase(words, phrase)) continue;
+      if (recent.length > 0 && group.cyclePool?.length) {
+        const chosen = pickWithoutRecent(group.cyclePool, recent, random);
+        return { clips: [chosen], fly: group.fly === true };
+      }
       if (group.pick?.length) {
-        const index = Math.min(group.pick.length - 1, Math.floor(random() * group.pick.length));
-        return { clips: [group.pick[index] ?? group.pick[0]], fly: false };
+        const chosen = pickWithoutRecent(group.pick, recent, random);
+        return { clips: [chosen], fly: false };
       }
       return { clips: [...(group.clips ?? [])], fly: group.fly === true };
+    }
+  }
+  return null;
+}
+
+/* ---------- Strict voice-command emotes ---------- */
+
+interface EmoteCommandRule {
+  phrases: readonly string[];
+  clips?: readonly string[];
+  pick?: readonly string[];
+  fly?: boolean;
+}
+
+const EMOTE_COMMANDS: readonly EmoteCommandRule[] = [
+  { phrases: ["do the floss", "floss dance", "floss"], clips: ["dance-floss"] },
+  { phrases: ["robot dance", "do the robot"], clips: ["dance-robot"] },
+  { phrases: ["shuffle dance", "do the shuffle", "shuffle"], clips: ["dance-shuffle"] },
+  { phrases: ["spin dance", "do a spin"], clips: ["dance-spin"] },
+  { phrases: ["do a dance", "dance for me", "dance"], pick: DANCE_ALL },
+  { phrases: ["do a backflip", "do a flip", "backflip", "flip"], clips: ["backflip"] },
+  { phrases: ["thumbs up", "thumb up"], clips: ["thumbsup"] },
+  { phrases: ["say hi", "say hello", "wave hello", "wave hi", "wave"], pick: GREET },
+  { phrases: ["salute me", "salute"], clips: ["salute"] },
+  { phrases: ["flex for me", "show your muscles", "flex"], clips: ["flex"] },
+  { phrases: ["fist pump", "pump it"], clips: ["fist-pump"] },
+  { phrases: ["celebrate", "victory dance", "victory"], pick: WIN_ALL },
+  { phrases: ["cool pose", "strike a pose", "pose"], clips: ["cool-pose"] },
+  { phrases: ["hover", "fly around", "jetpack", "fly"], clips: ["jetpack-hover"], fly: true },
+  { phrases: ["pet the cat", "pet cat"], clips: ["pet-cat"] },
+  { phrases: ["get coffee", "drink coffee", "coffee", "get a drink", "drink"], clips: ["drink-coffee"] },
+  { phrases: ["jump", "hype jump"], clips: ["hype-jump"] },
+  { phrases: ["laugh", "haha"], clips: ["laugh"] },
+  { phrases: ["power up", "hero blast"], clips: ["hero-powerup", "hero-blast"] },
+];
+
+const POPP_ADDRESS_PREFIXES: readonly string[] = [
+  "hey popp bot",
+  "ok popp bot",
+  "okay popp bot",
+  "yo popp bot",
+  "popp bot",
+  "hey pop bot",
+  "pop bot",
+  "hey poppbot",
+  "poppbot",
+];
+
+const IMPERATIVE_LEADS: readonly string[] = [
+  "do a",
+  "do the",
+  "give me a",
+  "show me a",
+  "show me",
+];
+
+const COMMAND_FILLER = new Set(["please", "can", "you", "go", "ahead", "and", "now", "just"]);
+
+/**
+ * Strict voice-command emote matcher.
+ * Fires ONLY on an explicit command phrase addressed to Popp Bot (e.g. "Popp Bot, dance",
+ * "Popp Bot wave", "Popp Bot thumbs up") or a clear imperative emote command ("do a backflip",
+ * "give me a thumbs up"), avoiding false triggers during ordinary conversation.
+ */
+export function matchEmoteCommand(
+  line: string,
+  random: () => number = Math.random,
+  recent: readonly string[] = [],
+): Reaction | null {
+  const words = tokens(line);
+  if (!words.length || words.length > 10) return null;
+
+  let rest: string[] | null = null;
+  for (const prefix of POPP_ADDRESS_PREFIXES) {
+    const parts = tokens(prefix);
+    if (parts.length <= words.length && parts.every((p, i) => words[i] === p)) {
+      rest = words.slice(parts.length);
+      break;
+    }
+  }
+
+  const addressed = rest !== null;
+  if (!rest) {
+    for (const lead of IMPERATIVE_LEADS) {
+      const parts = tokens(lead);
+      if (parts.length < words.length && parts.every((p, i) => words[i] === p)) {
+        rest = words;
+        break;
+      }
+    }
+  }
+  if (!rest || !rest.length) return null;
+
+  let idx = 0;
+  while (addressed && idx < rest.length && COMMAND_FILLER.has(rest[idx])) idx += 1;
+  const cmdWords = rest.slice(idx);
+  if (!cmdWords.length) return null;
+
+  for (const rule of EMOTE_COMMANDS) {
+    for (const phrase of orderedPhrases([...rule.phrases])) {
+      const parts = tokens(phrase);
+      if (!addressed && parts.length < 2) continue;
+      const exactTail =
+        parts.length === cmdWords.length && parts.every((p, i) => cmdWords[i] === p);
+      const startsWithCmd =
+        addressed && parts.length <= cmdWords.length && cmdWords.length - parts.length <= 2 &&
+        parts.every((p, i) => cmdWords[i] === p);
+      const imperativeMatch =
+        !addressed && hasPhrase(cmdWords, phrase) && cmdWords.length <= parts.length + 3;
+      if (exactTail || startsWithCmd || imperativeMatch) {
+        if (rule.pick) {
+          return { clips: [pickWithoutRecent(rule.pick, recent, random)], fly: Boolean(rule.fly) };
+        }
+        return { clips: [...(rule.clips ?? [])], fly: Boolean(rule.fly) };
+      }
     }
   }
   return null;
@@ -155,12 +300,13 @@ export function gateReaction(input: {
   lastAt: number | null;
   cooldownSec: number;
   random?: () => number;
+  recent?: readonly string[];
 }): { reaction: Reaction | null; lastAt: number | null; blocked: "self" | "transfer" | "cooldown" | null } {
   if (input.source !== "jamie") return { reaction: null, lastAt: input.lastAt, blocked: "self" };
   if (input.intent === "transfer" || input.intent === "hangup") {
     return { reaction: null, lastAt: input.lastAt, blocked: "transfer" };
   }
-  const reaction = reactionFromLine(input.line, input.random);
+  const reaction = reactionFromLine(input.line, input.random, input.recent);
   if (!reaction) return { reaction: null, lastAt: input.lastAt, blocked: null };
   if (!reactionAllowed(input.now, input.lastAt, input.cooldownSec)) {
     return { reaction: null, lastAt: input.lastAt, blocked: "cooldown" };
