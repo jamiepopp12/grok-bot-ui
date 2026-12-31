@@ -50,13 +50,17 @@ describe("Target 1: talking glow smooth envelope and no room spill", () => {
   });
 });
 
-describe("Target 2: armpit matte-close filter and no clip-fade opacity flash", () => {
-  it("LivingActor defines #popp-matte-close morphological closing SVG filter", () => {
+describe("Target 2: 0ms armpit joint underlay and no clip-fade opacity flash", () => {
+  it("EmotePlayer renders the zero-cost #0b172a popp-joint-underlay inside .emote-stage", () => {
+    const src = readFileSync(new URL("src/renderer/emotes/EmotePlayer.tsx", repoRoot), "utf8");
+    expect(src).toContain('className="popp-joint-underlay"');
+    expect(src).toContain('fill="#0b172a"');
+  });
+
+  it("LivingActor applies talking glow tightly on .emote-stage without costly feMorphology", () => {
     const src = readFileSync(new URL("src/renderer/components/LivingActor.tsx", repoRoot), "utf8");
-    expect(src).toContain('id="popp-matte-close"');
-    expect(src).toContain('operator="dilate"');
-    expect(src).toContain('operator="erode"');
-    expect(src).toContain("url(#popp-matte-close)");
+    expect(src).not.toContain("feMorphology");
+    expect(src).toContain('.living-actor[data-living-state="talk"] .emote-stage');
   });
 
   it("room-stage.css never dips .living-clip-fade to opacity 0 on fading", () => {

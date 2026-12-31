@@ -163,6 +163,57 @@ export function SecretaryOverlay({
   const callStatus: GrokCallStatus = isMuted ? "muted" : desk.state.phase === "calling" ? "live" : "idle";
   // Fix27: a call is live (not idle). Mic activity only blocks stage life / wander while this is true.
   const callLive = desk.status !== "idle";
+  // Strictly ?qa=1-only QA driver for automated visual/video verification (no-op in normal runtime).
+  const [qaState, setQaState] = useState<{
+    talking?: boolean;
+    sleeping?: boolean;
+    routine?: "stroll-back" | "drink-trip" | "run-up";
+  } | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined" || new URLSearchParams(window.location.search).get("qa") !== "1") return undefined;
+    const api = {
+      setTalking: (on: boolean, level = 0.8) => {
+        desk.levelRef.current = on ? level : 0;
+        setQaState((prev) => ({ ...(prev ?? {}), talking: on, sleeping: false }));
+      },
+      setLevel: (level: number) => {
+        desk.levelRef.current = level;
+      },
+      setSleeping: (on: boolean) => {
+        setAsleep(on);
+        setQaState((prev) => ({ ...(prev ?? {}), sleeping: on, talking: false }));
+      },
+      setEmote: (id: string | null) => {
+        setReaction(id ? { clips: [id], index: 0, fly: id === "jetpack-hover" || id === "hero-hover" } : null);
+      },
+      voiceCommand: (line: string) => {
+        const cmd = matchEmoteCommand(line, Math.random, recentEmotesRef.current);
+        if (cmd) {
+          setReaction({ clips: cmd.clips, index: 0, fly: cmd.fly });
+          cmd.clips.forEach((id) => rememberEmote(id));
+        }
+        return cmd;
+      },
+      startRoutine: (id?: "stroll-back" | "drink-trip" | "run-up") => {
+        setQaState((prev) => ({ ...(prev ?? {}), routine: id, talking: false, sleeping: false }));
+      },
+      openMenu: (on: boolean) => setMenuOpen(on),
+      openEmotes: (on: boolean) => setEmotesOpen(on),
+      openSettings: (on: boolean) => setSettingsOpen(on),
+      reset: () => {
+        desk.levelRef.current = 0;
+        setAsleep(false);
+        setReaction(null);
+        setMenuOpen(false);
+        setEmotesOpen(false);
+        setSettingsOpen(false);
+        setQaState(null);
+      },
+    };
+    (window as unknown as { __poppQa?: typeof api }).__poppQa = api;
+    return () => { delete (window as unknown as { __poppQa?: typeof api }).__poppQa; };
+  }, [desk.levelRef]);
+
   const stageBusy = isStageBusy({
     inCall: desk.status !== "idle",
     phase: desk.state.phase,
@@ -1092,14 +1143,14 @@ export function SecretaryOverlay({
           badgeId={view.badge.id}
           clip={stageClip}
           speakingLevel={desk.micLive ? desk.levelRef.current : 0}
-          talking={desk.callTalking}
+          talking={qaState?.talking ?? desk.callTalking}
           listening={desk.micLive && !isMuted}
         >
           <RoomProps
             visible={stageBotId === POPP_BOT_ID}
             actorX={actorPose.x}
             actorY={actorPose.y}
-            sleeping={isSleep}
+            sleeping={qaState?.sleeping ?? isSleep}
             ballPlayKey={ballPlayKey}
             actorClip={actorClipId}
             actorClipKey={actorClipKey}
@@ -1115,8 +1166,8 @@ export function SecretaryOverlay({
           {showPoppVideo ? (
             <LivingActor
               active={stageBotId === POPP_BOT_ID}
-              sleeping={isSleep}
-              talking={desk.callTalking}
+              sleeping={qaState?.sleeping ?? isSleep}
+              talking={qaState?.talking ?? desk.callTalking}
               listening={desk.micLive && !isMuted}
               speechLevel={desk.micLive ? desk.levelRef.current : 0}
               levelRef={desk.levelRef}
@@ -1127,7 +1178,7 @@ export function SecretaryOverlay({
               lifeBusy={stageBusy || (callLive && desk.micLive && !isMuted)}
               callLive={callLive}
               lifeDemo={lifeDemo}
-              lifeDemoRun={lifeDemoRun}
+              lifeDemoRun={qaState?.routine ?? lifeDemoRun}
               wanderPaused={demoScene !== undefined || lifeDemo !== undefined || lifeDemoRun !== undefined}
               onPoseChange={setActorPose}
               onTravelClip={(clip) => {
@@ -1160,6 +1211,7 @@ export function SecretaryOverlay({
               >
                 <EmotePlayer
                   clip={shownClip}
+                  clipId={isSleep ? "sleep" : stageClip}
                   label={APP_VISIBLE_NAME}
                   volume={settings.voiceVolume}
                   onEnded={() => {

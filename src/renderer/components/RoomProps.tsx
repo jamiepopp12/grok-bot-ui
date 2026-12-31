@@ -433,7 +433,7 @@ function demoPose(scene: DemoScene, actorX: number, actorY: number, ballT: numbe
       return { cat: makeCat(0.74, "chase"), ball: demoBall(0.86, 0.09), spin: 0.6, lift: 0, seek: 1.4 };
     case "cat-pounce":
       return { cat: makeCat(0.76, "pounce"), ball: demoBall(0.86, 0.02), spin: 0.6, lift: 0.6, seek: 1.35 };
-    case "sleep": return { cat: makeCat(0.18, "sit"), ball: null, spin: 0, lift: 0, seek: null };
+    case "sleep": return { cat: makeCat(0.18, "sit", 0.82, 1), ball: null, spin: 0, lift: 0, seek: null };
     case "ball": {
       const dir: 1 | -1 = actorX < 0.5 ? 1 : -1;
       const f = ballPlayFrame(ballT, actorX, actorY, dir);
@@ -1224,7 +1224,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
           transform: `translate(-50%, ${-92 - lift * 14}%) scaleX(${cat.facing === -1 ? -1 : 1})`,
           pointerEvents: "auto",
           cursor: "pointer",
-          zIndex: catZIndex(12, 1 + Math.round(cat.y * 10)),
+          zIndex: sleeping ? 760 : catZIndex(12, 1 + Math.round(cat.y * 10)),
         }}
       >
         <video
@@ -1264,7 +1264,7 @@ export function RoomPropsLayer(props: RoomPropsLayerProps) {
             top: `${cat.y * 100}%`,
             width: "15.5%",
             aspectRatio: "1 / 1",
-            transform: "translate(-50%, -92%)",
+            transform: "translate(-68%, -102%)",
             pointerEvents: "none",
             zIndex: catZIndex(12, 2 + Math.round(cat.y * 10)),
           }}

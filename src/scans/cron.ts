@@ -59,22 +59,46 @@ function has(field: CronField, value: number, alt?: number): boolean {
   return alt !== undefined && (field.values?.has(alt) ?? false);
 }
 
-export function cronMatches(cron: CronExpr, date: Date): boolean {
-  const parts = etParts(date);
+function dayMatches(cron: CronExpr, parts: ReturnType<typeof etParts>): boolean {
+  if (!has(cron.month, parts.month)) return false;
   const dow = parts.weekday === 0 ? 7 : parts.weekday;
   const dowOk = has(cron.dow, parts.weekday, dow);
   const domOk = has(cron.dom, parts.day);
-  const dayOk = cron.dom.any ? dowOk : cron.dow.any ? domOk : domOk || dowOk;
-  return has(cron.minute, parts.minute) && has(cron.hour, parts.hour) && has(cron.month, parts.month) && dayOk;
+  return cron.dom.any ? dowOk : cron.dow.any ? domOk : domOk || dowOk;
+}
+
+function partsMatch(cron: CronExpr, parts: ReturnType<typeof etParts>): boolean {
+  return dayMatches(cron, parts) && has(cron.hour, parts.hour) && has(cron.minute, parts.minute);
+}
+
+export function cronMatches(cron: CronExpr, date: Date): boolean {
+  return partsMatch(cron, etParts(date));
+}
+
+/** Advance cursor past non-matching days or hours in O(days+hours) instead of stepping every minute. */
+function stepPastMismatch(crons: CronExpr[], cursorMs: number, parts: ReturnType<typeof etParts>): number {
+  if (!crons.some((c) => dayMatches(c, parts))) {
+    // Jump near the start of the next ET day (leave 65 min safety margin for spring-forward DST).
+    const minsLeftToday = (23 - parts.hour) * 60 + (60 - parts.minute);
+    const jumpMins = Math.max(1, minsLeftToday > 65 ? minsLeftToday - 65 : 1);
+    return cursorMs + jumpMins * 60_000;
+  }
+  if (!crons.some((c) => dayMatches(c, parts) && has(c.hour, parts.hour))) {
+    const minsLeftHour = Math.max(1, 60 - parts.minute);
+    return cursorMs + minsLeftHour * 60_000;
+  }
+  return cursorMs + 60_000;
 }
 
 /** The next minute in America/New_York that matches any expression, strictly after `after`. */
 export function nextCronRun(expressions: string[], after: Date): Date {
   const crons = expressions.map(parseCron);
-  let cursor = new Date(Math.floor(after.getTime() / 60_000) * 60_000 + 60_000);
-  for (let step = 0; step < 8 * 24 * 60; step += 1) {
-    if (crons.some((cron) => cronMatches(cron, cursor))) return cursor;
-    cursor = new Date(cursor.getTime() + 60_000);
+  let cursorMs = Math.floor(after.getTime() / 60_000) * 60_000 + 60_000;
+  const limitMs = cursorMs + 8 * 24 * 60 * 60_000;
+  while (cursorMs < limitMs) {
+    const parts = etParts(new Date(cursorMs));
+    if (crons.some((cron) => partsMatch(cron, parts))) return new Date(cursorMs);
+    cursorMs = stepPastMismatch(crons, cursorMs, parts);
   }
   throw new Error("No cron match in the next 8 days");
 }
@@ -82,12 +106,12 @@ export function nextCronRun(expressions: string[], after: Date): Date {
 export function cronFiredBetween(expressions: string[], afterMs: number, nowMs: number): boolean {
   if (!expressions.length || nowMs <= afterMs) return false;
   const crons = expressions.map(parseCron);
-  let cursor = Math.floor(afterMs / 60_000) * 60_000 + 60_000;
-  const end = nowMs;
-  const cap = afterMs + 8 * 24 * 60 * 60_000;
-  while (cursor <= end && cursor <= cap) {
-    if (crons.some((cron) => cronMatches(cron, new Date(cursor)))) return true;
-    cursor += 60_000;
+  let cursorMs = Math.floor(afterMs / 60_000) * 60_000 + 60_000;
+  const limitMs = Math.min(nowMs, afterMs + 8 * 24 * 60 * 60_000);
+  while (cursorMs <= limitMs) {
+    const parts = etParts(new Date(cursorMs));
+    if (crons.some((cron) => partsMatch(cron, parts))) return true;
+    cursorMs = stepPastMismatch(crons, cursorMs, parts);
   }
   return false;
 }

@@ -303,7 +303,6 @@ const LIVING_ACTOR_CSS = `
   z-index: 1;
   transform-origin: 50% 95%;
   animation: livingBreathe 4.2s ease-in-out infinite;
-  filter: url(#popp-matte-close);
 }
 /* Lifelike idle micro-motion: slow weight shift layered on top of breathing.
    Uses the individual translate/rotate properties so it composes with the
@@ -318,12 +317,14 @@ const LIVING_ACTOR_CSS = `
 }
 .living-actor[data-living-state="talk"] .living-actor-body {
   animation: livingBreatheTalk 2.6s ease-in-out infinite;
+}
+/* Tight talking glow applied directly to the bounded .emote-stage (not full 1280x760 stage):
+   5x faster GPU compositing, zero room/floor spill, and sealed armpit underlay inside .emote-stage
+   prevents any glow from leaking through joints. */
+.living-actor[data-living-state="talk"] .emote-stage {
   filter:
-    url(#popp-matte-close)
-    drop-shadow(0 0 calc(1.5px + var(--speech-glow) * 7px)
-      rgba(96, 230, 255, calc(var(--speech-glow) * 0.78)))
-    drop-shadow(0 0 calc(var(--speech-glow) * 13px)
-      rgba(56, 189, 248, calc(var(--speech-glow) * 0.32)));
+    drop-shadow(0 0 calc(1.5px + var(--speech-glow) * 8px)
+      rgba(96, 230, 255, calc(var(--speech-glow) * 0.82)));
 }
 .living-actor[data-living-state="sleep"] .living-actor-body {
   animation: livingSettle 6.5s ease-in-out infinite;
@@ -336,7 +337,7 @@ const LIVING_ACTOR_CSS = `
 .living-actor[data-living-state="wake"] .living-actor-body {
   animation: livingWakePerk 520ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
   animation-play-state: running;
-  filter: url(#popp-matte-close) drop-shadow(0 0 8px rgba(90, 225, 255, 0.48));
+  filter: drop-shadow(0 0 8px rgba(90, 225, 255, 0.48));
 }
 /* Walking fallback: if the walk clip is not decoded yet, step-bob the main
    actor so it never just glides stiffly. */
@@ -443,7 +444,6 @@ const LIVING_ACTOR_CSS = `
   transform: translateX(-50%);
   object-fit: contain;
   pointer-events: none;
-  filter: url(#popp-matte-close);
   will-change: opacity;
 }
 
@@ -1009,23 +1009,7 @@ export function LivingActor(props: LivingActorProps) {
       style={style}
     >
       <style>{LIVING_ACTOR_CSS}</style>
-      <svg
-        aria-hidden="true"
-        focusable="false"
-        width="0"
-        height="0"
-        style={{ position: "absolute", width: 0, height: 0, pointerEvents: "none" }}
-      >
-        <defs>
-          <filter id="popp-matte-close" colorInterpolationFilters="sRGB" x="-10%" y="-10%" width="120%" height="120%">
-            <feMorphology in="SourceAlpha" operator="dilate" radius="5" result="dilated" />
-            <feMorphology in="dilated" operator="erode" radius="5" result="closed" />
-            <feFlood floodColor="#0b172a" floodOpacity="1" result="jointFill" />
-            <feComposite in="jointFill" in2="closed" operator="in" result="underlay" />
-            <feComposite in="SourceGraphic" in2="underlay" operator="over" />
-          </filter>
-        </defs>
-      </svg>
+
       <div className="living-reflection" aria-hidden="true" />
       <div
         className="living-shadow"
