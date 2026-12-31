@@ -112,16 +112,8 @@ function WebpLayer({
  * The visible (outgoing) element is never paused or blanked until the incoming one is revealed.
  * If the incoming clip fails, the outgoing element stays visible when it still works.
  */
-/** Clips whose standing torso stays centered so the 0ms joint underlay seals armpit/hip alpha holes. */
-const STANDING_UNDERLAY_CLIPS = new Set([
-  "idle", "talking", "listening", "thinking", "wave", "holo-wave", "patrol-wave",
-  "thumbsup", "salute", "flex", "cool-pose", "happy", "excited", "confused",
-  "surprised", "laugh", "arm-swing", "fist-pump", "victory-pump", "drink-coffee",
-]);
-
 function DoubleBufferedEmote({
   clip,
-  clipId,
   label,
   volume = 1,
   onEnded,
@@ -381,31 +373,8 @@ function DoubleBufferedEmote({
     stallNudgedRef.current[slot] = false;
   };
 
-  const showJointUnderlay = !still && (!clipId || STANDING_UNDERLAY_CLIPS.has(clipId));
   return (
     <div className="emote-stage" data-emote={isWebp ? "webp" : still ? "still" : "clip"}>
-      {showJointUnderlay ? (
-        <svg
-          className="popp-joint-underlay"
-          data-testid="popp-joint-underlay"
-          viewBox="0 0 640 640"
-          aria-hidden="true"
-          focusable="false"
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            zIndex: 0,
-            pointerEvents: "none",
-          }}
-        >
-          {/* Dark-navy joint seals tucked strictly inside Popp Bot's standing silhouette (0ms GPU cost) */}
-          <ellipse cx="384" cy="282" rx="18" ry="22" fill="#0b172a" />
-          <ellipse cx="256" cy="282" rx="14" ry="18" fill="#0b172a" />
-          <ellipse cx="334" cy="374" rx="16" ry="20" fill="#0b172a" />
-        </svg>
-      ) : null}
       {SLOTS.map((slot) => (
         <video
           key={slot}

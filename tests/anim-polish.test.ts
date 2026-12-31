@@ -50,11 +50,11 @@ describe("Target 1: talking glow smooth envelope and no room spill", () => {
   });
 });
 
-describe("Target 2: 0ms armpit joint underlay and no clip-fade opacity flash", () => {
-  it("EmotePlayer renders the zero-cost #0b172a popp-joint-underlay inside .emote-stage", () => {
+describe("Target 2: offline-sealed video alpha and no clip-fade opacity flash", () => {
+  it("EmotePlayer needs no runtime popp-joint-underlay hack now that video alpha holes are sealed offline", () => {
     const src = readFileSync(new URL("src/renderer/emotes/EmotePlayer.tsx", repoRoot), "utf8");
-    expect(src).toContain('className="popp-joint-underlay"');
-    expect(src).toContain('fill="#0b172a"');
+    expect(src).not.toContain('className="popp-joint-underlay"');
+    expect(src).not.toContain("feMorphology");
   });
 
   it("LivingActor applies talking glow tightly on .emote-stage without costly feMorphology", () => {
