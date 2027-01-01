@@ -733,8 +733,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
         return routedBotRef.current ? "wake" : "nomatch";
       }
       if (decision.kind === "confirm") {
-        pendingConfirmRef.current = { id: decision.botId, name: decision.name };
-        void speakPopp(`Did you mean ${decision.name}?`);
+        pendingConfirmRef.current = null;
         return "nomatch";
       }
       if (decision.kind === "no") {

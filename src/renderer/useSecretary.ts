@@ -266,6 +266,9 @@ export function useSecretary(settings: Settings): {
   muteLabel: string | null;
   endCall: () => void;
   endingCall: boolean;
+  callMaybeLive: boolean;
+  callMaybeLiveNow: () => boolean;
+  lastMicFinalAtRef: { current: number };
 } {
   const bridge = getBridge();
   const settingsRef = useRef(settings);
@@ -305,6 +308,8 @@ export function useSecretary(settings: Settings): {
   const callAudioRef = useRef(false);
   /** Last time call audio (or bot speech heard through the echo gate) was seen. Never set by Jamie's own speech. */
   const lastCallAudioAtRef = useRef<number>(Number.NEGATIVE_INFINITY);
+  /** fix39: last time a mic segment final was transcribed. Activity signal for the doze clock (heardLine is probe-only). */
+  const lastMicFinalAtRef = useRef(0);
   const speakingRef = useRef(false);
   const micUntilRef = useRef(0);
   const connectedAtRef = useRef(0);
@@ -678,20 +683,53 @@ export function useSecretary(settings: Settings): {
       if (kept !== noticesRef.current) commitNotices(kept);
       if (next !== "muted" && !localMutedRef.current) muteGateRef.current.reset();
       if (prev !== "idle" && next === "idle" && !wakeBlocked()) {
-        // fix38: the live call ended (Grok-side hang-up, or an unreadable hold that ran out). Zero sticky delay:
-        // the red button and "Live" go away now and the avatar returns to Popp Bot on this very poll.
-        // A wake/transfer job in flight is exempt (the old call going down is part of the transfer).
-        liveBotRef.current.ended();
-        displayedLiveBotRef.current = null;
-        verifiedJobBotRef.current = null;
-        titleBotRef.current = null;
-        stickyBotRef.current = null;
-        jobEndedAtRef.current = 0;
-        lastJobTargetRef.current = null;
-        cancelHeldNotice();
-        setAvatar({ type: "status-idle" });
-        syncLiveKnown();
-        bridge.deskLog("call ended (grok-side)");
+        // fix39: a live->idle poll right after a VERIFIED job is the old call going down (or a lagging read).
+        // Hold the stage briefly, then finish the fix38 reset only if the status is still idle.
+        const settleReset = (): void => {
+          // fix38: the live call ended (Grok-side hang-up, or an unreadable hold that ran out). Zero sticky delay:
+          // the red button and "Live" go away now and the avatar returns to Popp Bot on this very poll.
+          // A wake/transfer job in flight is exempt (the old call going down is part of the transfer).
+          liveBotRef.current.ended();
+          displayedLiveBotRef.current = null;
+          verifiedJobBotRef.current = null;
+          titleBotRef.current = null;
+          stickyBotRef.current = null;
+          jobEndedAtRef.current = 0;
+          lastJobTargetRef.current = null;
+          cancelHeldNotice();
+          setAvatar({ type: "status-idle" });
+          syncLiveKnown();
+          bridge.deskLog("call ended (grok-side)");
+        };
+        const endedAt = jobEndedAtRef.current;
+        const settleMs = liveBotRef.current.settleRemaining({
+          jobEndedAt: endedAt,
+          stickyBotId: stickyBotRef.current?.botId ?? null,
+          verifiedBotId: verifiedJobBotRef.current,
+          now,
+        });
+        if (settleMs > 0) {
+          bridge.deskLog(`call idle ${Math.round(settleMs)}ms after verified ${verifiedJobBotRef.current}; holding stage`);
+          setTimeout(() => {
+            if (statusRef.current !== "idle" || jobRef.current || jobEndedAtRef.current !== endedAt) return;
+            settleReset();
+          }, settleMs + 50);
+        } else {
+          // fix38: the live call ended (Grok-side hang-up, or an unreadable hold that ran out). Zero sticky delay:
+          // the red button and "Live" go away now and the avatar returns to Popp Bot on this very poll.
+          // A wake/transfer job in flight is exempt (the old call going down is part of the transfer).
+          liveBotRef.current.ended();
+          displayedLiveBotRef.current = null;
+          verifiedJobBotRef.current = null;
+          titleBotRef.current = null;
+          stickyBotRef.current = null;
+          jobEndedAtRef.current = 0;
+          lastJobTargetRef.current = null;
+          cancelHeldNotice();
+          setAvatar({ type: "status-idle" });
+          syncLiveKnown();
+          bridge.deskLog("call ended (grok-side)");
+        }
       }
       if (next === "idle" && !stickyHoldActive()) verifiedJobBotRef.current = null;
       if (next === "idle" && !held.held) replayBufferedWake(now);
@@ -730,12 +768,27 @@ export function useSecretary(settings: Settings): {
       } else if (!jobRef.current) {
         // fix37 / fix38c: never reuse a stale previous live bot on idle->live. Only the UI names the bot here.
         // A leftover verifiedJobBotRef (kept by the sticky hold during a failed transfer) is NOT restored.
+        // fix39: exception: a job that just SUCCEEDED (jobEndedAtRef > 0, sticky bot is the verified bot, within
+        // STICKY_HOLD_MS) started this call, so adopt its bot instead of going neutral.
+        const stageBot: string | null = uiBot
+          ? null
+          : liveBotRef.current.recentVerified(
+              { jobEndedAt: jobEndedAtRef.current, stickyBotId: stickyBotRef.current?.botId ?? null, verifiedBotId: verifiedJobBotRef.current, now },
+              STICKY_HOLD_MS,
+            );
         if (uiBot) {
           titleBotRef.current = uiBot;
           displayedLiveBotRef.current = uiBot;
           liveBotRef.current.observed(uiBot);
           if (uiBot !== avatarRef.current.confirmedBotId) setAvatar({ type: "live-observed", botId: uiBot });
           bridge.deskLog(`live bot ${uiBot} from ui (call came up)`);
+        } else if (stageBot) {
+          // Success-only marker: a failed job never sets jobEndedAtRef, so fix38c still holds.
+          liveBotRef.current.verified(stageBot);
+          displayedLiveBotRef.current = stageBot;
+          if (stageBot !== avatarRef.current.confirmedBotId) setAvatar({ type: "job-verified", botId: stageBot });
+          syncLiveKnown();
+          bridge.deskLog(`live bot ${stageBot} kept from verified transfer (call came up)`);
         } else {
           // Unknown: clear anything stale and go neutral (plain "Live", Popp Bot avatar) until the UI or a self-intro names the bot.
           liveBotRef.current.ended();
@@ -1184,8 +1237,8 @@ export function useSecretary(settings: Settings): {
     }
     muteGateRef.current.shouldLog(now, false);
     if (statusRef.current === "idle" && jobRef.current?.kind !== "transfer") {
-      // A wake / hangup job is in flight: nothing else to do on an idle partial.
-      if (jobRef.current) return;
+      // fix39: a wake / hangup job is in flight. Without live-call signs there is nothing to do; with them the transfer check below still runs.
+      if (jobRef.current && !liveSigns(now)) return;
       if (!liveSigns(now)) {
         // Idle partial: wake right away only on a near-certain match. Otherwise wait for the final.
         // A quiet partial is background noise: it never wakes. "<name> filled me in" is never a wake.
@@ -1310,6 +1363,7 @@ export function useSecretary(settings: Settings): {
     const now = Date.now();
     utteranceTextRef.current.set(utteranceId, text);
     onHeardSpeech(text);
+    lastMicFinalAtRef.current = now; // fix39: doze-clock activity
     // Self mute/unmute is checked FIRST so a spoken "unmute" always works while muted (never for bot speech).
     const press = spokenSelfMute(text, now, "final");
     if (press) {
@@ -1326,7 +1380,7 @@ export function useSecretary(settings: Settings): {
     if (liveCallCommand(text, now)) return;
     const finalOptsNow = finalOpts(text, now);
     // Idle status but the call may be live: the debouncer still sees the line (explicit user transfer), nothing may wake.
-    const signsIdle = current === "idle" && !jobRef.current && liveSigns(now);
+    const signsIdle = current === "idle" && jobRef.current?.kind !== "transfer" && liveSigns(now);
     // Live call: the debouncer sees the line BEFORE the short-name gate, so a bare name ("Amazon") can finish a pending
     // split lead ("let's transfer to"). With no lead pending it returns "none" and the short-name gate runs as before.
     if (current !== "idle" || signsIdle) {
@@ -1526,7 +1580,7 @@ export function useSecretary(settings: Settings): {
       if (speechGated()) return;
       const idleNoTransfer = statusRef.current === "idle" && jobRef.current?.kind !== "transfer";
       // Idle status but the call may be live: no wake; the explicit user transfer check below still runs.
-      const signsIdle = idleNoTransfer && !jobRef.current && liveSigns(Date.now());
+      const signsIdle = idleNoTransfer && liveSigns(Date.now());
       if (idleNoTransfer && !signsIdle) {
         // Wake phrase while idle: behave like a mic segment final. Other idle probe phrases stay dropped.
         if (!jobRef.current && runShortName(text, "probe")) return;
@@ -1684,6 +1738,9 @@ export function useSecretary(settings: Settings): {
   const snapNow = latestSnapRef.current;
   const liveConfirmed = snapNow?.hangup === true || snapNow?.endChatModal === true || callHoldRef.current.heldLive();
   const shownStatus: GrokCallStatus = liveConfirmed ? status : "idle";
+  // fix39: a call may be live (raw status, held live, or live signs). Doze/transfer gating only; never feeds shownStatus or liveConfirmed.
+  const callMaybeLiveNow = (): boolean => statusRef.current !== "idle" || callHoldRef.current.heldLive() || liveSigns(Date.now());
+  const callMaybeLive = callMaybeLiveNow();
   // fix38: the button and the Live label come from this one derivation and can never disagree.
   const callUi = deriveCallUiSync(shownStatus);
   const dozing = resting && status === "idle";
@@ -1757,6 +1814,10 @@ export function useSecretary(settings: Settings): {
     muteLabel,
     endCall: () => endCallRef.current(),
     endingCall: job?.kind === "hangup",
+    /** fix39: a call is live or may be live (raw status, held live, or live signs). Doze/transfer gating only. */
+    callMaybeLive,
+    callMaybeLiveNow,
+    lastMicFinalAtRef,
   };
 }
 

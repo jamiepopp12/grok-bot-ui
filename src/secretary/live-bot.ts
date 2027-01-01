@@ -9,6 +9,8 @@
  * It is cleared whenever Hang up is gone (ended). It is never set from a job start or a failed job.
  */
 
+import { justVerifiedBot, settleRemainingMs, type VerifiedStageInput } from "./transfer-stage";
+
 /**
  * Passed as currentBotId when a call is live but its bot is not known.
  * It never equals a real target, so the runner never reports a noop and takes the immediate Hang up click.
@@ -24,6 +26,10 @@ export interface LiveBotTracker {
   ended(): void;
   /** The bot on the live call, or null when not known (or no call). */
   get(): string | null;
+  /** Pure (reads no tracker state): the bot a SUCCESSFUL job verified less than windowMs ago, else null. */
+  recentVerified(input: Omit<VerifiedStageInput, "windowMs">, windowMs: number): string | null;
+  /** Pure: ms to hold the stage against a late live->idle poll after a verified job (0: reset now). */
+  settleRemaining(input: Omit<VerifiedStageInput, "windowMs">): number;
 }
 
 export function createLiveBotTracker(): LiveBotTracker {
@@ -40,6 +46,12 @@ export function createLiveBotTracker(): LiveBotTracker {
     },
     get() {
       return bot;
+    },
+    recentVerified(input, windowMs) {
+      return justVerifiedBot({ ...input, windowMs });
+    },
+    settleRemaining(input) {
+      return settleRemainingMs(input);
     },
   };
 }

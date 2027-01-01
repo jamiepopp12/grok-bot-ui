@@ -9,6 +9,8 @@ const FADE_MS = 160;
 const LOAD_TIMEOUT_MS = 12_000;
 /** Reveal anyway if no frame callback arrives (hidden window, throttled timers, etc.). */
 const FRAME_TIMEOUT_MS = 600;
+/** Wait this long before retrying a play() that was interrupted by a new load. */
+const INTERRUPT_RETRY_MS = 60;
 
 export type SlotId = "A" | "B";
 const SLOTS: readonly SlotId[] = ["A", "B"];
@@ -31,6 +33,38 @@ export function planSwap(activeSlot: SlotId, activeClipId: string | null, nextCl
   const other: SlotId = activeSlot === "A" ? "B" : "A";
   if (nextClipId === activeClipId) return { action: "keep", incoming: activeSlot, outgoing: other };
   return { action: "swap", incoming: other, outgoing: activeSlot };
+}
+
+/** True when play() was rejected because a newer load or pause interrupted it (not a real failure). */
+export function isPlayInterrupted(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const { name, message } = err as { name?: unknown; message?: unknown };
+  if (name === "AbortError") return true;
+  return typeof message === "string" && message.toLowerCase().includes("interrupted");
+}
+
+/** A fallback clip can only replace a failed video clip when it is itself a video (not WebP). */
+export function fallbackVideoSrc(src: string | null | undefined): string | null {
+  if (!src || src.endsWith(".webp")) return null;
+  return src;
+}
+
+export type FailRecovery = "outgoing" | "fallback" | "poster";
+
+/**
+ * Pure recovery planner for a failed or missing clip, so the stage is never blank.
+ * A working visible slot wins; then the idle fallback (once, and never the src that just failed); then the poster.
+ */
+export function planFailRecovery(input: {
+  outgoingWorks: boolean;
+  failedSrc: string | null;
+  fallbackSrc: string | null | undefined;
+  fallbackTried: boolean;
+}): FailRecovery {
+  if (input.outgoingWorks) return "outgoing";
+  const fallback = input.fallbackSrc ?? "";
+  if (fallback && fallback !== input.failedSrc && !input.fallbackTried) return "fallback";
+  return "poster";
 }
 
 type FrameVideo = HTMLVideoElement & {
@@ -118,6 +152,7 @@ function DoubleBufferedEmote({
   volume = 1,
   onEnded,
   onLog,
+  fallback,
 }: {
   clip: ResolvedClip;
   clipId?: string;
@@ -125,9 +160,19 @@ function DoubleBufferedEmote({
   volume?: number;
   onEnded?: () => void;
   onLog?: (line: string) => void;
+  fallback?: ResolvedClip;
 }) {
   const isWebp = Boolean(clip.src?.endsWith(".webp"));
   const videoSrc = isWebp ? null : clip.src;
+  // Idle fallback: shown when this clip fails (or has no src) and no working video is on screen.
+  const primaryKey = clip.src ?? "";
+  const [override, setOverride] = useState<{ key: string; src: string } | null>(null);
+  if (override && override.key !== primaryKey) setOverride(null);
+  const usingFallback = !isWebp && override !== null && override.key === primaryKey;
+  const effectiveSrc = usingFallback && override ? override.src : videoSrc;
+  const effectiveLoop = usingFallback ? true : clip.loop;
+  const missingSrc = !clip.src;
+  const [holding, setHolding] = useState(false);
 
   const videoRefs = useRef<Record<SlotId, HTMLVideoElement | null>>({ A: null, B: null });
   const activeSlotRef = useRef<SlotId>("A");
@@ -146,6 +191,10 @@ function DoubleBufferedEmote({
   volumeRef.current = volume;
   const durationRef = useRef(clip.durationMs);
   durationRef.current = clip.durationMs;
+  const fallbackSrcRef = useRef<string | null>(null);
+  fallbackSrcRef.current = fallbackVideoSrc(fallback?.src);
+  const primaryKeyRef = useRef(primaryKey);
+  primaryKeyRef.current = primaryKey;
 
   const [shown, setShown] = useState<SlotId>("A");
   const [hasShown, setHasShown] = useState(false);
@@ -168,13 +217,37 @@ function DoubleBufferedEmote({
 
   useEffect(() => {
     const refs = videoRefs.current;
-    const src = videoSrc;
+    const src = effectiveSrc;
 
     if (!src) {
       window.clearTimeout(pauseTimerRef.current);
+      if (missingSrc) {
+        // No src at all: keep a working visible clip, else play the idle fallback, else the poster.
+        const activeNow = refs[activeSlotRef.current];
+        const activeWorks =
+          hasShownRef.current && Boolean(activeNow) && !activeNow?.error && activeClipRef.current !== null;
+        const recovery = planFailRecovery({
+          outgoingWorks: activeWorks,
+          failedSrc: null,
+          fallbackSrc: fallbackSrcRef.current,
+          fallbackTried: usingFallback,
+        });
+        if (recovery === "outgoing" && activeNow) {
+          if (activeNow.paused && !activeNow.ended) activeNow.play()?.catch(() => undefined);
+          refs[activeSlotRef.current === "A" ? "B" : "A"]?.pause();
+          setHolding(true);
+          setFailed(false);
+          return;
+        }
+        if (recovery === "fallback" && fallbackSrcRef.current) {
+          setOverride({ key: primaryKeyRef.current, src: fallbackSrcRef.current });
+          return;
+        }
+      }
       refs.A?.pause();
       refs.B?.pause();
       activeClipRef.current = null;
+      setHolding(false);
       setFailed(false);
       return;
     }
@@ -190,7 +263,7 @@ function DoubleBufferedEmote({
       !activeEl.ended
     ) {
       activeClipRef.current = src;
-      activeEl.loop = clip.loop;
+      activeEl.loop = effectiveLoop;
       setFailed(false);
       return;
     }
@@ -198,7 +271,7 @@ function DoubleBufferedEmote({
     const plan = planSwap(activeSlotRef.current, activeClipRef.current, src);
     if (plan.action === "keep") {
       const current = refs[plan.incoming];
-      if (current) current.loop = clip.loop;
+      if (current) current.loop = effectiveLoop;
       return;
     }
 
@@ -224,6 +297,8 @@ function DoubleBufferedEmote({
       undos.push(() => window.clearTimeout(timer));
       return timer;
     };
+    // A failed one-shot clip still ends on schedule while the idle fallback covers the stage.
+    if (usingFallback && !missingSrc && !clip.loop) after(durationRef.current || 4000, () => endedRef.current?.());
 
     const fail = () => {
       if (cancelled) return;
@@ -236,13 +311,27 @@ function DoubleBufferedEmote({
       const out = refs[outgoing];
       const outgoingWorks =
         hasShownRef.current && Boolean(out) && !out?.error && activeClipRef.current !== null;
+      const recovery = planFailRecovery({
+        outgoingWorks,
+        failedSrc: src,
+        fallbackSrc: fallbackSrcRef.current,
+        fallbackTried: usingFallback,
+      });
 
-      if (outgoingWorks && out) {
+      if (recovery === "outgoing" && out) {
         // Keep the visible outgoing slot on screen. Never go blank while a working video exists.
         if (!out.ended) out.play()?.catch(() => undefined);
         setFailed(false);
         const outgoingWillEnd = !out.loop && !out.ended && !out.paused;
         if (!clip.loop && !outgoingWillEnd) after(durationRef.current || 4000, () => endedRef.current?.());
+        return;
+      }
+
+      if (recovery === "fallback" && fallbackSrcRef.current) {
+        // Nothing working on screen: load the idle clip into the incoming slot (re-runs this effect once).
+        out?.pause();
+        activeClipRef.current = null;
+        setOverride({ key: primaryKeyRef.current, src: fallbackSrcRef.current });
         return;
       }
 
@@ -292,6 +381,30 @@ function DoubleBufferedEmote({
       }
     };
 
+    // play() rejected by a newer load is not a failure: retry once, then reveal on the next frame anyway.
+    let interruptRetried = false;
+    const retryInterrupted = () => {
+      if (cancelled) return;
+      if (interruptRetried) {
+        awaitFrame();
+        return;
+      }
+      interruptRetried = true;
+      after(INTERRUPT_RETRY_MS, () => {
+        if (cancelled) return;
+        const again = video.play();
+        if (!again) {
+          awaitFrame();
+          return;
+        }
+        again.then(awaitFrame).catch((err: unknown) => {
+          if (cancelled) return;
+          if (isPlayInterrupted(err)) awaitFrame();
+          else fail();
+        });
+      });
+    };
+
     const begin = () => {
       if (cancelled) return;
       const attempt = video.play();
@@ -299,21 +412,29 @@ function DoubleBufferedEmote({
         awaitFrame();
         return;
       }
-      attempt.then(awaitFrame).catch(() => {
+      attempt.then(awaitFrame).catch((err: unknown) => {
         if (cancelled) return;
+        if (isPlayInterrupted(err)) {
+          retryInterrupted();
+          return;
+        }
         video.muted = true;
         const retry = video.play();
         if (!retry) {
           awaitFrame();
           return;
         }
-        retry.then(awaitFrame).catch(fail);
+        retry.then(awaitFrame).catch((retryErr: unknown) => {
+          if (cancelled) return;
+          if (isPlayInterrupted(retryErr)) retryInterrupted();
+          else fail();
+        });
       });
     };
 
     // Prepare the hidden element (the incoming slot only; the outgoing slot is left untouched).
     video.pause();
-    video.loop = clip.loop;
+    video.loop = effectiveLoop;
     video.muted = true;
     video.volume = emoteElementVolume(volumeRef.current);
     video.preload = "auto";
@@ -348,9 +469,10 @@ function DoubleBufferedEmote({
     }
 
     return cancel;
-  }, [videoSrc, clip.loop]);
+  }, [effectiveSrc, effectiveLoop, clip.loop, usingFallback, missingSrc]);
 
-  const still = !isWebp && (!videoSrc || failed);
+  // Holding keeps the last working video on screen when the new clip has no src.
+  const still = !isWebp && (failed || (!effectiveSrc && !holding));
 
   const handleEnded = (slot: SlotId, el: HTMLVideoElement) => {
     if (slot === activeSlotRef.current && !el.loop) endedRef.current?.();
@@ -417,6 +539,8 @@ export function EmotePlayer(props: {
   volume?: number;
   onEnded?: () => void;
   onLog?: (line: string) => void;
+  /** Idle clip shown when the requested clip fails or has no src and nothing working is on screen. */
+  fallback?: ResolvedClip;
 }) {
   return <DoubleBufferedEmote {...props} />;
 }

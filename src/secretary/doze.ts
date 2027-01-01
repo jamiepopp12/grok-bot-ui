@@ -25,3 +25,20 @@ export function sustainedAboveGate(
   const start = since ?? now;
   return { since: start, active: now - start >= holdMs };
 }
+
+/** Why the doze clock must hold (keep awake, or wake) this tick. First match wins. null means the clock may run. */
+export type DozeHoldReason = "phase" | "callLive" | "level" | "micLive";
+
+export function dozeHoldReason(i: {
+  phase: string;
+  deskStatus: string;
+  callMaybeLive: boolean;
+  levelActive: boolean;
+  micBacked: boolean;
+}): DozeHoldReason | null {
+  if (i.phase !== "idle") return "phase";
+  if (i.callMaybeLive || i.deskStatus !== "idle") return "callLive";
+  if (i.levelActive) return "level";
+  if (i.micBacked) return "micLive";
+  return null;
+}

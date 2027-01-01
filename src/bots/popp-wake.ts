@@ -440,10 +440,36 @@ const IDLE_LEAD_WORDS = new Set(["hey", "hi", "hello", "okay", "ok", "yo", "um",
 /** Longest name form is three words ("pop a bot"). */
 const IDLE_NAME_MAX_WORDS = 3;
 
+/** Idle wake never goes below this score, whatever the learned threshold says. */
+export const IDLE_WAKE_MIN_SCORE = 0.9;
+/** Head of the idle name. Only pop/popp: no poppa/papa and no hop/top/hot/bob/bop/pup/pub/pa. */
+const IDLE_NAME_HEADS = new Set(["pop", "popp"]);
+/** Word after the head: bot/bott, plus the pod/bod mishears. "flop"/"flap" do not wake idle. */
+const IDLE_NAME_TAILS = new Set(["bot", "bott", "pod", "bod"]);
+/** Glued one-token names that wake idle. */
+const IDLE_GLUED_NAMES = new Set(["popbot", "poppbot", "popbott", "poppbott", "popabot", "poppabot", "poppod"]);
+
+/** Idle minimum score: a learned threshold only counts when it is a finite number > 0 (0/null = unset). */
+function idleMinScore(tune?: WakeTune): number {
+  const threshold = tune?.threshold;
+  const learned = typeof threshold === "number" && Number.isFinite(threshold) && threshold > 0 ? threshold : 0;
+  return Math.max(learned, IDLE_WAKE_MIN_SCORE);
+}
+
+/** A clear "Popp Bot" name: glued token, pop/popp + bot/bott/pod/bod, or "pop a bot". */
+function isClearIdleName(name: string[]): boolean {
+  const [first = "", second = "", third = ""] = name;
+  if (name.length === 1) return IDLE_GLUED_NAMES.has(first);
+  if (!IDLE_NAME_HEADS.has(first)) return false;
+  if (name.length === 2) return IDLE_NAME_TAILS.has(second);
+  return name.length === 3 && second === "a" && (third === "bot" || third === "bott");
+}
+
 /**
  * Strict wake for the idle desk. The name must be the first thing said, after only the
  * allowed lead words ("hey", "hey there", "okay", ...). A name later in the sentence never wakes.
- * Scoring is scorePoppWake on the leading words only, so name forms and thresholds are unchanged.
+ * Only a clear two-word "Popp Bot" name counts (see isClearIdleName), and the score must reach
+ * idleMinScore(tune). Loose forms that scorePoppWake accepts ("hey popp", "oh bot", "hot pot") do not wake.
  */
 export function idlePoppWake(transcript: string, tune?: WakeTune): { matched: boolean; remainder: string; score: number } {
   const none = { matched: false, remainder: "", score: 0 };
@@ -467,18 +493,19 @@ export function idlePoppWake(transcript: string, tune?: WakeTune): { matched: bo
     }
   }
 
-  // Learned variants were handled above; scorePoppWake only needs the threshold here.
-  const base: WakeTune = tune?.threshold === undefined ? {} : { threshold: tune.threshold };
-  const scoreOf = (part: string[]) => scorePoppWake(part.join(" "), NAME_WINDOW, base);
+  // Learned variants were handled above. The idle floor is applied here, not through scorePoppWake's threshold.
+  const minScore = idleMinScore(tune);
+  const scoreOf = (part: string[]) => scorePoppWake(part.join(" "), NAME_WINDOW);
   let best = none;
   for (let start = 0; start <= lead; start++) {
     const rest = words.slice(start);
     for (let end = 1; end <= Math.min(IDLE_NAME_MAX_WORDS, rest.length); end++) {
       const hit = scoreOf(rest.slice(0, end));
-      if (hit.score <= 0 || hit.remainder) continue;
+      if (hit.score < minScore || hit.remainder) continue;
+      if (!isClearIdleName(rest.slice(0, end))) continue;
       // The name has to begin at rest[0]: without that first word the rest must not still hold a name.
       if (end > 1 && scoreOf(rest.slice(1, end)).score > 0) continue;
-      if (hit.score > best.score) best = { matched: hit.matched, remainder: rest.slice(end).join(" "), score: hit.score };
+      if (hit.score > best.score) best = { matched: true, remainder: rest.slice(end).join(" "), score: hit.score };
       break;
     }
   }

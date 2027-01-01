@@ -16,7 +16,7 @@ import { localIntent } from "../../secretary/intent";
 import type { GrokCallStatus } from "../../secretary/call-signals";
 import { deriveDeskView, type TransferJobView } from "../../secretary/presence";
 import { clearErrorsOnStatusChange, createNotice, pruneNotices, type DeskNotice } from "../../secretary/notices";
-import { dozeDue, sustainedAboveGate } from "../../secretary/doze";
+import { dozeDue, dozeHoldReason, sustainedAboveGate } from "../../secretary/doze";
 import { nextTransition, playableSequence, sequenceDurationMs, type TransitionEvent } from "../../secretary/stage-visuals";
 import { SLEEP_LOOP_MS, SLEEP_ROLL_ID, SLEEP_ROLL_MS, newSleepRotation, sleepRotationEnabled, stepSleepRotation, type SleepRotationState } from "../../secretary/sleep-rotation";
 import { monogramUrl } from "../monogram";
@@ -51,7 +51,7 @@ const SPEECH_GATE = 0.08;
 const DOZE_LEVEL_HOLD_MS = 1000;
 const DOZE_MIC_LIVE_MAX_MS = 15_000;
 const DOZE_HOLD_LOG_MS = 30_000;
-type DozeHoldReason = "heard" | "micLive" | "level" | "phase";
+type DozeHoldReason = "heard" | "micLive" | "level" | "phase" | "callLive";
 
 /**
  * Reads an optional transfer job (with target name) if useSecretary exposes one.
@@ -112,6 +112,8 @@ export function SecretaryOverlay({
     setMessages((current) => appendMessage(current, createMessage(text, tone)));
   const activityRef = useRef(Date.now());
   const asleepRef = useRef(false);
+  const callLiveNowRef = useRef<() => boolean>(desk.callMaybeLiveNow);
+  callLiveNowRef.current = desk.callMaybeLiveNow;
   const botMark = useRef(desk.state.botId);
   const faceMark = useRef("");
   const noteMark = useRef("");
@@ -303,6 +305,8 @@ export function SecretaryOverlay({
   const travelResolved = travelClip ? { ...resolveClipById(library.manifest, travelClip, library.urls), loop: false } : null;
   const travelOn = Boolean(travelClip && travelResolved?.src && !reaction && !picked && !isSleep && !asleep && !wakeClip && String(bodyKey) === "idle");
   const shownClip = travelOn && travelResolved ? travelResolved : baseClip;
+  // fix39: idle clip shown by EmotePlayer when the requested clip fails or has no src and nothing working is on screen.
+  const idleFallbackClip = resolveClip(library.manifest, "idle", library.urls);
 
   // fix30: clip actually shown to the actor + a counter that bumps whenever it (re)starts.
   const actorClipId: string | null = (() => {
@@ -848,9 +852,22 @@ export function SecretaryOverlay({
       const level = desk.levelRef.current;
       const gate = sustainedAboveGate(levelSinceRef.current, level, SPEECH_GATE, now, DOZE_LEVEL_HOLD_MS);
       levelSinceRef.current = gate.since;
+      // fix39: a mic final is activity too. It is a separate signal because setHeardLine is probe-only and drives the heard-line emote reactions.
+      const micFinalAt = desk.lastMicFinalAtRef.current;
+      if (micFinalAt > activityRef.current) {
+        if (!asleepRef.current && now - holdLogAt.current >= DOZE_HOLD_LOG_MS) {
+          holdLogAt.current = now;
+          bridge.deskLog(`doze hold reason=heard idleFor=${Math.round((now - activityRef.current) / 1000)}s`);
+        }
+        activityRef.current = micFinalAt;
+        if (asleepRef.current) {
+          dozeWakeRef.current();
+          return;
+        }
+      }
       const micSince = micLiveSinceRef.current;
       const micBacked = desk.micLive && level >= SPEECH_GATE && micSince !== null && now - micSince <= DOZE_MIC_LIVE_MAX_MS;
-      const reason: DozeHoldReason | null = phase !== "idle" ? "phase" : gate.active ? "level" : micBacked ? "micLive" : null;
+      const reason: DozeHoldReason | null = dozeHoldReason({ phase, deskStatus: desk.status, callMaybeLive: callLiveNowRef.current(), levelActive: gate.active, micBacked });
       if (reason) {
         if (!asleepRef.current && now - holdLogAt.current >= DOZE_HOLD_LOG_MS) {
           holdLogAt.current = now;
@@ -868,7 +885,7 @@ export function SecretaryOverlay({
       }
     }, 400);
     return () => window.clearInterval(timer);
-  }, [bridge, desk.levelRef, desk.micLive, desk.state.phase, settings.dozeAfterSec]);
+  }, [bridge, desk.levelRef, desk.micLive, desk.state.phase, desk.status, settings.dozeAfterSec]);
 
   useEffect(() => {
     const line = desk.heardLine.trim();
@@ -1211,6 +1228,7 @@ export function SecretaryOverlay({
               >
                 <EmotePlayer
                   clip={shownClip}
+                  fallback={idleFallbackClip}
                   clipId={isSleep ? "sleep" : stageClip}
                   label={APP_VISIBLE_NAME}
                   volume={settings.voiceVolume}
