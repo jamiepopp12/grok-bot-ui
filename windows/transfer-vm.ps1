@@ -515,6 +515,16 @@ try {
 
   $hangupLine = Wait-Line $mockLog " HANGUP" 15
   Shot "03-after-hangup.png"
+  # The harness only sends partials during the first 3 s, and the UI hang-up now lands after the 4 s native transfer grace.
+  # Send 4 more partials after hang-up so the "partials during transfer" check has probes to count.
+  # Fixed ids 40-43 keep clear of the later hop ids that start at 80.
+  if ($hangupLine) {
+    for ($extra = 0; $extra -lt 4; $extra++) {
+      $partialN += 1
+      Send-Probe @{ id = (40 + $extra); kind = "partial"; text = "still listening $partialN" }
+      Start-Sleep -Milliseconds 200
+    }
+  }
   [System.IO.File]::WriteAllText((Join-Path $control "force"), "1")
   $forceAt = (Get-Date).ToUniversalTime()
   $fightAbove = @()
@@ -564,7 +574,19 @@ try {
 
   Add-Check "popp reacted" ([bool]$uiAt) $(if ($uiLine) { $uiLine } else { "no transfer commit log" })
   Add-Check "hang-up clicked" ([bool]$hangupAt) $(if ($hangupLine) { $hangupLine } else { "mock never logged HANGUP" })
-  Add-Check "hang-up before grok reply" ([bool]($uiAt -and $hangupAt -and $blocked -and -not $reply)) ("ui=$uiAt hangup=$hangupAt blocked=$(-not -not $blocked) reply=$(-not -not $reply)")
+  # The app waits 4000 ms for Grok's native transfer before the UI hang-up fallback.
+  # The stand-in has no native transfer and replies at +2.5 s, inside that grace window, so the reply is expected.
+  # Reply/blocked values are reported in the detail only.
+  $deskAfterHop1 = @(Read-Lines $deskLog | Select-Object -Skip $hop1Desk)
+  $timeoutLine = $deskAfterHop1 | Where-Object { $_ -match "transfer native timeout, ui fallback" } | Select-Object -First 1
+  $nativeFollowed = @($deskAfterHop1 | Where-Object { $_ -match "transfer native followed homer" }).Count
+  $graceDelta = Delta $uiLine $hangupLine
+  $timeoutToHangup = -99
+  if ($timeoutLine) { $timeoutToHangup = Delta $timeoutLine $hangupLine }
+  # 3.8 s lower bound = 4 s grace with tolerance; 7 s upper bound = 4 s grace + 3 s for fallback UI actions.
+  $graceOk = [bool]($uiAt -and $hangupAt -and $timeoutLine -and ($nativeFollowed -eq 0) -and ($graceDelta -ge 3.8) -and ($graceDelta -le 7) -and ($timeoutToHangup -ge -0.05) -and ($timeoutToHangup -le 3))
+  $graceDetail = ("ui-to-hangup={0:N2}s timeout-to-hangup={1:N2}s timeoutLog={2} nativeFollowed={3} blocked={4} reply={5}" -f $graceDelta, $timeoutToHangup, (-not -not $timeoutLine), $nativeFollowed, (-not -not $blocked), (-not -not $reply))
+  Add-Check "hang-up after native transfer grace" $graceOk $graceDetail
   Add-Check "ui before hang-up" ([bool]($uiAt -and $hangupAt -and $uiAt -le $hangupAt.AddMilliseconds(50))) "ui=$uiAt hangup=$hangupAt"
   Add-Check "new call started" ([bool]($startAt -and $hangupAt -and $startAt -ge $hangupAt)) $(if ($startLine) { $startLine } else { "mock never logged START" })
   Add-Check "partials during transfer" ($partialsAfter.Count -ge 3) ("after hang-up=" + $partialsAfter.Count + " total=" + $partials.Count)
