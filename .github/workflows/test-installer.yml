@@ -19,6 +19,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Transfer flow
+        run: npx vitest run tests/transfer-flow.test.ts tests/transfer-race.test.ts
       - name: Live public scans
         run: npx vitest run tests/live-public.test.ts
         env:
@@ -32,8 +34,8 @@ jobs:
           $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
           npm run installer:win
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          if ($version -ne "2.4.1") { throw "installer artifact is pinned to 2.4.1, package.json is $version" }
-          $setup = "release\GrokBotUI-Setup-2.4.1.exe"
+          if ($version -ne "2.5.0") { throw "installer artifact is pinned to 2.5.0, package.json is $version" }
+          $setup = "release\GrokBotUI-Setup-2.5.0.exe"
           if (-not (Test-Path $setup)) { throw "missing $setup" }
           $item = Get-Item $setup
           $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
@@ -42,12 +44,19 @@ jobs:
       - name: Transfer against a stand-in Grok Bot
         shell: pwsh
         run: |
-          1..3 | ForEach-Object {
-            $n = $_
+          $failedRuns = @()
+          foreach ($n in 1..5) {
             Write-Output "stand-in run $n"
             pwsh -NoProfile -ExecutionPolicy Bypass -File windows/transfer-vm.ps1 -Evidence "release/transfer-evidence/run-$n"
-            if ($LASTEXITCODE -ne 0) { throw "stand-in run $n failed" }
+            $code = $LASTEXITCODE
+            Write-Output "stand-in run $n exit code $code"
+            if ($code -ne 0) { $failedRuns += $n }
           }
+          if ($failedRuns.Count -gt 0) {
+            Write-Output "stand-in runs failed: $($failedRuns -join ', ')"
+            throw "stand-in run(s) failed: $($failedRuns -join ', ')"
+          }
+          Write-Output "all 5 stand-in runs passed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -57,12 +66,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GrokBotUI-Setup-2.4.1
-          path: release/GrokBotUI-Setup-2.4.1.exe
+          name: GrokBotUI-Setup-2.5.0
+          path: release/GrokBotUI-Setup-2.5.0.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GrokBotUI-Setup-2.4.1-sha256
-          path: release/GrokBotUI-Setup-2.4.1.exe.sha256
+          name: GrokBotUI-Setup-2.5.0-sha256
+          path: release/GrokBotUI-Setup-2.5.0.exe.sha256
           if-no-files-found: warn

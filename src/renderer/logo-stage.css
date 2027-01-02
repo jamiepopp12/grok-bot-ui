@@ -1,0 +1,52 @@
+/*
+ * logo-stage.css (fix32 E2)
+ * Logo-style portraits (Claude, Gemini, ...) float free on the stage: no frame,
+ * border, ring, bezel, scanlines, reflection or card background. The logo is
+ * centered on both axes; --logo-dx / --logo-dy shift it so the VISIBLE logo
+ * (not its padding) sits at the true center. Selected by data-portrait-kind="logo",
+ * which the overlay sets from logo-portraits.ts. Character GIFs are untouched.
+ */
+
+.popbot-gif-stage[data-portrait-kind="logo"] .holo-screen {
+  left: 50%;
+  top: 50%;
+  bottom: auto;
+  width: auto;
+  height: min(62%, 440px);
+  aspect-ratio: 1 / 1;
+  perspective: none;
+  transform: translate(-50%, -50%);
+  transform-origin: 50% 50%;
+}
+
+.popbot-gif-stage[data-portrait-kind="logo"] .holo-screen-frame {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: 0;
+  overflow: visible;
+}
+
+.popbot-gif-stage[data-portrait-kind="logo"] .holo-scanline,
+.popbot-gif-stage[data-portrait-kind="logo"] .holo-reflection,
+.popbot-gif-stage[data-portrait-kind="logo"] .holo-shadow {
+  display: none;
+}
+
+.popbot-gif-stage[data-portrait-kind="logo"] .holo-screen-frame .portrait-swap {
+  width: 100%;
+  height: 100%;
+}
+
+.popbot-gif-stage[data-portrait-kind="logo"] .holo-screen-frame img,
+.popbot-gif-stage[data-portrait-kind="logo"] .holo-screen img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  filter: none;
+  translate: calc(var(--logo-dx, 0) * 100%) calc(var(--logo-dy, 0) * 100%);
+}

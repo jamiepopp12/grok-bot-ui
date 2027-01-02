@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { initialMotion, motionMode, stepMotion } from "../src/renderer/avatar-motion";
 import {
   clipOrNearest,
   gateReaction,
   landingClip,
+  REACTION_COOLDOWN_DEFAULT_SEC,
   reactionAllowed,
   reactionFromLine,
   settledHandoff,
@@ -71,6 +71,8 @@ describe("spoken reactions", () => {
     { line: "wow", clips: ["surprised"] },
     { line: "no way", clips: ["surprised"] },
     { line: "huh", clips: ["confused"] },
+    { line: "I don't get it", clips: ["confused"] },
+    { line: "I do not get it", clips: ["confused"] },
     { line: "excited", clips: ["excited"] },
     { line: "happy", clips: ["happy"] },
   ];
@@ -82,9 +84,19 @@ describe("spoken reactions", () => {
       expect(reaction?.fly ?? false, row.line).toBe(row.fly === true);
       for (const id of reaction?.clips ?? []) expect(clips.has(id), id).toBe(true);
     }
-    expect(reactionFromLine("finished", () => 0.99)?.clips).toEqual(["fist-pump"]);
-    expect(reactionFromLine("party", () => 0.99)?.clips[0]).toBe("dance-spin");
     expect(clips.has("dance-spin")).toBe(true);
+    expect(clips.has("fist-pump")).toBe(true);
+  });
+
+  it("picks one clip from a pick group using the random value", () => {
+    expect(reactionFromLine("finished", () => 0)?.clips).toEqual(["victory-celebrate"]);
+    expect(reactionFromLine("finished", () => 0.99)?.clips).toEqual(["fist-pump"]);
+    expect(reactionFromLine("party", () => 0)?.clips).toEqual(["dance-groove"]);
+    expect(reactionFromLine("party", () => 0.3)?.clips).toEqual(["dance-robot"]);
+    expect(reactionFromLine("party", () => 0.5)?.clips).toEqual(["dance-shuffle"]);
+    expect(reactionFromLine("party", () => 0.99)?.clips).toEqual(["dance-spin"]);
+    expect(reactionFromLine("party", () => 0.99)?.fly).toBe(false);
+    for (const id of ["dance-groove", "dance-robot", "dance-shuffle", "dance-spin"]) expect(clips.has(id), id).toBe(true);
   });
 
   it("does not match a word inside another word", () => {
@@ -92,9 +104,30 @@ describe("spoken reactions", () => {
     expect(reactionFromLine("ordering supplies")).toBeNull();
     expect(reactionFromLine("history")).toBeNull();
     expect(reactionFromLine("the fastest route")).toBeNull();
+    expect(reactionFromLine("")).toBeNull();
+    expect(reactionFromLine("   ")).toBeNull();
   });
 
-  it("lets a transfer through and ignores Popp Bot's own line", () => {
+  it("ignores case and punctuation", () => {
+    expect(reactionFromLine("WOW!")?.clips).toEqual(["surprised"]);
+    expect(reactionFromLine("Let’s go, team.")?.clips).toEqual(["hero-powerup", "hero-blast"]);
+  });
+
+  it("lets an earlier group beat a later one, and a longer phrase beat a shorter one", () => {
+    expect(reactionFromLine("yes sir")?.clips).toEqual(["salute"]);
+    expect(reactionFromLine("yes")?.clips).toEqual(["excited"]);
+    expect(reactionFromLine("hey thanks")?.clips).toEqual(["thumbsup"]);
+    expect(reactionFromLine("just do it fast")?.clips).toEqual(["hero-powerup", "hero-blast"]);
+    expect(reactionFromLine("fast and done")?.fly).toBe(true);
+  });
+
+  it("returns a copy, so a caller cannot change the table", () => {
+    const first = reactionFromLine("wow");
+    first?.clips.push("not-a-clip");
+    expect(reactionFromLine("wow")?.clips).toEqual(["surprised"]);
+  });
+
+  it("lets a transfer or hang-up through unreacted and ignores Popp Bot's own line", () => {
     const transfer = gateReaction({
       line: "transfer me to Homer",
       source: "jamie",
@@ -105,73 +138,114 @@ describe("spoken reactions", () => {
     });
     expect(transfer.blocked).toBe("transfer");
     expect(transfer.reaction).toBeNull();
-    const self = gateReaction({
-      line: "haha",
-      source: "popp",
-      intent: "none",
-      now: 1_000,
-      lastAt: null,
-      cooldownSec: 18,
-    });
+    expect(transfer.lastAt).toBeNull();
+
+    const hangup = gateReaction({ line: "thanks bye", source: "jamie", intent: "hangup", now: 1_000, lastAt: 500, cooldownSec: 18 });
+    expect(hangup.blocked).toBe("transfer");
+    expect(hangup.reaction).toBeNull();
+    expect(hangup.lastAt).toBe(500);
+
+    const self = gateReaction({ line: "haha", source: "popp", intent: "none", now: 1_000, lastAt: null, cooldownSec: 18 });
     expect(self.blocked).toBe("self");
     expect(self.reaction).toBeNull();
+
+    const selfTransfer = gateReaction({ line: "haha", source: "popp", intent: "transfer", now: 1_000, lastAt: 7, cooldownSec: 18 });
+    expect(selfTransfer.blocked).toBe("self");
+    expect(selfTransfer.lastAt).toBe(7);
+  });
+
+  it("reports no block and keeps lastAt when the line has no reaction", () => {
+    const quiet = gateReaction({ line: "the weather is fine", source: "jamie", intent: "none", now: 5_000, lastAt: 1_000, cooldownSec: 18 });
+    expect(quiet).toEqual({ reaction: null, lastAt: 1_000, blocked: null });
+  });
+
+  it("passes the random value through the gate", () => {
+    const gated = gateReaction({ line: "finished", source: "jamie", intent: "none", now: 0, lastAt: null, cooldownSec: 18, random: () => 0.99 });
+    expect(gated.reaction?.clips).toEqual(["fist-pump"]);
   });
 
   it("honors the cooldown", () => {
+    expect(REACTION_COOLDOWN_DEFAULT_SEC).toBe(18);
     const first = gateReaction({ line: "thanks", source: "jamie", intent: "none", now: 0, lastAt: null, cooldownSec: 18 });
     expect(first.reaction?.clips).toEqual(["thumbsup"]);
+    expect(first.lastAt).toBe(0);
     expect(reactionAllowed(17_000, first.lastAt, 18)).toBe(false);
     const held = gateReaction({ line: "nice", source: "jamie", intent: "none", now: 17_000, lastAt: first.lastAt, cooldownSec: 18 });
     expect(held.blocked).toBe("cooldown");
+    expect(held.reaction).toBeNull();
+    expect(held.lastAt).toBe(0);
     expect(reactionAllowed(18_000, first.lastAt, 18)).toBe(true);
+    const again = gateReaction({ line: "nice", source: "jamie", intent: "none", now: 18_000, lastAt: first.lastAt, cooldownSec: 18 });
+    expect(again.reaction?.clips).toEqual(["thumbsup"]);
+    expect(again.lastAt).toBe(18_000);
   });
 
-  it("lands when a call connects and when a transfer finishes", () => {
-    expect(landingClip("waking", "calling")).toBe("hero-landing");
-    expect(landingClip("transferring", "calling")).toBe("hero-landing");
-    expect(landingClip("calling", "calling")).toBeNull();
-    expect(landingClip("calling", "idle")).toBeNull();
+  it("clamps the cooldown to 15..20 seconds", () => {
+    expect(reactionAllowed(0, null, 18)).toBe(true);
+    expect(reactionAllowed(14_999, 0, 5)).toBe(false);
+    expect(reactionAllowed(15_000, 0, 5)).toBe(true);
+    expect(reactionAllowed(19_999, 0, 100)).toBe(false);
+    expect(reactionAllowed(20_000, 0, 100)).toBe(true);
+    const short = gateReaction({ line: "thanks", source: "jamie", intent: "none", now: 14_999, lastAt: 0, cooldownSec: 5 });
+    expect(short.blocked).toBe("cooldown");
+  });
+
+  it("lands only when a job has just verified and the call is not idle", () => {
+    expect(landingClip("waking", "live", true)).toBe("hero-landing");
+    expect(landingClip("live", "live", true)).toBe("hero-landing");
+    expect(landingClip("idle", "muted", true)).toBe("hero-landing");
+    expect(landingClip("live", "live", false)).toBeNull();
+    expect(landingClip("idle", "live", false)).toBeNull();
+    expect(landingClip("live", "idle", true)).toBeNull();
+    expect(landingClip("live", "idle", false)).toBeNull();
     expect(clips.has("hero-landing")).toBe(true);
   });
 
-  it("jumps only after a loud fast mic and stays listening when calm", () => {
+  it("jumps only after a loud fast mic held for 2s, and stays quiet when calm", () => {
     let state = { since: null as number | null, previous: 0 };
     let clip: string | null = null;
-    for (let t = 0; t <= 2000; t += 200) {
+    for (let t = 0; t < 2000; t += 200) {
       const step = stepMicHype(state, 0.8, t);
       state = step.state;
       clip = step.clip ?? clip;
     }
-    expect(clip).toBe("hype-jump");
+    expect(clip).toBeNull();
+    const fired = stepMicHype(state, 0.8, 2000);
+    expect(fired.clip).toBe("hype-jump");
+    expect(fired.state.since).toBeNull();
+
     const calm = stepMicHype({ since: 0, previous: 0.8 }, 0.05, 5000);
     expect(calm.clip).toBeNull();
     expect(calm.state.since).toBeNull();
+    expect(calm.state.previous).toBe(0.05);
+  });
+
+  it("does not count a steady medium level as loud", () => {
+    const rise = stepMicHype({ since: null, previous: 0.4 }, 0.6, 100);
+    expect(rise.clip).toBeNull();
+    expect(rise.state.since).toBe(100);
+    const steady = stepMicHype(rise.state, 0.6, 2_100);
+    expect(steady.clip).toBeNull();
+    expect(steady.state.since).toBeNull();
+    const quietish = stepMicHype({ since: 0, previous: 0.3 }, 0.4, 3_000);
+    expect(quietish.clip).toBeNull();
+    expect(quietish.state.since).toBeNull();
   });
 
   it("keeps the settled pose when a reaction hands back", () => {
     const pose = { x: 120, y: 40, scale: 1 };
-    expect(settledHandoff(pose)).toEqual(pose);
-    const placed = { ...initialMotion(400, 400, 220), mode: "settle" as const, started: 0 };
-    const next = stepMotion(placed, 1000, 400, 400, 220);
-    expect(Math.abs(next.x - placed.x)).toBeLessThan(1);
-    expect(Math.abs(next.y - placed.y)).toBeLessThan(1);
-    expect(Math.abs(next.scale - placed.scale)).toBeLessThan(0.02);
-    expect(motionMode({
-      roam: true,
-      pinned: false,
-      saver: false,
-      phase: "calling",
-      listening: true,
-      talking: false,
-      funny: false,
-      waking: false,
-      sleeping: false,
-      reactionFly: false,
-    })).toBe("settle");
+    const back = settledHandoff(pose);
+    expect(back).toEqual(pose);
+    expect(back).not.toBe(pose);
   });
 
   it("names a replacement only when a clip is missing", () => {
     expect(clipOrNearest("thumbsup", clips).remapped).toBe(false);
     expect(clipOrNearest("not-a-clip", new Set(["wave", "idle"]))).toEqual({ id: "idle", remapped: true });
+    expect(clipOrNearest("hero-powerup", new Set(["hero-blast", "idle"]))).toEqual({ id: "hero-blast", remapped: true });
+    expect(clipOrNearest("flex", new Set(["excited", "idle"]))).toEqual({ id: "excited", remapped: true });
+    expect(clipOrNearest("dance-spin", new Set(["happy", "idle"]))).toEqual({ id: "happy", remapped: true });
+    expect(clipOrNearest("wave", new Set(["wave"]))).toEqual({ id: "wave", remapped: false });
+    expect(clipOrNearest("unknown-clip", new Set(["wave"]))).toEqual({ id: "unknown-clip", remapped: true });
   });
 });

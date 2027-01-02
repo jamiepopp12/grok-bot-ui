@@ -53,15 +53,26 @@ if (-not $WavPath) { throw "WavPath is required." }
 $ssml = [Console]::In.ReadToEnd()
 
 function Await-WinRt($operation) {
-  $methods = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-    $_.Name -eq "AsTask" -and $_.IsGenericMethodDefinition -and $_.GetParameters().Count -eq 1
+  # Poll the WinRT async operation without generics.
+  # AsyncStatus values: Started=0, Completed=1, Canceled=2, Error=3.
+  $timeoutMs = 60000
+  $clock = [System.Diagnostics.Stopwatch]::StartNew()
+  while ([int]$operation.Status -eq 0) {
+    if ($clock.ElapsedMilliseconds -ge $timeoutMs) {
+      throw "WinRT operation timed out after $([int]($timeoutMs / 1000)) s."
+    }
+    Start-Sleep -Milliseconds 15
   }
-  $method = $methods | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq "IAsyncOperation``1" } | Select-Object -First 1
-  if (-not $method) { throw "AsTask was not found." }
-  $closed = $method.MakeGenericMethod(@($operation.GetType().GenericTypeArguments))
-  $task = $closed.Invoke($null, @($operation))
-  $task.Wait() | Out-Null
-  return $task.Result
+  $status = [int]$operation.Status
+  if ($status -eq 1) {
+    return $operation.GetResults()
+  }
+  $code = ""
+  try { $code = [string]$operation.ErrorCode.Message } catch { $code = "" }
+  if (-not $code) {
+    try { $code = [string]$operation.ErrorCode } catch { $code = "unknown" }
+  }
+  throw "WinRT operation failed: status=$status error=$code"
 }
 
 function Save-WinRt([string]$name, [string]$markup, [string]$path) {

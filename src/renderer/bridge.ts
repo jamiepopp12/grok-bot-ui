@@ -68,7 +68,7 @@ export interface DeskBridge {
   openGrokBot(): Promise<{ ok: boolean; message: string }>;
   openExternal(url: string): Promise<boolean>;
   callWatch(): Promise<{ ok: boolean; window: boolean; state: "live" | "idle" | "unknown"; names: string[] }>;
-  summonBot(url: string): Promise<{ ok: boolean; started: boolean; message: string }>;
+  summonBot(url: string, botName?: string, openOnly?: boolean): Promise<{ ok: boolean; started: boolean; message: string }>;
   hangupCall(): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
   muteGrok(on: boolean): Promise<{ ok: boolean; method: "invoke" | "click" | "fallback" }>;
   deliverMessage(url: string, text: string): Promise<{ ok: boolean; sent: boolean; message: string }>;
@@ -111,6 +111,7 @@ export interface SecretaryPoll {
   ok: boolean;
   startName: string;
   hangupName: string;
+  endChat?: boolean;
   connecting: boolean;
   windows?: number;
   signals?: string[];
@@ -119,6 +120,17 @@ export interface SecretaryPoll {
   note?: string;
   renderPeak: number;
   sessions: { name: string; peak: number; pid?: number }[];
+  /** 2.5.0 explicit UIA snapshot fields. Optional so older hosts still type-check. */
+  hangup?: boolean;
+  mute?: "on" | "off" | "unknown";
+  muted?: boolean | null;
+  muteName?: string;
+  returnName?: string;
+  returnToCall?: boolean;
+  endChatModal?: boolean;
+  treeReady?: boolean;
+  seq?: number;
+  modalNames?: string[];
 }
 
 export interface SecretaryDriveResult {

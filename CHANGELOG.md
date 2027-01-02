@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.5.0
+
+One status pill now comes strictly from Grok Bot's real Windows UI Automation state: Idle when Hang up is absent or the UIA tree is not ready, Muted when Hang up is present and Mute is toggled on, and Live only when Hang up is present and unmuted. Fake Live states, assume-live fallbacks, and stuck error banners are removed; notices auto-clear.
+
+Transfers are serialized through one state machine with bounded timeouts that handles the End and chat modal (including retry when the first click is ignored), waits for the full bot name in partial speech (~1.2 s silence or final transcript), ignores "Message X and tell him..." lines, and always opens wake-map deep links for offscreen bots. Mute and unmute stay in sync with Grok Bot's TogglePattern without "mute held" log spam. The avatar shows the bot Jamie is actually talking to and returns to Popp Bot when idle.
+
+Popp Bot walks across the full widescreen window without cropping. The baked-in zzz overlay is removed from the sleep clip, the idle caption reads "Idle...", and EmotePlayer uses smooth muted loop playback. Windows audio session volume lookup finds Grok Bot's real audio session (fixing the -1 miss) and raises it to 100% without gain above unity, while preserving the 0.08 mic noise gate. Stand-in tests cover the new modal, lag, stuck-hangup, and mute-toggle scenarios.
+
+The CI artifact is `GrokBotUI-Setup-2.5.0`. It is a private test installer. This build does not publish a release.
+
+## 2.4.2
+
+The window stays above Grok Bot and can be dragged, minimized, maximized, and closed. Roaming no longer makes the title bar ignore the mouse, which is why the X, mute, and drag had stopped working. Mute by click or by "mute yourself" sets the Grok Bot audio session to 0 as well as pressing Grok Bot's mute control. "Unmute yourself" restores the saved level. A transfer hangs up, then clicks the next bot behind this window: Grok Bot is shown without being brought in front. "Transfer me back to Popp Bot" is a transfer. The microphone meter is sixteen bars. The drawn mouth circle and the speech squiggles are gone. Idle, Connecting, and Live are twice as large. There is no new 4K walk video. The only transparent emotes are 240 by 320, so the picture is not slid across the window in place of a walk.
+
+The CI artifact is `GrokBotUI-Setup-2.4.2`. It is a private test installer. This build does not publish a release.
+
 ## 2.4.1
 
 Popp Bot is large and centered again, and the picture is not flipped. Idle, Connecting, and Live sit in the upper left of the window. Jamie talking moves the five-bar microphone meter, with Mute immediately to its right. Only his mouth moves while he is talking, following the call audio. The wave line under his feet and the halo ring are gone. "Mute yourself" presses that same button. Roaming walks the full width of the window without mirroring him. An emote waits for the shared rest frame before the next clip starts. The CPSC recall scan remembers the whole catalog, so the same recalls are not reported as new every 15 minutes.

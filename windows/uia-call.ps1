@@ -31,6 +31,33 @@ public static class DeskUia {
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT pt);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  public static bool OwnedBy(IntPtr owner, int x, int y) {
+    if (owner == IntPtr.Zero) return false;
+    POINT point = new POINT();
+    point.X = x;
+    point.Y = y;
+    IntPtr under = WindowFromPoint(point);
+    if (under == IntPtr.Zero) return false;
+    uint ownerPid;
+    uint underPid;
+    GetWindowThreadProcessId(owner, out ownerPid);
+    GetWindowThreadProcessId(under, out underPid);
+    return ownerPid != 0 && ownerPid == underPid;
+  }
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lparam);
+  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int count);
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   public static bool KeyDown(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
   public static POINT Cursor() { POINT pt; GetCursorPos(out pt); return pt; }
@@ -44,6 +71,26 @@ public static class DeskUia {
   }
 }
 "@
+
+function Get-GrokProcessWindows {
+  $ids = @{}
+  foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq "Grok Bot" })) {
+    $ids[[int]$proc.Id] = $true
+  }
+  if ($ids.Count -eq 0) { return @() }
+  $root = [System.Windows.Automation.AutomationElement]::RootElement
+  $cond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Window
+  )
+  $found = @()
+  foreach ($window in @($root.FindAll([System.Windows.Automation.TreeScope]::Children, $cond))) {
+    $procId = 0
+    try { $procId = [int]$window.Current.ProcessId } catch { continue }
+    if ($ids.ContainsKey($procId)) { $found += $window }
+  }
+  return $found
+}
 
 function Get-GrokWindow {
   $root = [System.Windows.Automation.AutomationElement]::RootElement
@@ -91,13 +138,35 @@ function Test-NameMatch([string]$label, [string[]]$wanted) {
   return $false
 }
 
-function Find-ById($root, [string]$automationId) {
+function Test-InTranscript($element) {
+  $cursor = $element
+  $guard = 0
+  while ($cursor -and $guard -lt 24) {
+    $name = ""
+    try { $name = [string]$cursor.Current.Name } catch { $name = "" }
+    if ($name.Trim().Equals("Conversation transcript", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    try { $cursor = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cursor) } catch { break }
+    $guard++
+  }
+  return $false
+}
+
+function Find-ById($root, [string]$automationId, [string[]]$wanted) {
   if (-not $automationId) { return $null }
   $cond = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
     $automationId
   )
-  return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  $hit = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  if (-not $hit) { return $null }
+  if (Test-InTranscript $hit) { return $null }
+  $label = ""
+  try { $label = [string]$hit.Current.Name } catch { $label = "" }
+  if (@($wanted).Count -gt 0 -and -not (Test-NameMatch $label $wanted)) {
+    Write-UiaLog "automationId rejected name='$label' id='$automationId'"
+    return $null
+  }
+  return $hit
 }
 
 function Find-ByPath($root, $segments) {
@@ -118,32 +187,152 @@ function Find-ByPath($root, $segments) {
 }
 
 function Find-ByNames($root, [string[]]$wanted) {
-  $button = [System.Windows.Automation.ControlType]::Button
-  $cond = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-    $button
-  )
-  $found = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  $found = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
   foreach ($el in @($found)) {
+    if (Test-InTranscript $el) { continue }
     $label = ""
     try { $label = [string]$el.Current.Name } catch { continue }
-    Write-UiaLog "seen button name='$label' id='$($el.Current.AutomationId)' type='Button'"
-    if (Test-NameMatch $label $wanted) { return $el }
+    if (-not (Test-NameMatch $label $wanted)) { continue }
+    $type = ""
+    try { $type = [string]$el.Current.ControlType.ProgrammaticName } catch {}
+    if ($type -ne "ControlType.Button") { continue }
+    Write-UiaLog "seen control name='$label' type='$type'"
+    return $el
   }
   return $null
+}
+
+function Get-PoppHwnd {
+  $wanted = 0
+  if ($env:POPP_PID) { [void][int]::TryParse([string]$env:POPP_PID, [ref]$wanted) }
+  if ($wanted -le 0) { return [IntPtr]::Zero }
+  $proc = Get-Process -Id $wanted -ErrorAction SilentlyContinue
+  if ($proc -and $proc.MainWindowHandle -ne 0) { return [IntPtr]$proc.MainWindowHandle }
+  return [IntPtr]::Zero
+}
+
+function Protect-PoppTop {
+  try {
+    $popp = Get-PoppHwnd
+    if ($popp -eq [IntPtr]::Zero) { return }
+    if ([DeskUia]::IsIconic($popp) -or -not [DeskUia]::IsWindowVisible($popp)) { return }
+    # Z-order only: SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE. Do not show or move Popp Bot.
+    [void][DeskUia]::SetWindowPos($popp, [IntPtr](-1), 0, 0, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010)
+  } catch {
+    Write-UiaLog "popp topmost $($_.Exception.Message)"
+  }
+}
+
+function Ensure-GrokMaximized($window) {
+  $hwnd = [IntPtr]::Zero
+  try { $hwnd = [IntPtr]$window.Current.NativeWindowHandle } catch {}
+  if ($hwnd -eq [IntPtr]::Zero) { return }
+  if ([DeskUia]::IsIconic($hwnd) -or -not [DeskUia]::IsZoomed($hwnd)) {
+    [void][DeskUia]::ShowWindow($hwnd, 3)
+    Write-UiaLog "maximized grok before $Which"
+  }
+  Protect-PoppTop
+  $deadline = (Get-Date).AddMilliseconds(1500)
+  do {
+    $count = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)).Count
+    if ($count -gt 0) { return }
+    Start-Sleep -Milliseconds 100
+  } while ((Get-Date) -lt $deadline)
+}
+
+function Find-CoordStart($window) {
+  $hwnd = [IntPtr]::Zero
+  try { $hwnd = [IntPtr]$window.Current.NativeWindowHandle } catch {}
+  if ($hwnd -eq [IntPtr]::Zero) { return $null }
+  $rect = New-Object DeskUia+RECT
+  if (-not [DeskUia]::GetClientRect($hwnd, [ref]$rect)) { return $null }
+  $point = New-Object DeskUia+POINT
+  $point.X = $rect.Right
+  $point.Y = $rect.Bottom
+  if (-not [DeskUia]::ClientToScreen($hwnd, [ref]$point)) { return $null }
+  $dpi = [DeskUia]::GetDpiForWindow($hwnd)
+  if ($dpi -le 0) { $dpi = 120 }
+  $x = $point.X - [int][Math]::Round(333.0 * $dpi / 120.0)
+  $y = $point.Y - [int][Math]::Round(48.0 * $dpi / 120.0)
+  $hit = $null
+  try { $hit = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point([double]$x, [double]$y))) } catch { return $null }
+  if (-not $hit) { return $null }
+  if (Test-InTranscript $hit) { return $null }
+  $type = ""
+  try { $type = [string]$hit.Current.ControlType.ProgrammaticName } catch { return $null }
+  if ($type -ne "ControlType.Button") {
+    Write-UiaLog "coord fallback refused type='$type'"
+    return $null
+  }
+  $label = ""
+  try { $label = [string]$hit.Current.Name } catch { return $null }
+  if (-not (Test-NameMatch $label @("Start voice chat"))) {
+    Write-UiaLog "coord fallback refused name='$label'"
+    return $null
+  }
+  if (-not [DeskUia]::OwnedBy($hwnd, $x, $y)) {
+    Write-UiaLog "coord fallback refused foreign-window x=$x y=$y"
+    return $null
+  }
+  Write-UiaLog "coord fallback verified name='$label' x=$x y=$y"
+  return $hit
+}
+
+function Invoke-DesiredToggle($el, [bool]$wantMuted) {
+  $pattern = $null
+  $ok = $false
+  try { $ok = $el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
+  if (-not $ok -or -not $pattern) { return "missing" }
+  $state = ""
+  try { $state = [string]$pattern.Current.ToggleState } catch { $state = "" }
+  $isOn = $state -eq "On" -or $state -eq "1"
+  if ($isOn -eq $wantMuted) { return "already" }
+  try { $pattern.Toggle() } catch { return "failed" }
+  Start-Sleep -Milliseconds 150
+  $after = ""
+  try { $after = [string]$pattern.Current.ToggleState } catch { $after = "" }
+  $nowOn = $after -eq "On" -or $after -eq "1"
+  if ($nowOn -eq $wantMuted) { return "toggled" }
+  return "failed"
 }
 
 function Invoke-Element($el, [string]$via) {
   $label = ""
   try { $label = [string]$el.Current.Name } catch {}
+  if ($Which -eq "mute" -or $Which -eq "unmute") {
+    $plan = Invoke-DesiredToggle $el ($Which -eq "mute")
+    if ($plan -eq "already" -or $plan -eq "toggled") {
+      Write-UiaLog "invoke which=$Which via=$via method=uia-toggle name='$label' plan=$plan"
+      Write-Output (@{ ok = $true; method = "uia-toggle"; via = $via; name = $label } | ConvertTo-Json -Compress)
+      return
+    }
+    if ($plan -eq "failed") {
+      Write-UiaLog "invoke which=$Which via=$via method=fallback reason=toggle-failed name='$label'"
+      Write-Output (@{ ok = $false; method = "fallback"; via = $via; name = $label; error = "toggle_failed" } | ConvertTo-Json -Compress)
+      return
+    }
+  }
   $pattern = $null
   $ok = $false
   try { $ok = $el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { $ok = $false }
   if ($ok -and $pattern) {
     $pattern.Invoke()
-    Write-UiaLog "invoke which=$Which via=$via method=invoke name='$label'"
-    Write-Output (@{ ok = $true; method = "invoke"; via = $via; name = $label } | ConvertTo-Json -Compress)
+    Write-UiaLog "invoke which=$Which via=$via method=uia-invoke name='$label'"
+    Write-Output (@{ ok = $true; method = "uia-invoke"; via = $via; name = $label } | ConvertTo-Json -Compress)
     return
+  }
+  $legacy = $null
+  $hasLegacy = $false
+  try { $hasLegacy = $el.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$legacy) } catch { $hasLegacy = $false }
+  if ($hasLegacy -and $legacy) {
+    try {
+      $legacy.DoDefaultAction()
+      Write-UiaLog "invoke which=$Which via=$via method=uia-default name='$label'"
+      Write-Output (@{ ok = $true; method = "uia-default"; via = $via; name = $label } | ConvertTo-Json -Compress)
+      return
+    } catch {
+      Write-UiaLog "default action failed name='$label'"
+    }
   }
   $rect = $el.Current.BoundingRectangle
   if ($rect.Width -lt 2 -or $rect.Height -lt 2) {
@@ -157,22 +346,39 @@ function Invoke-Element($el, [string]$via) {
     $window = Get-GrokWindow
     if ($window) { try { $hwnd = [IntPtr]$window.Current.NativeWindowHandle } catch {} }
   }
-  if ($hwnd -ne [IntPtr]::Zero) { [void][DeskUia]::SetForegroundWindow($hwnd) }
   $cx = [int]($rect.X + ($rect.Width / 2))
   $cy = [int]($rect.Y + ($rect.Height / 2))
+  if (-not [DeskUia]::OwnedBy($hwnd, $cx, $cy)) {
+    Write-UiaLog "invoke which=$Which via=$via method=fallback reason=foreign-window name='$label' x=$cx y=$cy"
+    Write-Output (@{ ok = $false; method = "fallback"; via = $via; name = $label; error = "foreign_window" } | ConvertTo-Json -Compress)
+    return
+  }
   [DeskUia]::Click($cx, $cy)
-  Write-UiaLog "invoke which=$Which via=$via method=click name='$label' x=$cx y=$cy"
-  Write-Output (@{ ok = $true; method = "click"; via = $via; name = $label } | ConvertTo-Json -Compress)
+  Protect-PoppTop
+  Write-UiaLog "invoke which=$Which via=$via method=uia-rect-click name='$label' x=$cx y=$cy"
+  Write-Output (@{ ok = $true; method = "uia-rect-click"; via = $via; name = $label } | ConvertTo-Json -Compress)
 }
 
 Write-UiaLog "action=$Action which=$Which"
-$window = Get-GrokWindow
+$windows = @(Get-GrokProcessWindows)
+if ($windows.Count -eq 0) {
+  $titled = Get-GrokWindow
+  if ($titled) { $windows = @($titled) }
+}
+$window = $null
+foreach ($candidate in @($windows)) {
+  $title = ""
+  try { $title = [string]$candidate.Current.Name } catch {}
+  if ($title -match "Grok") { $window = $candidate; break }
+}
+if (-not $window -and $windows.Count -gt 0) { $window = $windows[0] }
 if (-not $window) {
   Write-UiaLog "no Grok window"
   Write-Output '{"ok":false,"method":"fallback","error":"no_window"}'
   exit 0
 }
 Write-UiaLog "window='$($window.Current.Name)'"
+if ($Action -eq "invoke") { Ensure-GrokMaximized $window }
 
 if ($Action -eq "watch") {
   $button = [System.Windows.Automation.ControlType]::Button
@@ -254,6 +460,11 @@ if ($Action -eq "learn") {
 }
 
 $wanted = @($Names.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($Which -eq "call") {
+  $wanted = @($wanted | Where-Object { $_ -ne "Voice chat" -and $_ -ne "Call" }) + @("Start voice chat")
+}
+if ($Which -eq "hangup") { $wanted = @($wanted) + @("End call", "Hang up", "Leave call", "Disconnect", "End voice chat") }
+if ($Which -eq "mute" -or $Which -eq "unmute") { $wanted = @("Mute", "Unmute") }
 $learned = $null
 if ($Learned) {
   try { $learned = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Learned)) | ConvertFrom-Json } catch { $learned = $null }
@@ -261,22 +472,49 @@ if ($Learned) {
 $target = $null
 $via = ""
 if ($learned -and $learned.automationId) {
-  $target = Find-ById $window ([string]$learned.automationId)
+  foreach ($root in @($windows)) {
+    $target = Find-ById $root ([string]$learned.automationId) $wanted
+    if ($target) { break }
+  }
   if ($target) { $via = "automationId" }
   Write-UiaLog "lookup automationId='$($learned.automationId)' hit=$([bool]$target)"
 }
 if (-not $target -and $learned -and $learned.path) {
-  $target = Find-ByPath $window @($learned.path)
+  foreach ($root in @($windows)) {
+    $target = Find-ByPath $root @($learned.path)
+    if (-not $target) { continue }
+    $pathName = ""
+    $pathType = ""
+    try { $pathName = [string]$target.Current.Name } catch {}
+    try { $pathType = [string]$target.Current.ControlType.ProgrammaticName } catch {}
+    $pathButton = $pathType -eq "ControlType.Button"
+    if ((Test-InTranscript $target) -or -not $pathButton -or -not (Test-NameMatch $pathName $wanted)) {
+      Write-UiaLog "path rejected name='$pathName' type='$pathType'"
+      $target = $null
+      continue
+    }
+    break
+  }
   if ($target) { $via = "path" }
   Write-UiaLog "lookup path hit=$([bool]$target)"
 }
 if (-not $target -and $learned -and $learned.name) {
-  $target = Find-ByNames $window @([string]$learned.name)
+  foreach ($root in @($windows)) {
+    $target = Find-ByNames $root @([string]$learned.name)
+    if ($target) { break }
+  }
   if ($target) { $via = "learned-name" }
 }
 if (-not $target) {
-  $target = Find-ByNames $window $wanted
+  foreach ($root in @($windows)) {
+    $target = Find-ByNames $root $wanted
+    if ($target) { break }
+  }
   if ($target) { $via = "name" }
+}
+if (-not $target -and $Action -eq "invoke" -and $Which -eq "call") {
+  $target = Find-CoordStart $window
+  if ($target) { $via = "verified-point" }
 }
 if (-not $target) {
   Write-UiaLog "invoke which=$Which method=fallback reason=not-found"

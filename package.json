@@ -1,6 +1,6 @@
 {
   "name": "grok-ui",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "private": true,
   "description": "Popp Bot for Jamie Popp. Not for redistribution.",
   "author": "Jamie Popp",
@@ -8,7 +8,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 47331",
-    "build": "vite build && node scripts/build-electron.mjs",
+    "check:portraits": "node scripts/check-portraits.mjs",
+    "build": "npm run check:portraits && vite build && node scripts/build-electron.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
     "desktop": "electron .",

@@ -1,4 +1,5 @@
 import type { Phase } from "../core/types";
+import { widescreenBounds, type WidescreenBounds } from "./avatar-motion";
 
 export type FigurePose =
   | "idle"
@@ -27,6 +28,33 @@ export interface Joints {
   mouth: number;
   eyes: number;
 }
+
+/**
+ * Shared sprite geometry. All numbers are viewBox units unless noted.
+ * Every clip draws inside the same box, and the feet rest on FIGURE_FOOT_Y.
+ */
+export const FIGURE_SOURCE_W = 446;
+export const FIGURE_SOURCE_H = 1005;
+/** Headroom above the head so lifts (bored, laugh, hover) are not clipped. */
+export const FIGURE_TOP = 24;
+/** Drawn height of the figure. */
+export const FIGURE_H = 162;
+/** Width of the sprite box. The figure is centered in it. */
+export const FIGURE_VIEW_W = 160;
+/** The ONE baseline for every clip: sleep, idle, listen, think, speak, dances, hero moves. */
+export const FIGURE_FOOT_Y = FIGURE_TOP + FIGURE_H;
+/** Space kept under the feet inside the sprite box (flames and sole are never cut). */
+export const FIGURE_FOOT_MARGIN = 14;
+export const FIGURE_VIEW_H = FIGURE_FOOT_Y + FIGURE_FOOT_MARGIN;
+export const FIGURE_SCALE = FIGURE_H / FIGURE_SOURCE_H;
+export const FIGURE_ORIGIN_X = FIGURE_VIEW_W / 2 - (FIGURE_SOURCE_W * FIGURE_SCALE) / 2;
+export const FIGURE_ORIGIN_Y = FIGURE_TOP;
+/**
+ * Squash and breathing scale about the feet (source px), not the chest, so the
+ * soles stay on FIGURE_FOOT_Y in every clip. Assumes the feet touch the bottom
+ * edge of the part PNGs.
+ */
+export const FIGURE_SQUASH_PIVOT = { x: 223, y: FIGURE_SOURCE_H };
 
 /** Zero arm angles match the photographed hands-on-hips rest. Poses are deltas from that. */
 const REST: Joints = {
@@ -91,10 +119,33 @@ export function secondaryMotion(
   return { breath, look, gesture, wave };
 }
 
-/** How far he steps out of the ring during the bored clip. 0 at both ends. */
+/**
+ * Legacy sideways step out of the ring during the bored clip. 0 at both ends.
+ * The widescreen figure no longer uses it: horizontal travel belongs to avatar-motion.
+ */
 export function boredOffset(progress: number): number {
   const t = Math.min(1, Math.max(0, progress));
   return Math.sin(t * Math.PI) * 78;
+}
+
+/** Vertical-only lift for the bored/hero clip. Always <= 0 (up), 0 at both ends. */
+export function boredLift(progress: number): number {
+  const t = Math.min(1, Math.max(0, progress));
+  return -Math.sin(t * Math.PI) * 22;
+}
+
+/** Idle hover, upward only (0 to -2.8) so the feet never sink below the baseline. */
+export function hoverLift(timeMs: number, reduced: boolean, bored: boolean): number {
+  if (reduced || bored) return 0;
+  return (-(1 + Math.sin(timeMs / 900)) / 2) * 2.8;
+}
+
+/**
+ * Final vertical offset for the figure group. Never positive, so no clip
+ * (sleep and think have positive ty targets) pushes the feet below FIGURE_FOOT_Y.
+ */
+export function groundedLift(ty: number, hover = 0): number {
+  return Math.min(0, ty + hover);
 }
 
 export function resolveFigurePose(input: {
@@ -118,4 +169,33 @@ export function resolveFigurePose(input: {
   if (input.quip === "thumb") return "thumbsup";
   if (input.bored) return "bored";
   return "idle";
+}
+
+/**
+ * Walk across the widescreen only while truly idle. Every other clip (sleep,
+ * listen, think, speak, quips, wake wave, bored hero move, calls, transfers)
+ * freezes x so clip swaps never jump.
+ */
+export function figureWalks(input: { pose: FigurePose; phase: string; onCall: boolean; reduced: boolean }): boolean {
+  if (input.reduced || input.onCall) return false;
+  return input.pose === "idle" && input.phase === "idle";
+}
+
+/** Sprite box size in px for a given viewport. Keeps the sprite fully inside the window. */
+export function figureSpriteSize(viewW: number, viewH: number): { w: number; h: number } {
+  const aspect = FIGURE_VIEW_W / FIGURE_VIEW_H;
+  let h = Math.min(480, Math.max(120, Math.round(viewH * 0.5)));
+  h = Math.min(h, Math.max(1, Math.floor(viewH)));
+  let w = Math.round(h * aspect);
+  if (viewW > 0 && w > viewW) {
+    w = Math.max(1, Math.floor(viewW));
+    h = Math.round(w / aspect);
+  }
+  return { w, h };
+}
+
+/** Full-widescreen movement bounds for the figure sprite box. */
+export function figureBounds(viewW: number, viewH: number): { size: { w: number; h: number }; bounds: WidescreenBounds } {
+  const size = figureSpriteSize(viewW, viewH);
+  return { size, bounds: widescreenBounds(viewW, viewH, size.w, size.h) };
 }

@@ -9,6 +9,24 @@ export const ON_CALL_SWITCH_LINE = (name: string) => `Transferring you to ${name
 export const HANDBACK_LINE = "Transferring you back to Popp Bot now, thanks.";
 export const WELCOME_BACK_LINE = "You're back with Popp Bot.";
 
+/**
+ * Opening instruction for a bot, used for BOTH call start (wake) and transfers.
+ * Pure text: it contains the bot's own name and nothing else, never any conversation
+ * content (Jamie's context-only rule, fix32 part D).
+ * The bot must open with exactly one sentence of 8 words or fewer ("Hey, I'm <Bot name>.
+ * What do you need?") and never recap or explain (fix32 part D2).
+ */
+export function greetingInstruction(botName: string): string {
+  const name = String(botName ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const who = name || "your bot name";
+  return `[Silent instruction, do not read aloud.] Open with exactly one sentence of 8 words or fewer: "Hey, I'm ${who}. What do you need?" No recap, no summary, no "filled me in", no explanation.`;
+}
+
+/** Alias kept for part D callers and tests. Same text as greetingInstruction. */
+export const transferGreetingInstruction = greetingInstruction;
+
 export type HandoffStep =
   | { type: "speak-on-call"; text: string }
   | { type: "hangup" }

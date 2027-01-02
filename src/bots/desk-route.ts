@@ -27,8 +27,8 @@ const GUY_WORDS = new Set(["guy", "guys", "guide", "guides", "diet", "diets", "g
 const YES_WORDS = new Set(["yes", "yeah", "yep", "yup", "correct", "right"]);
 const NO_WORDS = new Set(["no", "nope", "nah"]);
 
-const CONFIRM_SCORE = 0.72;
-const TRANSFER_SCORE = 0.82;
+const MIN_TRANSFER_SCORE = 0.72;
+const TIE_MARGIN = 0.05;
 
 export interface RosterBot {
   id: string;
@@ -46,6 +46,7 @@ export interface ScoredBot {
 export type TransferDecision =
   | { kind: "none"; log: string }
   | { kind: "transfer"; botId: string; name: string; score: number; log: string }
+  /** Kept for compatibility only. decideTransfer no longer returns it. */
   | { kind: "confirm"; botId: string; name: string; score: number; log: string }
   | { kind: "miss"; log: string }
   | { kind: "yes"; botId: string; name: string; log: string }
@@ -212,11 +213,12 @@ export function decideTransfer(
   const best = ranked[0];
   if (intent && !best) return { kind: "miss", log: logLine(true, ranked, "none") };
   if (!best) return { kind: "none", log: logLine(false, ranked, "none") };
-  if (intent && best.score < CONFIRM_SCORE) return { kind: "miss", log: logLine(true, ranked, "none") };
-  if (intent && best.score < TRANSFER_SCORE) {
-    return { kind: "confirm", botId: best.id, name: best.name, score: best.score, log: logLine(true, ranked, `confirm:${best.id}`) };
-  }
+  if (intent && best.score < MIN_TRANSFER_SCORE) return { kind: "miss", log: logLine(true, ranked, "none") };
   if (!intent) return { kind: "none", log: logLine(false, ranked, "none") };
+  const second = ranked[1];
+  if (second && best.score - second.score <= TIE_MARGIN + 1e-9) {
+    return { kind: "miss", log: logLine(true, ranked, `tie:${best.id},${second.id}`) };
+  }
   return { kind: "transfer", botId: best.id, name: best.name, score: best.score, log: logLine(true, ranked, best.id) };
 }
 

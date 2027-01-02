@@ -417,7 +417,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       setOnCall(true);
       lastVoiceRef.current = Date.now();
       setHangupIn(null);
-      const opened = await bridge.summonBot(bot.chatUrl);
+      const opened = await bridge.summonBot(bot.chatUrl, bot.name);
       guardUntilRef.current = Date.now() + 2500;
       bridge.deskLog(`desk transfer chosen=${bot.id} name="${bot.name}" uia=${opened.started ? "call-ok" : "call-miss"} ${opened.message ?? ""}`);
       setHint(opened.started ? `On call with ${bot.name}.` : opened.message || "Tap Call in Grok Bot.");
@@ -733,8 +733,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
         return routedBotRef.current ? "wake" : "nomatch";
       }
       if (decision.kind === "confirm") {
-        pendingConfirmRef.current = { id: decision.botId, name: decision.name };
-        void speakPopp(`Did you mean ${decision.name}?`);
+        pendingConfirmRef.current = null;
         return "nomatch";
       }
       if (decision.kind === "no") {
@@ -743,7 +742,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       }
       if (decision.kind === "miss") {
         pendingConfirmRef.current = null;
-        void speakPopp("Which bot should I transfer you to?");
+        bridge.deskLog(decision.log.includes("chosen=tie:") ? "desk transfer tie; no action" : "desk transfer no target; no action");
         return "nomatch";
       }
       if (onCallRef.current) return "speech";
@@ -1000,6 +999,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       ? settings.micDeviceId
       : "";
     bridge.deskLog(`mic capture start device=${micDevice || "system-default"}`);
+    mic.setGate(settings.micGate ?? 0.08);
     void mic
       .start(micDevice, {
         onLevel: (level) => {

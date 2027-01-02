@@ -4,10 +4,28 @@ import { POPP_BOT_ID } from "../../bots/handoff";
 import { avatarPose, flapIntervalMs, listenCue, mouthShape, projectionActive, wavesActive } from "../avatar-pose";
 import { PoppFigure } from "./PoppFigure";
 import type { Quip } from "../figure-motion";
+
+/**
+ * Which bot the stage shows.
+ * - Idle always shows Popp Bot.
+ * - `confirmedBotId === undefined` (caller not updated yet): fall back to `botId`.
+ * - `confirmedBotId === null`: no confirmed call, so Popp Bot.
+ * - Otherwise: the bot Jamie is actually talking to. During a transfer this stays the
+ *   old confirmed bot, so the stage never shows the target early.
+ */
+export function resolveStageBot(input: { botId: string; confirmedBotId?: string | null; phase: string }): string {
+  if (input.phase === "idle") return POPP_BOT_ID;
+  if (input.confirmedBotId === undefined) return input.botId;
+  return input.confirmedBotId || POPP_BOT_ID;
+}
+
 export function AvatarStage({
   name,
   src,
   botId,
+  confirmedBotId,
+  confirmedName,
+  confirmedSrc,
   phase,
   onCall = false,
   lineSpeaking = false,
@@ -24,6 +42,11 @@ export function AvatarStage({
   name: string;
   src: string;
   botId: string;
+  /** The bot Jamie is really connected to. Null or Idle means Popp Bot. */
+  confirmedBotId?: string | null;
+  /** Name and portrait of the confirmed bot when it differs from botId. */
+  confirmedName?: string;
+  confirmedSrc?: string;
   phase: Phase;
   onCall?: boolean;
   lineSpeaking?: boolean;
@@ -40,7 +63,8 @@ export function AvatarStage({
   const frame = useRef<HTMLDivElement>(null);
   const midMouth = useRef<HTMLImageElement>(null);
   const openMouth = useRef<HTMLImageElement>(null);
-  const popp = botId === POPP_BOT_ID;
+  const shownId = resolveStageBot({ botId, confirmedBotId, phase });
+  const popp = shownId === POPP_BOT_ID;
   const pose = popp ? avatarPose({ onCall, phase, lineSpeaking, laughing }) : "idle";
 
   useEffect(() => {
@@ -87,17 +111,28 @@ export function AvatarStage({
   }, [levelRef, onCall, phase, lineSpeaking, laughing, popp]);
 
   if (!popp) {
+    const matchesProps = shownId === botId;
+    const portraitName = matchesProps ? name : (confirmedName ?? "");
+    const portraitSrc = matchesProps ? src : (confirmedSrc ?? "");
     return (
-      <div className="flex flex-col items-center" data-testid="avatar-stage" data-pose="idle">
+      <div
+        className="flex flex-col items-center justify-center"
+        data-testid="avatar-stage"
+        data-pose="idle"
+        data-bot={shownId}
+        style={{ position: "relative", width: "100%", height: "100%", background: "#000" }}
+      >
         <div className={`avatar-frame avatar-${phase}`} style={{ ["--accent" as string]: accent }}>
-          <img src={src} alt="" className="avatar-face" />
+          {portraitSrc ? <img src={portraitSrc} alt="" className="avatar-face" /> : null}
           {hangupIn ? (
             <div className="hangup-ring" data-testid="hangup-ring" aria-hidden>
               <span>{hangupIn}</span>
             </div>
           ) : null}
         </div>
-        {showName ? <p className="mt-4 text-center text-sm tracking-[0.28em] text-white/70 uppercase">{name}</p> : null}
+        {showName && portraitName ? (
+          <p className="mt-4 text-center text-sm tracking-[0.28em] text-white/70 uppercase">{portraitName}</p>
+        ) : null}
       </div>
     );
   }
@@ -106,14 +141,39 @@ export function AvatarStage({
   const cue = listenCue(pose, reduced);
   const waves = wavesActive(pose, reduced);
   const projected = projectionActive(pose);
+  const poppName = matchesPoppName(name, botId);
 
   return (
-    <div className="flex flex-col items-center" data-testid="avatar-stage" data-pose={pose}>
-      <div
-        ref={frame}
-        className={`avatar-frame popp-avatar pose-${pose}${reduced ? " reduced-motion" : ""}`}
-        data-pose={pose}
-        style={{ ["--accent" as string]: accent, ["--tilt" as string]: `${cue.tiltDeg}deg` }}
+    <div
+      ref={frame}
+      className={`popp-avatar pose-${pose}${reduced ? " reduced-motion" : ""}`}
+      data-testid="avatar-stage"
+      data-pose={pose}
+      data-bot={POPP_BOT_ID}
+      style={{
+        ["--accent" as string]: accent,
+        ["--tilt" as string]: `${cue.tiltDeg}deg`,
+        // Full widescreen, pure black, nothing clips the feet (no box, border, or overflow crop).
+        position: "relative",
+        width: "100%",
+        height: "100%",
+        background: "#000",
+        border: "none",
+        borderRadius: 0,
+        boxShadow: "none",
+        padding: 0,
+        overflow: "visible",
+      }}
+    >
+      <PoppFigure
+        phase={phase}
+        onCall={onCall}
+        lineSpeaking={lineSpeaking}
+        asleep={asleep}
+        wake={wake}
+        quip={quip === "none" && success ? "thumb" : quip}
+        levelRef={levelRef}
+        reduced={reduced}
       >
         {waves ? (
           <>
@@ -122,16 +182,6 @@ export function AvatarStage({
             <span className="sound-wave wave-3" />
           </>
         ) : null}
-        <PoppFigure
-          phase={phase}
-          onCall={onCall}
-          lineSpeaking={lineSpeaking}
-          asleep={asleep}
-          wake={wake}
-          quip={quip === "none" && success ? "thumb" : quip}
-          levelRef={levelRef}
-          reduced={reduced}
-        />
         {projected ? (
           <span className="projector" aria-hidden>
             <span className="projector-glow" />
@@ -145,8 +195,20 @@ export function AvatarStage({
             <span>{hangupIn}</span>
           </div>
         ) : null}
-      </div>
-      {showName ? <p className="mt-4 text-center text-sm tracking-[0.28em] text-white/70 uppercase">{name}</p> : null}
+      </PoppFigure>
+      {showName ? (
+        <p
+          className="text-center text-sm tracking-[0.28em] text-white/70 uppercase"
+          style={{ position: "absolute", top: 12, left: 0, right: 0, margin: 0, pointerEvents: "none" }}
+        >
+          {poppName}
+        </p>
+      ) : null}
     </div>
   );
+}
+
+/** Label for the Popp Bot stage: use the passed name only when it belongs to Popp Bot. */
+function matchesPoppName(name: string, botId: string): string {
+  return botId === POPP_BOT_ID && name ? name : "Popp Bot";
 }

@@ -186,7 +186,7 @@ export function insultRubric(reply: string): { pass: boolean; reasons: string[] 
 /** Hand-written samples. They are not model output. None of them use a learned phrase. */
 export const SAMPLE_REPLIES = [
   "Yeah, I heard you, Jamie. The listen window is a minute.",
-  "That's a bold plan. Want me to transfer you, or are we just talking?",
+  "That's a bold plan. Tell me more.",
   "I don't know that one. I can take a guess if you want.",
 ];
 
