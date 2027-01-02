@@ -3,8 +3,6 @@ import type { GrokUiState } from "../src/secretary/call-signals";
 import { createTransferRunner, type UiaPort } from "../src/secretary/transfer";
 import { NATIVE_TRANSFER_GRACE_MS, shouldWaitForNativeTransfer } from "../src/secretary/native-transfer";
 
-// ASSUMPTIONS (check against src): snapshots expose the window title as `title`/`titles`,
-// and the runner logs via console.* or an optional port.log(msg). Both are captured below.
 const CLAUDE_T = "Claude - Programmer";
 const claude = { botId: "claude", name: "Claude - Programmer", chatUrl: "grokbot://chat/claude" };
 const homer = { botId: "homer", name: "Homer", chatUrl: "grokbot://chat/homer" };
@@ -68,6 +66,16 @@ const meta = (extra: Record<string, unknown> = {}) => ({
   kind: "transfer" as const, explicitUserTransfer: true, waitForNative: true, ...extra,
 });
 
+// Realistic UI fallback: opening the deep link switches the window title to the target.
+const openSetsTitle = (f: ReturnType<typeof fake>) => {
+  const open = f.port.openDeepLink.bind(f.port) as (...a: unknown[]) => Promise<unknown>;
+  (f.port as any).openDeepLink = async (...a: unknown[]) => {
+    const r = await open(...a);
+    f.s.title = CLAUDE_T;
+    return r;
+  };
+};
+
 afterEach(() => vi.restoreAllMocks());
 
 describe("fix40 native transfer", () => {
@@ -100,30 +108,27 @@ describe("fix40 native transfer", () => {
     expect(f.logs.some((l) => l.includes("transfer native timeout, ui fallback"))).toBe(true);
   });
 
-  it("4a. native arrives after the fallback hangup: no deeplink/start, <=1 hangup", async () => {
-    const f = fake({
-      onHangup: (s) => {
-        s.live = true;
-        s.title = CLAUDE_T;
-      },
-    });
+  it("4a. after grace timeout the fallback is a normal UI transfer: verified, no native followed", async () => {
+    const f = fake();
+    openSetsTitle(f);
     const out = await createTransferRunner(f.port).startCall(claude, "homer", meta());
     expect(out.ok).toBe(true);
-    expect(f.calls).not.toContain("deeplink");
-    expect(f.calls).not.toContain("start");
-    expect(f.calls.filter((c) => c === "hangup").length).toBeLessThanOrEqual(1);
+    expect(f.calls).toEqual(["hangup", "deeplink", "start"]);
+    expect(f.at[0]).toBeGreaterThanOrEqual(NATIVE_TRANSFER_GRACE_MS);
+    expect(f.logs.some((l) => l.includes("transfer native timeout, ui fallback"))).toBe(true);
+    expect(f.logs.some((l) => l.includes("transfer verified claude"))).toBe(true);
+    expect(f.logs.some((l) => l.includes("transfer native followed"))).toBe(false);
   });
 
-  it("4b. window still live after fallback hangup, then switches to target: no deeplink/start", async () => {
-    const f = fake({
-      hangupEndsCall: false,
-      onHangup: (s) => f.schedule(s.clock + 100, f.goNative(claude)),
-    });
-    const out = await createTransferRunner(f.port).startCall(claude, "homer", meta());
+  it("4b. nativeFallbackOnly retry runs the UI transfer immediately, never native followed", async () => {
+    const f = fake();
+    openSetsTitle(f);
+    const out = await createTransferRunner(f.port).startCall(claude, "homer", meta({ nativeFallbackOnly: true }));
     expect(out.ok).toBe(true);
-    expect(f.calls).not.toContain("deeplink");
-    expect(f.calls).not.toContain("start");
-    expect(f.calls.filter((c) => c === "hangup").length).toBeLessThanOrEqual(1);
+    expect(f.calls).toEqual(["hangup", "deeplink", "start"]);
+    expect(f.at[0]).toBeLessThan(NATIVE_TRANSFER_GRACE_MS);
+    expect(f.logs.some((l) => l.includes("transfer verified claude"))).toBe(true);
+    expect(f.logs.some((l) => l.includes("transfer native followed"))).toBe(false);
   });
 
   it("5. idle path unchanged", async () => {

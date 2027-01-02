@@ -2,7 +2,7 @@ import type { GrokMuteState, GrokUiState } from "./call-signals";
 import { muteTogglePlan, type ToggleRead } from "./mute";
 import { liveBotFromLabels } from "./avatar";
 import { endFailedIsAlreadyOnTarget, liveChatMatchesTarget } from "./live-target";
-import { nativeTargetLive, waitForNativeTransfer } from "./native-transfer";
+import { waitForNativeTransfer } from "./native-transfer";
 
 // Jamie's rule (Dec 25, 2026): on transfer, pass ONLY task-specific context to the receiving bot,
 // never the previous bot's unrelated conversation topics. Popp Bot's transfer sends no text to the receiving bot.
@@ -92,7 +92,7 @@ export interface StartCallMeta extends ExplicitTransferOptions {
   waitForNative?: boolean;
   /** Optional observer of the live bot id, used by the native-transfer grace wait. */
   observedLiveBot?: () => string | null;
-  /** Retry after a failed fallback: skip a second grace wait but keep native-found protection. */
+  /** Retry after a failed fallback: skip a second grace wait. */
   nativeFallbackOnly?: boolean;
 }
 
@@ -186,13 +186,6 @@ class Stop extends Error {
   }
 }
 
-/** Thrown by fallback protection when the native transfer landed on the target before a UI action. */
-class NativeFound extends Error {
-  constructor(readonly state: GrokUiState) {
-    super("native-found");
-  }
-}
-
 class Fail extends Error {
   constructor(
     readonly reason: TransferFailReason,
@@ -277,22 +270,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
 
   /** Every snapshot read goes through here so treeReady: false is never trusted. */
   async function readSnapshot(): Promise<GrokUiState> {
-    const snap = trusted(await port.snapshot());
-    const g = nativeGuard;
-    if (g !== null && g.token === generation && nativeTargetLive(snap, g.botId)) throw new NativeFound(snap);
-    return snap;
-  }
-
-  /** Set only for opted-in explicit transfers: the job that must yield to a native transfer. */
-  let nativeGuard: { token: number; botId: string } | null = null;
-
-  /** Before a transfer UI action: throws NativeFound if the target is already live. No-op when not opted in. */
-  async function nativeCheck(token: number): Promise<void> {
-    const g = nativeGuard;
-    if (g === null || g.token !== token) return;
-    const snap = await readSnapshot();
-    guard(token);
-    if (nativeTargetLive(snap, g.botId)) throw new NativeFound(snap);
+    return trusted(await port.snapshot());
   }
 
   function bump(reason: StopReason): number {
@@ -364,7 +342,6 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       if (attempt >= HANGUP_MAX_ATTEMPTS) throw new Fail("end-failed", reason);
       if (attempt === 1) budgetEnd = port.now() + HANGUP_RETRY_BUDGET_MS;
       else if (port.now() >= budgetEnd) throw new Fail("end-failed", reason);
-      await nativeCheck(token);
       log(`hangup retry ${attempt + 1}/${HANGUP_MAX_ATTEMPTS} ${reason}`);
       hit = attempt === 1 ? await port.clickHangup("legacy") : await port.clickHangup();
       guard(token);
@@ -385,8 +362,7 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     let snap: GrokUiState;
     try {
       snap = await readSnapshot();
-    } catch (e) {
-      if (e instanceof NativeFound) throw e;
+    } catch {
       return false;
     }
     guard(token);
@@ -445,7 +421,6 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       extraEndChatClicks += 1;
       lastExtraEndChatAt = port.now();
       log(`end-and-chat confirm at ${where} ${extraEndChatClicks}/${END_CHAT_EXTRA_MAX_CLICKS}`);
-      await nativeCheck(token);
       const hit = await port.clickEndAndChat();
       guard(token);
       if (!hit.ok) log(`end-and-chat click not confirmed ${hit.reason ?? "unknown"} at ${where}; modal recheck`);
@@ -552,7 +527,6 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
           lastClickAt = port.now();
           clickedThisPass = true;
           if (clicks > 1) log(`end-and-chat retry ${clicks}/${MODAL_MAX_CLICKS}`);
-          await nativeCheck(token);
           const hit = await port.clickEndAndChat();
           guard(token);
           // A swallowed click (ok:false, for example start-not-available) is not a failure by itself:
@@ -578,7 +552,6 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     if (currentBotId !== null && currentBotId !== target.botId && !hangupAlreadyClicked) {
       // We know a different bot is live: click Hang up immediately, no pre-hangup snapshot.
       // Only when the port reports hang-up-absent do we fall back to reading the UI.
-      await nativeCheck(token);
       const hit = await port.clickHangup();
       if (hit.ok) hangupAlreadyClicked = true;
       guard(token);
@@ -629,7 +602,6 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
       }
 
       if (first.hangup) {
-        await nativeCheck(token);
         const hit = await port.clickHangup();
         if (hit.ok) hangupAlreadyClicked = true;
         guard(token);
@@ -655,12 +627,10 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     // sidebar click, as 2.4.3 did through planTransferDrive.
     job.stage = "opening-target";
     const url = target.chatUrl?.trim();
-    await nativeCheck(token);
     let opened = url ? await port.openDeepLink(url) : await port.clickSidebarBot(target.name);
     guard(token);
     if (!opened.ok && url) {
       log(`transfer deep link failed ${opened.reason ?? "unknown"}; sidebar fallback`);
-      await nativeCheck(token);
       opened = await port.clickSidebarBot(target.name);
       guard(token);
     }
@@ -704,7 +674,6 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
           lastClickAt = port.now();
           clickedThisPass = true;
           if (clicks > 1) log(`end-and-chat retry ${clicks}/${MODAL_MAX_CLICKS}`);
-          await nativeCheck(token);
           const hit = await port.clickEndAndChat();
           guard(token);
           // The legacy start-voice-chat path clicks End and chat, waits up to 4 s for Start, and reports
@@ -755,7 +724,6 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         : await pollHandlingModal(startTimeoutMs, "start", startReady);
     if (!ready) throw new Fail("start-not-available", "no start button and no live call");
     if (!ready.hangup) {
-      await nativeCheck(token);
       const hit = await port.clickStartVoiceChat();
       guard(token);
       if (!hit.ok) throw new Fail("start-not-available", hit.reason);
@@ -808,7 +776,6 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         await tryConfirmEndChat("verify");
       } else if (!stuck.hangup && stuck.start) {
         log("start retry");
-        await nativeCheck(token);
         const again = await port.clickStartVoiceChat();
         guard(token);
         if (!again.ok) log(`start retry failed: ${again.reason ?? "unknown"}`);
@@ -861,11 +828,9 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
     const nativeOk = kind === "transfer" && meta?.explicitUserTransfer === true;
     const fallbackOnly = nativeOk && meta?.nativeFallbackOnly === true;
     const optedIn = nativeOk && meta?.waitForNative === true;
-    const protect = optedIn || fallbackOnly;
     const wait = optedIn && !fallbackOnly;
     const queued = (): Promise<TransferOutcome> => enqueue(async (): Promise<TransferOutcome> => {
       try {
-        nativeGuard = protect ? { token, botId: target.botId } : null;
         return await runTransfer(
           token,
           job,
@@ -878,11 +843,6 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         );
       } catch (err) {
         const base = { ok: false as const, botId: target.botId, stage: job.stage };
-        if (err instanceof NativeFound) {
-          hangupAlreadyClicked = false;
-          log(`transfer native followed ${target.botId} ms=${port.now() - enteredAt}`);
-          return { ok: true, botId: target.botId, state: err.state };
-        }
         if (err instanceof Stop) {
           log(`transfer ${err.reason} at ${job.stage}`);
           return { ...base, reason: err.reason };
@@ -895,7 +855,6 @@ export function createTransferRunner(port: UiaPort, opts: TransferRunnerOptions 
         log(`transfer error at ${job.stage}: ${detail}`);
         return { ...base, reason: "error", detail };
       } finally {
-        if (nativeGuard !== null && nativeGuard.token === token) nativeGuard = null;
         if (current === job) current = null;
       }
     });
