@@ -30,6 +30,7 @@ import {
 import { deepLinkUrl } from "../secretary/drive";
 import { createTransferRunner, type TransferOutcome, type TransferRunner, type UiaPort } from "../secretary/transfer";
 import { guardPort } from "../secretary/transfer-guard";
+import { shouldWaitForNativeTransfer } from "../secretary/native-transfer";
 import { createUtteranceDebouncer, type UtteranceCommit, type UtteranceDebouncer } from "../secretary/utterance";
 import { sidebarQueries } from "../secretary/sidebar";
 import { initialAvatarBinding, liveBotFromLabels, nextAvatarBinding, type AvatarBinding, type AvatarEvent } from "../secretary/avatar";
@@ -330,6 +331,8 @@ export function useSecretary(settings: Settings): {
   const lastFailedStartRef = useRef<{ botId: string; kind: "wake" | "transfer"; at: number } | null>(null);
   const latestSnapRef = useRef<GrokUiState | null>(null);
   const latestSnapAtRef = useRef(0);
+  /** uiBot from the latest ingest (trusted reads only, else null); handed to the transfer runner as observedLiveBot. */
+  const observedUiBotRef = useRef<string | null>(null);
   /** Last UIA read (and whether it already served an extra caller), plus when the last UIA action finished. */
   const lastReadRef = useRef<{ snap: GrokUiState; startedAt: number; doneAt: number; reused: boolean } | null>(null);
   const actionDoneAtRef = useRef(0);
@@ -752,6 +755,7 @@ export function useSecretary(settings: Settings): {
 
     // fix37: the bot named by Grok Bot's own UI (window title, then live-marked rows / chat header, then a lone bot in the labels).
     const uiBot: string | null = next !== "idle" ? liveBotFromLabels(poll.titles ?? [], pollLabelsOf(poll)) : null;
+    observedUiBotRef.current = (poll as { treeReady?: unknown }).treeReady !== false ? uiBot : null;
 
     if (prev === "idle" && next !== "idle") {
       const failed = lastFailedStartRef.current;
@@ -938,6 +942,14 @@ export function useSecretary(settings: Settings): {
     }
     const explicit = kind === "transfer" && explicitUser;
     const explicitAt = Date.now();
+    // Decided once at job start: an explicit spoken transfer during a live call waits for a native transfer first.
+    const waitForNative = shouldWaitForNativeTransfer({
+      kind,
+      source,
+      statusIdle: statusRef.current === "idle",
+      heldLive: callHoldRef.current.heldLive(),
+      liveSigns: liveSigns(Date.now()),
+    });
     const id = (jobSeqRef.current += 1);
     if (kind === "wake") bridge.deskLog(`call start attempt ${bot.id} source=${source}`);
     lastJobTargetRef.current = bot.id;
@@ -971,7 +983,7 @@ export function useSecretary(settings: Settings): {
       if (snap.endChatModal || statusRef.current !== "idle" || hasLiveCallSigns(snap, lastCallAudioAtRef.current, now)) return false;
       return now - latestSnapAtRef.current <= 1000;
     };
-    const attempt = (): Promise<TransferOutcome> =>
+    const attempt = (isRetry = false): Promise<TransferOutcome> =>
       runner
         .startCall({ botId: bot.id, name: bot.name, chatUrl: deepLinkUrl(bot) }, currentBotId, {
           kind,
@@ -979,6 +991,13 @@ export function useSecretary(settings: Settings): {
           idleHint: idleHint(),
           explicitUserTransfer: explicit,
           ...(explicit ? { explicitTransferAt: explicitAt } : {}),
+          ...(waitForNative
+            ? {
+                waitForNative: true,
+                observedLiveBot: () => observedUiBotRef.current,
+                ...(isRetry ? { nativeFallbackOnly: true } : {}),
+              }
+            : {}),
         })
         .catch(
           (error): TransferOutcome => ({
@@ -999,7 +1018,7 @@ export function useSecretary(settings: Settings): {
     ) {
       bridge.deskLog(`${kind} retry 1/1 ${bot.id} after ${outcome.reason}`);
       await new Promise<void>((resolve) => setTimeout(resolve, START_RETRY_MS));
-      if (jobSeqRef.current === id) outcome = await attempt();
+      if (jobSeqRef.current === id) outcome = await attempt(true);
     }
 
     pendingRef.current -= 1;
