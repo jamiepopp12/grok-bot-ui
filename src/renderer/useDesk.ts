@@ -742,7 +742,7 @@ export function useDesk(character: Character, settings: Settings, _onSettings?: 
       }
       if (decision.kind === "miss") {
         pendingConfirmRef.current = null;
-        void speakPopp("Which bot should I transfer you to?");
+        bridge.deskLog(decision.log.includes("chosen=tie:") ? "desk transfer tie; no action" : "desk transfer no target; no action");
         return "nomatch";
       }
       if (onCallRef.current) return "speech";
